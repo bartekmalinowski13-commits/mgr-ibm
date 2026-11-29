@@ -4,6 +4,13 @@
 
 _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MASTER_PROMPT.md` §5)._
 
+## 2026-11-29 - GPT family on the pilot
+
+- Azure granted EU Data Zone quota. Deployments (Data Zone Standard EUR, 100k TPM, resource
+  `bomagent-gpt-eu-pilot`): `bomagent-gpt-6-2-astra`, `bomagent-gpt-6-2-sol`,
+  `bomagent-gpt-6-1-terra`, `bomagent-gpt-6-luna`, `bomagent-gpt-5-4`; all five enabled.
+- Claude (Bedrock eu-central-1) is still off: "not available for this account".
+
 ## 2026-11-25 - more Mistral models on the pilot
 
 - Enabled in the catalogue: `mistral-medium-eu` (Medium 3.5, `mistral-medium-2604`),

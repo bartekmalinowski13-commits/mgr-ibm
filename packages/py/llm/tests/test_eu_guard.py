@@ -61,6 +61,11 @@ PILOT_ENABLED = {
     "ministral-8b-mistral-eu",
     "mistral-embed-eu",
     "openai-eu",
+    "gpt-6-2-astra-eu",
+    "gpt-6-2-sol-eu",
+    "gpt-6-1-terra-eu",
+    "gpt-6-luna-eu",
+    "gpt-5-4-eu",
 }
 
 

@@ -143,3 +143,11 @@ Assumptions made without consultation (the human was unavailable). Format: date 
   family, Qwen3 235B, GPT-OSS 120B, Llama) are listed by `/v1/models` with `available: false`
   and shown greyed out ("wkrótce" / "coming soon") in the picker. They stay unrunnable:
   `create_run` still accepts only enabled + verified models.
+
+## 2026-11-29 - GPT family enabled
+- **Assumption:** the new GPT entries get `reasoning_tokens: 6000` (output headroom, as for
+  Mistral Large) until real runs measure their thinking tokens.
+- **Assumption:** deployments upgrade only when the current model version expires, so experiment
+  runs use a fixed version.
+- **Note:** the Azure deployments were created from a Claude Code session on the owner's explicit
+  instruction, an exception to CLAUDE.md rule 6.
