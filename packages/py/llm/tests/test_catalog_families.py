@@ -150,12 +150,23 @@ def test_label_falls_back_to_the_id():
     assert spec.label == "x"
 
 
+def test_the_gpt_family_runs_on_the_pilot_with_room_to_reason():
+    """Data Zone deployments exist since 2026-11-29; reasoning models need output headroom."""
+    catalog = load_catalog()
+    for name in ("6-2-astra", "6-2-sol", "6-1-terra", "6-luna", "5-4"):
+        spec = catalog.get(f"gpt-{name}-eu")
+        assert spec.gateway_model == f"azure/bomagent-gpt-{name}"
+        assert spec.region == "swedencentral"
+        assert spec.reasoning_tokens > 0
+        assert not spec.coming_soon
+
+
 def test_coming_soon_lists_planned_models_that_cannot_run_yet():
     from bomagent_llm.catalog import ModelNotAllowedError, load_catalog
 
     catalog = load_catalog()
     soon = {m.id for m in catalog.coming_soon("chat")}
-    assert {"claude-sonnet-eu", "gpt-6-2-astra-eu"} <= soon
+    assert {"claude-sonnet-eu", "qwen3-235b-bedrock-eu"} <= soon
     assert not soon & {m.id for m in catalog.enabled()}
     import pytest
 

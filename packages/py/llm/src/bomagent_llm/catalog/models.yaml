@@ -208,19 +208,20 @@ models:
     residency: eu-geo
     region: swedencentral
     capabilities: [chat, structured_output, tools]
+    # reasoning model: thinking counts against max_completion_tokens (headroom, not measured)
+    reasoning_tokens: 6000
     tier: strong
     cost_in_eur: 8.8
     cost_out_eur: 44.0
     price_source_url: https://azure.microsoft.com/en-us/pricing/details/azure-openai/
     price_checked_on: 2026-11-25
-    enabled: false
-    verified: false
-    coming_soon: true
+    enabled: true
+    verified: true
     notes: >-
       gpt-6.2-astra short context, Data Zone Standard (EUR data zone; never Global) on the Azure
-      OpenAI resource bomagent-gpt-eu-pilot (Sweden Central). Waiting for EU Data Zone quota
-      (the subscription had 0 TPM on 2026-11-25). Prices: list USD per 1M tokens for the
-      Data Zone SKU, used as an EUR approximation. Enable after the deployment exists.
+      OpenAI resource bomagent-gpt-eu-pilot (Sweden Central). EU Data Zone quota granted and
+      deployment created 2026-11-29 (100k TPM, upgrade only when the version expires). Prices:
+      list USD per 1M tokens for the Data Zone SKU, used as an EUR approximation.
 
   - id: gpt-6-2-sol-eu
     display_name: GPT-6.2 Sol EU
@@ -230,19 +231,20 @@ models:
     residency: eu-geo
     region: swedencentral
     capabilities: [chat, structured_output, tools]
+    # reasoning model: thinking counts against max_completion_tokens (headroom, not measured)
+    reasoning_tokens: 6000
     tier: strong
     cost_in_eur: 2.2
     cost_out_eur: 11.0
     price_source_url: https://azure.microsoft.com/en-us/pricing/details/azure-openai/
     price_checked_on: 2026-11-25
-    enabled: false
-    verified: false
-    coming_soon: true
+    enabled: true
+    verified: true
     notes: >-
       gpt-6.2-sol short context, Data Zone Standard (EUR data zone; never Global) on the Azure
-      OpenAI resource bomagent-gpt-eu-pilot (Sweden Central). Waiting for EU Data Zone quota
-      (the subscription had 0 TPM on 2026-11-25). Prices: list USD per 1M tokens for the
-      Data Zone SKU, used as an EUR approximation. Enable after the deployment exists.
+      OpenAI resource bomagent-gpt-eu-pilot (Sweden Central). EU Data Zone quota granted and
+      deployment created 2026-11-29 (100k TPM, upgrade only when the version expires). Prices:
+      list USD per 1M tokens for the Data Zone SKU, used as an EUR approximation.
 
   - id: gpt-6-1-terra-eu
     display_name: GPT-6.1 Terra EU
@@ -252,19 +254,20 @@ models:
     residency: eu-geo
     region: swedencentral
     capabilities: [chat, structured_output, tools]
+    # reasoning model: thinking counts against max_completion_tokens (headroom, not measured)
+    reasoning_tokens: 6000
     tier: balanced
     cost_in_eur: 1.1
     cost_out_eur: 5.5
     price_source_url: https://azure.microsoft.com/en-us/pricing/details/azure-openai/
     price_checked_on: 2026-11-25
-    enabled: false
-    verified: false
-    coming_soon: true
+    enabled: true
+    verified: true
     notes: >-
       gpt-6.1-terra short context, Data Zone Standard (EUR data zone; never Global) on the Azure
-      OpenAI resource bomagent-gpt-eu-pilot (Sweden Central). Waiting for EU Data Zone quota
-      (the subscription had 0 TPM on 2026-11-25). Prices: list USD per 1M tokens for the
-      Data Zone SKU, used as an EUR approximation. Enable after the deployment exists.
+      OpenAI resource bomagent-gpt-eu-pilot (Sweden Central). EU Data Zone quota granted and
+      deployment created 2026-11-29 (100k TPM, upgrade only when the version expires). Prices:
+      list USD per 1M tokens for the Data Zone SKU, used as an EUR approximation.
 
   - id: gpt-6-luna-eu
     display_name: GPT-6 Luna EU
@@ -274,19 +277,20 @@ models:
     residency: eu-geo
     region: swedencentral
     capabilities: [chat, structured_output, tools]
+    # reasoning model: thinking counts against max_completion_tokens (headroom, not measured)
+    reasoning_tokens: 6000
     tier: fast
     cost_in_eur: 0.11
     cost_out_eur: 0.55
     price_source_url: https://azure.microsoft.com/en-us/pricing/details/azure-openai/
     price_checked_on: 2026-11-25
-    enabled: false
-    verified: false
-    coming_soon: true
+    enabled: true
+    verified: true
     notes: >-
       gpt-6-luna short context, Data Zone Standard (EUR data zone; never Global) on the Azure
-      OpenAI resource bomagent-gpt-eu-pilot (Sweden Central). Waiting for EU Data Zone quota
-      (the subscription had 0 TPM on 2026-11-25). Prices: list USD per 1M tokens for the
-      Data Zone SKU, used as an EUR approximation. Enable after the deployment exists.
+      OpenAI resource bomagent-gpt-eu-pilot (Sweden Central). EU Data Zone quota granted and
+      deployment created 2026-11-29 (100k TPM, upgrade only when the version expires). Prices:
+      list USD per 1M tokens for the Data Zone SKU, used as an EUR approximation.
 
   - id: gpt-5-4-eu
     display_name: GPT-5.4 EU
@@ -296,19 +300,20 @@ models:
     residency: eu-geo
     region: swedencentral
     capabilities: [chat, structured_output, tools]
+    # reasoning model: thinking counts against max_completion_tokens (headroom, not measured)
+    reasoning_tokens: 6000
     tier: strong
     cost_in_eur: 2.75
     cost_out_eur: 16.5
     price_source_url: https://azure.microsoft.com/en-us/pricing/details/azure-openai/
     price_checked_on: 2026-11-25
-    enabled: false
-    verified: false
-    coming_soon: true
+    enabled: true
+    verified: true
     notes: >-
       gpt-5.4 short context, Data Zone Standard (EUR data zone; never Global) on the Azure
-      OpenAI resource bomagent-gpt-eu-pilot (Sweden Central). Waiting for EU Data Zone quota
-      (the subscription had 0 TPM on 2026-11-25). Prices: list USD per 1M tokens for the
-      Data Zone SKU, used as an EUR approximation. Enable after the deployment exists.
+      OpenAI resource bomagent-gpt-eu-pilot (Sweden Central). EU Data Zone quota granted and
+      deployment created 2026-11-29 (100k TPM, upgrade only when the version expires). Prices:
+      list USD per 1M tokens for the Data Zone SKU, used as an EUR approximation.
 
   # ---------------------------------------------------------------- open-weight
   - id: mistral-large-eu
