@@ -924,7 +924,6 @@
     "ready": "gotowa",
     "notReady": "niegotowa",
     "notReadyReason": "brak sprawdzonego pliku konstrukcyjnego albo plik jest jeszcze sprawdzany",
-    "select": "Pokaż pliki: {{name}}",
     "filesOf": "Pliki konstrukcyjne: {{name}}",
     "frozenNote": "Ta wersja została użyta w przebiegu, więc jej plików nie można zmieniać. Wgraj nową wersję, żeby podmienić pliki.",
     "draftNote": "Ta wersja to szkic: możesz dodawać i usuwać pliki konstrukcyjne, dopóki nie użyje jej przebieg.",

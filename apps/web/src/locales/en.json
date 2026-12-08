@@ -896,7 +896,6 @@
     "ready": "ready",
     "notReady": "not ready",
     "notReadyReason": "no parsed design file yet or a file is still being checked",
-    "select": "Show files of {{name}}",
     "filesOf": "Design files of {{name}}",
     "frozenNote": "This version was used by a run, so its files cannot change. Upload a new version to replace files.",
     "draftNote": "This version is a draft: you can add and remove design files until a run uses it.",

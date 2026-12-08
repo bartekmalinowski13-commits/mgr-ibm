@@ -104,9 +104,7 @@ describe("ProjectScreen versions", () => {
   it("shows an earlier frozen version read-only when selected", async () => {
     revisions = [rev("r2", "v2", "draft"), rev("r1", "rev A", "frozen")];
     renderScreen();
-    fireEvent.click(
-      await screen.findByRole("button", { name: /(show files|pokaż pliki).*rev A/i }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: /^rev A/i }));
     expect(screen.queryByTestId("file-input")).toBeNull();
     expect(newVersion()).toBeTruthy();
   });
