@@ -906,6 +906,9 @@
       "dnp": "Nie montować (DNP)",
       "kind": "Rodzaj",
       "notes": "Uwagi"
+    },
+    "rationale": {
+      "bom_normalize_group": "Pogrupowano według rodzaju, wartości, obudowy, MPN i DNP."
     }
   },
   "revisions": {

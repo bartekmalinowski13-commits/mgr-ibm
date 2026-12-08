@@ -880,6 +880,9 @@
       "dnp": "Do not place (DNP)",
       "kind": "Kind",
       "notes": "Notes"
+    },
+    "rationale": {
+      "bom_normalize_group": "Grouped by kind, value, footprint, MPN and DNP."
     }
   },
   "revisions": {

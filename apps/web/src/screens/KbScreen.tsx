@@ -74,23 +74,23 @@ export function KbScreen() {
           </button>
         ))}
       </div>
-      <div role="tabpanel" className="flex flex-col gap-4">
+      <div role="tabpanel" className="@container flex flex-col gap-4">
         {scope === "tenant" && canWrite ? (
           <form
             onSubmit={upload}
-            className="grid gap-3 rounded-control border border-line bg-sheet p-4 md:grid-cols-[1fr_200px_200px_auto] md:items-end"
+            className="grid gap-3 rounded-control border border-line bg-sheet p-4 @2xl:grid-cols-2 @4xl:grid-cols-[minmax(0,1fr)_11rem_11rem_auto] @2xl:items-end"
           >
-            <label className="flex flex-col gap-1.5 font-medium">
+            <label className="flex min-w-0 flex-col gap-1.5 font-medium @2xl:col-span-2 @4xl:col-span-1">
               {t("kb.file")}
               <input
                 ref={input}
                 type="file"
                 required
                 accept=".pdf,.md,.txt"
-                className="rounded-control border border-line px-3 py-2 text-[15px] file:mr-3 file:rounded-control file:border-0 file:bg-vellum file:px-3 file:py-1"
+                className="w-full min-w-0 rounded-control border border-line px-3 py-2 text-[15px] file:mr-3 file:rounded-control file:border-0 file:bg-vellum file:px-3 file:py-1"
               />
             </label>
-            <label className="flex flex-col gap-1.5 font-medium">
+            <label className="flex min-w-0 flex-col gap-1.5 font-medium">
               {t("kb.kind")}
               <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
                 {KINDS.map((k) => (
@@ -100,7 +100,7 @@ export function KbScreen() {
                 ))}
               </Select>
             </label>
-            <label className="flex flex-col gap-1.5 font-medium">
+            <label className="flex min-w-0 flex-col gap-1.5 font-medium">
               {t("bom.columns.manufacturer")}
               <Input
                 maxLength={120}
@@ -108,10 +108,10 @@ export function KbScreen() {
                 onChange={(e) => setManufacturer(e.target.value)}
               />
             </label>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy} className="@2xl:col-span-2 @4xl:col-span-1">
               {t("kb.add")}
             </Button>
-            <p className="text-sm text-muted md:col-span-4">{t("kb.hint")}</p>
+            <p className="text-sm text-muted @2xl:col-span-2 @4xl:col-span-4">{t("kb.hint")}</p>
           </form>
         ) : null}
         {scope === "global" ? <p className="text-sm text-muted">{t("kb.globalLead")}</p> : null}

@@ -317,122 +317,124 @@ export function CompareScreen() {
         {bomError ? (
           <LoadError error={bomError} onRetry={retryBoms} />
         ) : (
-          <div className="grid items-start gap-8 min-[900px]:grid-cols-[55fr_45fr] min-[900px]:gap-10">
-            {loading ? (
-              <Skeleton rows={6} />
-            ) : (
-              <MaskPanel
-                aria-labelledby="verdict-title"
-                className="min-w-0 px-6 pb-8 pt-14 sm:px-10 sm:pb-10 sm:pt-16"
-              >
-                <Silk>{t("compare.silk", { project: project?.name ?? "—", a: va, b: vb })}</Silk>
-                <h2
-                  id="verdict-title"
-                  className="mt-3 max-w-[18ch] font-display text-[34px] leading-[1.05] text-silk sm:text-[48px]"
-                >
-                  {t(v.key, {
-                    x: v.params.x === undefined ? undefined : num(v.params.x),
-                    right: name(runB.variant, vb, true),
-                    left: name(runA.variant, va, false),
-                  })}
-                </h2>
-                <p className="mt-4 max-w-[52ch] text-[16px] leading-relaxed text-muted-dark">
-                  {t("compare.lead", {
-                    a: va,
-                    b: vb,
-                    linesA: num(byKey("lines").a),
-                    linesB: num(byKey("lines").b),
-                    findingsA: num(byKey("findings").a),
-                    findingsB: num(byKey("findings").b),
-                    costA: formatEur(byKey("cost").a, lang),
-                    costB: formatEur(byKey("cost").b, lang),
-                  })}
-                </p>
-                <table className="mt-6 w-full border-collapse text-left">
-                  <caption className="sr-only">{t("compare.metrics")}</caption>
-                  <thead className="sr-only">
-                    <tr>
-                      <th scope="col">{t("compare.metric")}</th>
-                      <th scope="col">{t("compare.colBars")}</th>
-                      <th scope="col">{t("compare.colValues")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((r) => (
-                      <tr key={r.key} className="border-t border-silk/25">
-                        <th scope="row" className="py-3 pr-3 text-[15px] font-normal">
-                          {r.label}
-                        </th>
-                        <td className="w-[40%] py-3 pr-3">
-                          <Bars a={r.a} b={r.b} />
-                        </td>
-                        <td className="py-3 text-right font-data text-[14px] leading-[1.35] whitespace-nowrap">
-                          <span className="block text-muted-dark">
-                            {va} {r.fmt(r.a)}
-                          </span>
-                          <span className="block">
-                            {vb} {r.fmt(r.b)}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </MaskPanel>
-            )}
-
-            <section aria-labelledby="diff-title" className="flex min-w-0 flex-col gap-3">
-              <h2 id="diff-title" className="text-[24px] font-semibold leading-tight">
-                {t("compare.differences", { count: disagree.length })}
-              </h2>
+          <div className="@container">
+            <div className="grid items-start gap-8 @3xl:grid-cols-[55fr_45fr] @3xl:gap-10">
               {loading ? (
-                <Skeleton rows={4} />
+                <Skeleton rows={6} />
               ) : (
-                <>
-                  <p className="text-muted">
-                    {t("compare.differencesLead", { n: disagree.length, total: diffs.length })}
+                <MaskPanel
+                  aria-labelledby="verdict-title"
+                  className="min-w-0 px-6 pb-8 pt-14 sm:px-10 sm:pb-10 sm:pt-16"
+                >
+                  <Silk>{t("compare.silk", { project: project?.name ?? "—", a: va, b: vb })}</Silk>
+                  <h2
+                    id="verdict-title"
+                    className="mt-3 max-w-[18ch] font-display text-[34px] leading-[1.05] text-silk @5xl:text-[48px]"
+                  >
+                    {t(v.key, {
+                      x: v.params.x === undefined ? undefined : num(v.params.x),
+                      right: name(runB.variant, vb, true),
+                      left: name(runA.variant, va, false),
+                    })}
+                  </h2>
+                  <p className="mt-4 max-w-[52ch] text-[16px] leading-relaxed text-muted-dark">
+                    {t("compare.lead", {
+                      a: va,
+                      b: vb,
+                      linesA: num(byKey("lines").a),
+                      linesB: num(byKey("lines").b),
+                      findingsA: num(byKey("findings").a),
+                      findingsB: num(byKey("findings").b),
+                      costA: formatEur(byKey("cost").a, lang),
+                      costB: formatEur(byKey("cost").b, lang),
+                    })}
                   </p>
-                  {disagree.length === 0 ? (
-                    <p className="text-muted">{t("compare.same")}</p>
-                  ) : (
-                    <section
-                      // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users must be able to scroll the table
-                      tabIndex={0}
-                      aria-labelledby="diff-title"
-                      className="overflow-x-auto"
-                    >
-                      <table className="w-full min-w-[460px] border-collapse text-left">
-                        <thead className="border-b-2 border-ink">
-                          <tr className="border-b border-ink">
-                            <th scope="col" className="py-2 pr-3 font-normal">
-                              {t("compare.colRefdes")}
-                            </th>
-                            <th scope="col" className="py-2 pr-3 font-normal">
-                              {t("compare.colChoice")}
-                            </th>
-                            <th scope="col" className="py-2 font-normal">
-                              {t("compare.colResult")}
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {disagree.map((d) => (
-                            <DiffRow
-                              key={d.refdes}
-                              d={d}
-                              la={va}
-                              lb={vb}
-                              toneA={runA.variant}
-                              toneB={runB.variant}
-                            />
-                          ))}
-                        </tbody>
-                      </table>
-                    </section>
-                  )}
-                </>
+                  <table className="mt-6 w-full border-collapse text-left">
+                    <caption className="sr-only">{t("compare.metrics")}</caption>
+                    <thead className="sr-only">
+                      <tr>
+                        <th scope="col">{t("compare.metric")}</th>
+                        <th scope="col">{t("compare.colBars")}</th>
+                        <th scope="col">{t("compare.colValues")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((r) => (
+                        <tr key={r.key} className="border-t border-silk/25">
+                          <th scope="row" className="py-3 pr-3 text-[15px] font-normal">
+                            {r.label}
+                          </th>
+                          <td className="w-[40%] py-3 pr-3">
+                            <Bars a={r.a} b={r.b} />
+                          </td>
+                          <td className="py-3 text-right font-data text-[14px] leading-[1.35] whitespace-nowrap">
+                            <span className="block text-muted-dark">
+                              {va} {r.fmt(r.a)}
+                            </span>
+                            <span className="block">
+                              {vb} {r.fmt(r.b)}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </MaskPanel>
               )}
-            </section>
+
+              <section aria-labelledby="diff-title" className="flex min-w-0 flex-col gap-3">
+                <h2 id="diff-title" className="text-[24px] font-semibold leading-tight">
+                  {t("compare.differences", { count: disagree.length })}
+                </h2>
+                {loading ? (
+                  <Skeleton rows={4} />
+                ) : (
+                  <>
+                    <p className="text-muted">
+                      {t("compare.differencesLead", { n: disagree.length, total: diffs.length })}
+                    </p>
+                    {disagree.length === 0 ? (
+                      <p className="text-muted">{t("compare.same")}</p>
+                    ) : (
+                      <section
+                        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users must be able to scroll the table
+                        tabIndex={0}
+                        aria-labelledby="diff-title"
+                        className="overflow-x-auto"
+                      >
+                        <table className="w-full min-w-[460px] border-collapse text-left">
+                          <thead className="border-b-2 border-ink">
+                            <tr className="border-b border-ink">
+                              <th scope="col" className="py-2 pr-3 font-normal">
+                                {t("compare.colRefdes")}
+                              </th>
+                              <th scope="col" className="py-2 pr-3 font-normal">
+                                {t("compare.colChoice")}
+                              </th>
+                              <th scope="col" className="py-2 font-normal">
+                                {t("compare.colResult")}
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {disagree.map((d) => (
+                              <DiffRow
+                                key={d.refdes}
+                                d={d}
+                                la={va}
+                                lb={vb}
+                                toneA={runA.variant}
+                                toneB={runB.variant}
+                              />
+                            ))}
+                          </tbody>
+                        </table>
+                      </section>
+                    )}
+                  </>
+                )}
+              </section>
+            </div>
           </div>
         )}
       </div>

@@ -40,7 +40,7 @@ export function DialogContent({
           </div>
           <D.Close
             aria-label={closeLabel}
-            className="rounded-control p-1.5 text-muted hover:bg-vellum/60 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
+            className="grid size-10 shrink-0 place-items-center rounded-control text-muted hover:bg-vellum/60 sm:size-8 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
           >
             <X size={18} aria-hidden />
           </D.Close>

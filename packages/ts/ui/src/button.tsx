@@ -15,7 +15,7 @@ export function buttonClass(
     "inline-flex items-center justify-center gap-2 rounded-control font-semibold transition-colors",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
     "disabled:cursor-not-allowed",
-    size === "sm" ? "h-8 px-3 text-[14px]" : "h-10 px-4 text-[15px]",
+    size === "sm" ? "h-10 px-3 text-[14px] sm:h-8" : "h-10 px-4 text-[15px]",
     VARIANTS[variant],
   );
 }

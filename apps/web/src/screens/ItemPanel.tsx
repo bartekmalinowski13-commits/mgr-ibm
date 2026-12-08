@@ -19,7 +19,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { api, call, problemMessage, type Schemas } from "../lib/api";
 import { ruleLabel } from "../lib/bomView";
-import { fieldLabel, findingMessage } from "../lib/findings";
+import { fieldLabel, findingMessage, rationaleText } from "../lib/findings";
 import type { BomItem } from "../lib/provenance";
 import { useModelLabel } from "../lib/queries";
 import { useSession } from "../lib/session";
@@ -221,7 +221,9 @@ export function ItemPanel({
             <ProvenanceGlyph kind={whyKind} />
             {t("panel.why")}
           </h3>
-          <p className="mt-1.5 text-[15px]">{why.rationale || origin(why, t, modelLabel)}</p>
+          <p className="mt-1.5 text-[15px]">
+            {rationaleText(why, t) || origin(why, t, modelLabel)}
+          </p>
           {why.rationale ? (
             <p className="mt-1 text-[13px] text-muted">{origin(why, t, modelLabel)}</p>
           ) : null}
@@ -286,7 +288,7 @@ export function ItemPanel({
                     {origin(p, t, modelLabel)}
                   </p>
                   {p.rationale && field !== "mpn" ? (
-                    <p className="text-muted">{p.rationale}</p>
+                    <p className="text-muted">{rationaleText(p, t)}</p>
                   ) : null}
                 </div>
               </li>
