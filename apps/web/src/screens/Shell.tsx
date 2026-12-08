@@ -86,17 +86,9 @@ export function Shell() {
 
   const sidebar = (
     <nav aria-label={t("nav.label")} className="flex h-full flex-col gap-5 p-4">
-      <Link
-        to="/start"
-        onClick={close}
-        className="flex items-center gap-3 px-1 pt-1"
-        aria-label="BMP · BOM Agent"
-      >
-        <BmpLogo className="h-8" label="" />
-        <span
-          aria-hidden
-          className="border-l border-line pl-3 text-[14px] font-semibold text-muted"
-        >
+      <Link to="/start" onClick={close} className="flex items-center gap-3 px-1 pt-1">
+        <BmpLogo className="h-8" />
+        <span className="border-l border-line pl-3 text-[14px] font-semibold text-muted">
           BOM Agent
         </span>
       </Link>
