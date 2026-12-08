@@ -3,14 +3,17 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../lib/i18n";
+import type { NewRunPreset } from "../lib/layout";
 
 const post = vi.fn();
 vi.mock("../lib/api", async (orig) => ({
   ...(await orig<typeof import("../lib/api")>()),
   api: { POST: (...args: unknown[]) => post(...args) },
 }));
+const DEFAULT_PROJECTS = [{ id: "p1", name: "ECG", is_sample: false }];
+let projectItems: { id: string; name: string; is_sample: boolean }[] = DEFAULT_PROJECTS;
 vi.mock("../lib/queries", () => ({
-  useProjects: () => ({ data: { items: [{ id: "p1", name: "ECG" }] } }),
+  useProjects: () => ({ data: { items: projectItems } }),
   useModels: () => ({
     data: [
       { id: "soon", display_name: "Claude Sonnet EU", license_class: "closed", available: false },
@@ -39,16 +42,17 @@ const keyOf = (call: unknown[]) =>
   (call[1] as { headers: Record<string, string> }).headers["Idempotency-Key"];
 const variantOf = (call: unknown[]) => (call[1] as { body: { variant: string } }).body.variant;
 
-function renderDialog(onClose = vi.fn()) {
+function renderDialog(onClose = vi.fn(), preset: NewRunPreset = { projectId: "p1" }) {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <NewRunDialog preset={{ projectId: "p1" }} onClose={onClose} />
+      <NewRunDialog preset={preset} onClose={onClose} />
     </QueryClientProvider>,
   );
   return onClose;
 }
 
 beforeEach(() => {
+  projectItems = DEFAULT_PROJECTS;
   post.mockReset();
   navigate.mockReset();
 });
@@ -140,5 +144,41 @@ describe("NewRunDialog model picker", () => {
     const ready = screen.getByRole("option", { name: /GPT EU/ }) as HTMLOptionElement;
     expect(ready.disabled).toBe(false);
     expect(ready.selected).toBe(true);
+  });
+});
+
+describe("NewRunDialog device templates", () => {
+  const samples = [
+    { id: "mine", name: "Pulsoksymetr – moja wersja", is_sample: false },
+    { id: "s-ecg", name: "[Sample] ECG front-end", is_sample: true },
+    { id: "s-ox", name: "[Sample] Pulse oximeter", is_sample: true },
+  ];
+  const projectSelect = () => screen.getByLabelText(/^(project|projekt)/i) as HTMLSelectElement;
+
+  it("picks the sample project of the template, so the run has design files", () => {
+    projectItems = samples;
+    renderDialog(vi.fn(), { template: "pulseox" });
+    expect(projectSelect().value).toBe("s-ox");
+    expect(screen.getByText(/\[Sample\] Pulse oximeter/, { selector: "p *, p" })).toBeTruthy();
+  });
+
+  it("keeps a project the user came with over the template's sample", () => {
+    projectItems = samples;
+    renderDialog(vi.fn(), { template: "ecg", projectId: "mine" });
+    expect(projectSelect().value).toBe("mine");
+  });
+
+  it("says that a template without a sample design needs the user's files", () => {
+    projectItems = samples;
+    renderDialog(vi.fn(), { template: "infusion" });
+    expect(projectSelect().value).toBe("");
+    expect(screen.getByRole("note").textContent).toMatch(/plik|files/i);
+  });
+
+  it("asks for files when the organisation deleted the template's sample", () => {
+    projectItems = [samples[0] as (typeof samples)[number]];
+    renderDialog(vi.fn(), { template: "eeg" });
+    expect(projectSelect().value).toBe("");
+    expect(screen.getByRole("note").textContent).toMatch(/plik|files/i);
   });
 });

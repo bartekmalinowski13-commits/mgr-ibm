@@ -61,7 +61,8 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
   const projects = useProjects();
   const models = useModels();
   const template = preset.template ? TEMPLATES[preset.template] : undefined;
-  const [projectId, setProjectId] = useState(preset.projectId ?? "");
+  /** what the user picked; until then the preset's project or the template's sample */
+  const [picked, setProjectId] = useState<string>();
   const [variant, setVariant] = useState<Choice>("B");
   const [modelId, setModelId] = useState("");
   const [device, setDevice] = useState(
@@ -78,6 +79,10 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
   const created = useRef(new Map<"A" | "B", { payload: string; run: Schemas["Run"] }>());
   const model = modelId || models.data?.find((m) => m.available)?.id || "";
   const list = projects.data?.items ?? [];
+  const sample = template?.sample
+    ? list.find((p) => p.is_sample && p.name.endsWith(template.sample as string))
+    : undefined;
+  const projectId = picked ?? preset.projectId ?? sample?.id ?? "";
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -175,6 +180,25 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
               )
             }
           </Field>
+
+          {preset.template && !preset.projectId ? (
+            <p role="note" className="pb-2 text-sm text-muted sm:pl-[204px]">
+              {sample ? (
+                t("newRun.templateSample", { name: sample.name })
+              ) : (
+                <>
+                  {t("newRun.templateNoSample")}{" "}
+                  <Link
+                    to="/projects"
+                    onClick={onClose}
+                    className="font-medium text-ink underline underline-offset-4"
+                  >
+                    {t("projects.new")}
+                  </Link>
+                </>
+              )}
+            </p>
+          ) : null}
 
           <fieldset className="grid gap-2 py-2 sm:grid-cols-[180px_1fr] sm:gap-6">
             <legend className="sr-only">{t("newRun.variant")}</legend>
