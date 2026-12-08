@@ -58,6 +58,9 @@ def test_single_label_compose_service_is_private(url: str) -> None:
 @pytest.mark.parametrize("url", ["http://gpu.plant.internal/v1", "http://a.lan", "http://b.local"])
 def test_private_suffixes_are_private(url: str) -> None:
     assert is_private_endpoint(url)
+
+
+def test_home_arpa_is_private() -> None:
     assert is_private_endpoint("http://gpu.home.arpa")
 
 
@@ -89,6 +92,40 @@ def test_ipv6_ula_is_private() -> None:
     assert is_private_endpoint("http://[fd12:3456::1]:8000")
     assert is_private_endpoint("http://[fe80::1]")
     assert not is_private_endpoint("http://[2001:4860:4860::8888]")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://134744072",
+        "http://0x08080808",
+        "http://8",
+        "http://0x7f000001",
+        "http://-x",
+        "http://1abc",
+    ],
+)
+def test_dotless_numeric_hosts_are_not_private(url: str) -> None:
+    assert not is_private_endpoint(url)
+
+
+@pytest.mark.parametrize("url", ["http://vllm", "http://ollama:11434", "http://my-svc-1:80"])
+def test_letter_led_single_label_hosts_stay_private(url: str) -> None:
+    assert is_private_endpoint(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://evil.com\\@10.0.0.1",
+        "http://10.0.0.1\\evil.com",
+        "http://evil.com\t@10.0.0.1",
+        "http://10.0.0.1 .evil.com",
+        "http://vllm\n:8000",
+    ],
+)
+def test_backslash_and_whitespace_are_rejected(url: str) -> None:
+    assert not is_private_endpoint(url)
 
 
 @pytest.mark.parametrize(

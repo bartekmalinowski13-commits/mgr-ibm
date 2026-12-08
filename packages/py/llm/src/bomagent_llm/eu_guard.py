@@ -68,6 +68,9 @@ _PRIVATE_NETWORKS = tuple(
         "fe80::/10",
     )
 )
+#: a single-label host is private only if it is a real DNS label that starts with a letter;
+#: dotless numbers (``134744072``, ``0x08080808``) are IPv4 forms the OS resolver accepts
+_DNS_LABEL = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 _PRIVATE_SUFFIXES = (".internal", ".local", ".lan", ".home.arpa")
 
 
@@ -181,6 +184,8 @@ def assert_eu_only(problems: Iterable[str]) -> None:
 def _host_of(url: str) -> str:
     """Lower-cased host without trailing dot ('' when there is none); never resolves DNS."""
     text = url.strip()
+    if "\\" in text or any(c.isspace() or not c.isprintable() for c in text):
+        return ""  # parser differentials (``evil.com\\@10.0.0.1``): refuse rather than guess
     if "//" not in text:
         text = "//" + text  # ``vllm:8000`` would otherwise parse as scheme ``vllm``
     try:
@@ -215,7 +220,7 @@ def is_private_endpoint(url: str, allowed_hosts: Sequence[str] = ()) -> bool:
     if (ip_private := _is_private_ip(host)) is not None:
         return ip_private
     if "." not in host or host.endswith(_PRIVATE_SUFFIXES):
-        return True
+        return "." in host or _DNS_LABEL.match(host) is not None
     for raw in allowed_hosts:
         entry = raw.strip().rstrip(".").lower()
         if raw.strip().startswith("."):
