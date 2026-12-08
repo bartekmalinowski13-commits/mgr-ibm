@@ -2050,6 +2050,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "sample_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Key"
           }
         },
         "required": [

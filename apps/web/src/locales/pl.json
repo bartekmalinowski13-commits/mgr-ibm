@@ -123,10 +123,6 @@
   },
   "start": {
     "greeting": "Cześć, {{name}}.",
-    "newRunTitle": "Nowy przebieg BOM",
-    "newRunLead": "Zacznij od pustego projektu albo od szablonu urządzenia – szablon wypełni wymagania (część aplikacyjna, zasilanie).",
-    "blank": "Pusty projekt",
-    "blankHint": "Własne pliki KiCad",
     "stats": {
       "activeRuns": "Aktywne przebiegi",
       "activeRunsEmpty": "Nic się teraz nie liczy. Uruchom przebieg dla projektu.",
@@ -134,24 +130,6 @@
       "projectsEmpty": "Nie masz jeszcze projektu. Załóż pierwszy i wgraj pliki.",
       "completed": "Gotowe zestawienia",
       "completedEmpty": "Tu pojawią się zestawienia do przeglądu."
-    },
-    "templates": {
-      "ecg": {
-        "title": "Holter EKG, 3 kanały",
-        "hint": "Część BF, bateria"
-      },
-      "pulseox": {
-        "title": "Pulsoksymetr na palec",
-        "hint": "Część BF, USB"
-      },
-      "eeg": {
-        "title": "Wzmacniacz EEG, 8 kanałów",
-        "hint": "Część CF, bateria"
-      },
-      "infusion": {
-        "title": "Pompa infuzyjna",
-        "hint": "Część CF, sieć"
-      }
     },
     "lead": {
       "review_one": "Zestawienie z przebiegu <b>#{{id}}</b> jest gotowe.",
@@ -165,8 +143,6 @@
       "empty": "Nie masz jeszcze żadnego przebiegu. Uruchom pierwszy, a tu pojawią się uwagi do przejrzenia."
     },
     "reviewNotes": "Przejrzyj uwagi",
-    "templatesTitle": "Zacznij od przykładowego urządzenia",
-    "templatesHint": "albo załóż projekt i wgraj pliki",
     "budgetValue": "{{percent}}% z {{limit}}",
     "recent": {
       "title": "Ostatnie przebiegi",
@@ -182,7 +158,35 @@
     "kpis": "Najważniejsze liczby",
     "kpiCost": "Koszt LLM w tym miesiącu, limit {{limit}}",
     "kpiProjects": "Projekty w organizacji",
-    "kpiRuns": "Przebiegi łącznie"
+    "kpiRuns": "Przebiegi łącznie",
+    "samplesTitle": "Przykładowe projekty",
+    "samplesLead": "Pliki są gotowe, a wymagania urządzenia ustawią się same. Kliknij i uruchom przebieg.",
+    "samplesNone": "Przykłady zostały usunięte z tej organizacji. Właściciel może je przywrócić.",
+    "samplesNoneOwner": "Przykłady zostały usunięte z tej organizacji. Przywróć je przyciskiem powyżej.",
+    "own": "Twój projekt",
+    "ownHint": "Wgraj pliki KiCad, EDIF albo PDF",
+    "samples": {
+      "ecg-frontend": {
+        "title": "EKG, 3 odprowadzenia",
+        "hint": "KiCad 8 · część BF, bateria, defibrylacja"
+      },
+      "eeg-2ch": {
+        "title": "EEG, 2 kanały",
+        "hint": "KiCad 9 · część CF, bateria"
+      },
+      "pulse-oximeter": {
+        "title": "Pulsoksymetr",
+        "hint": "KiCad 6 · część BF, USB"
+      },
+      "ecg-patch": {
+        "title": "Plaster EKG",
+        "hint": "Netlista EDIF · część BF, bateria, defibrylacja"
+      },
+      "thermometer": {
+        "title": "Termometr cyfrowy",
+        "hint": "Tabela BOM w PDF · część BF, bateria"
+      }
+    }
   },
   "projects": {
     "title": "Projekty",
@@ -239,8 +243,6 @@
     "closed": "zamknięty",
     "openWeight": "otwarte wagi",
     "comingSoon": "wkrótce",
-    "templateSample": "Ten przykład ma gotowe pliki: wybrano projekt {{name}}. Szablon ustawia tylko wymagania urządzenia (część aplikacyjna, zasilanie).",
-    "templateNoSample": "Ten przykład ustawia tylko wymagania urządzenia i nie ma plików projektu. Wybierz swój projekt albo załóż nowy i wgraj schemat.",
     "device": "Nazwa urządzenia",
     "appliedPart": "Część aplikacyjna",
     "appliedParts": {
@@ -259,7 +261,8 @@
     "defib": "Odporność na defibrylację",
     "submit": "Uruchom przebieg",
     "started": "Uruchomiono przebieg",
-    "partlyStarted": "Wariant {{variants}} został już uruchomiony; ponowna próba uruchomi tylko pozostałe."
+    "partlyStarted": "Wariant {{variants}} został już uruchomiony; ponowna próba uruchomi tylko pozostałe.",
+    "sampleNote": "Projekt przykładowy: wymagania urządzenia są już ustawione, możesz je zmienić."
   },
   "run": {
     "title": "Przebieg",

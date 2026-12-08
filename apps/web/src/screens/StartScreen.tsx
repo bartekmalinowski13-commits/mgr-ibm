@@ -18,7 +18,7 @@ import { useSession } from "../lib/session";
 import { BmpKpis } from "./bmp";
 import { AddSamplesButton } from "./common";
 import { FirstBomChecklist } from "./FirstBomChecklist";
-import { TEMPLATES, TemplateArt } from "./templates";
+import { SAMPLE_KEYS, SampleArt } from "./samples";
 
 const STATUS: Record<string, Status> = {
   queued: "pending",
@@ -31,7 +31,7 @@ const STATUS: Record<string, Status> = {
 const shortId = (id: string) => id.slice(0, 8);
 const bold = { b: <strong className="font-semibold" /> };
 
-/** Sheet 1 of the flow (ADR-0019): greeting, start from a device, recent runs. */
+/** Sheet 1 of the flow (ADR-0019): greeting, start from a sample project, recent runs. */
 export function StartScreen() {
   const { t, i18n } = useTranslation();
   const { session, orgId } = useSession();
@@ -47,6 +47,11 @@ export function StartScreen() {
   const lang = i18n.language;
 
   const noSamples = !!projects.data && !projects.data.items.some((p) => p.is_sample);
+  /** the organisation's sample projects, in catalogue order (an owner may have deleted some) */
+  const samples = SAMPLE_KEYS.flatMap((key) => {
+    const project = projects.data?.items.find((p) => p.sample_key === key);
+    return project ? [{ key, project }] : [];
+  });
   const items = runs.data?.items ?? [];
   const active = items.filter((r) => r.status === "queued" || r.status === "running");
   const done = items.filter((r) => r.status === "completed");
@@ -160,59 +165,61 @@ export function StartScreen() {
         />
       ) : null}
 
-      <section aria-labelledby="templates-title" className="flex flex-col gap-3">
+      <section aria-labelledby="samples-title" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <h3 id="templates-title" className="text-[24px] font-semibold leading-tight">
-            {t("start.templatesTitle")}
-          </h3>
-          <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[15px] text-muted">
-            {isOwner && noSamples ? <AddSamplesButton /> : null}
+          <div>
+            <h3 id="samples-title" className="text-[24px] font-semibold leading-tight">
+              {t("start.samplesTitle")}
+            </h3>
+            <p className="text-[15px] text-muted">{t("start.samplesLead")}</p>
+          </div>
+          {isOwner && noSamples ? <AddSamplesButton /> : null}
+        </div>
+        <ul
+          aria-labelledby="samples-title"
+          className="grid grid-cols-2 border-b border-r border-ink sm:grid-cols-3 lg:grid-cols-6"
+        >
+          <li className="border-l border-t border-ink">
             <Link
               to="/projects"
-              className="inline-flex min-h-10 items-center underline underline-offset-4 hover:text-ink"
-            >
-              {t("start.templatesHint")}
-            </Link>
-          </p>
-        </div>
-        <ul className="grid grid-cols-2 border-b border-r border-ink sm:grid-cols-3 lg:grid-cols-5">
-          <li className="border-l border-t border-ink">
-            <button
-              type="button"
-              onClick={() => openNewRun()}
               className="hatch flex h-full min-h-[200px] w-full flex-col items-center justify-center gap-3 p-4 text-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink"
             >
               <span className="grid size-12 place-items-center rounded-full border border-ink bg-sheet">
                 <Plus size={20} aria-hidden />
               </span>
-              <span className="font-semibold">{t("start.blank")}</span>
-            </button>
+              <span>
+                <span className="block font-semibold">{t("start.own")}</span>
+                <span className="block text-[15px] text-muted">{t("start.ownHint")}</span>
+              </span>
+            </Link>
           </li>
-          {(Object.keys(TEMPLATES) as (keyof typeof TEMPLATES)[]).map((key) => (
-            <li
-              key={key}
-              className="border-l border-t border-ink last:col-span-2 sm:last:col-span-2 lg:last:col-span-1"
-            >
+          {samples.map(({ key, project }) => (
+            <li key={key} className="border-l border-t border-ink">
               <button
                 type="button"
-                onClick={() => openNewRun({ template: key })}
+                onClick={() => openNewRun({ projectId: project.id, sample: key })}
                 className="flex h-full w-full flex-col items-start gap-3 p-4 text-left hover:bg-vellum focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink"
               >
                 <span className="flex w-full justify-center pt-4 pb-2">
-                  <TemplateArt template={key} />
+                  <SampleArt sample={key} />
                 </span>
                 <span>
                   <span className="block text-[17px] font-semibold leading-snug">
-                    {t(`start.templates.${key}.title`)}
+                    {t(`start.samples.${key}.title`)}
                   </span>
                   <span className="block text-[15px] text-muted">
-                    {t(`start.templates.${key}.hint`)}
+                    {t(`start.samples.${key}.hint`)}
                   </span>
                 </span>
               </button>
             </li>
           ))}
         </ul>
+        {projects.data && samples.length === 0 ? (
+          <p className="text-[15px] text-muted">
+            {t(isOwner ? "start.samplesNoneOwner" : "start.samplesNone")}
+          </p>
+        ) : null}
       </section>
 
       <section aria-labelledby="recent-title" className="flex flex-col gap-3">

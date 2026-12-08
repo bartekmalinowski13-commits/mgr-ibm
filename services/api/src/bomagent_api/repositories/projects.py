@@ -18,6 +18,7 @@ _PROJECT_COLS = (
     projects.c.created_by,
     projects.c.created_at,
     projects.c.sample_key.is_not(None).label("is_sample"),
+    projects.c.sample_key,
 )
 _FILE_COLS = (
     files.c.id,

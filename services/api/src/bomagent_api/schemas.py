@@ -91,6 +91,8 @@ class Project(_M):
     created_at: datetime
     #: added by the platform as a sample (``[Sample] ...``); only these can be deleted
     is_sample: bool = False
+    #: the sample's catalogue key (``ecg-frontend``...), stable across renames; null otherwise
+    sample_key: str | None = None
 
 
 class SamplesAdded(_M):

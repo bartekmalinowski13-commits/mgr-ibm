@@ -151,3 +151,11 @@ Assumptions made without consultation (the human was unavailable). Format: date 
   runs use a fixed version.
 - **Note:** the Azure deployments were created from a Claude Code session on the owner's explicit
   instruction, an exception to CLAUDE.md rule 6.
+
+## 2026-12-08 - Start offers sample projects instead of device templates
+- **Assumption:** each sample project carries the device its files describe. The ECG patch is
+  BF, battery, defibrillation-proof (a wearable ECG electrode stays on during defibrillation);
+  the digital thermometer is BF, battery, not defibrillation-proof. Set in
+  `apps/web/src/screens/samples.tsx`; the user can change them in the new-run dialog.
+- **Assumption:** the infusion-pump template is dropped: it had no design files, so it could not
+  start a run on its own. "Your project" (upload files) takes its place on Start.

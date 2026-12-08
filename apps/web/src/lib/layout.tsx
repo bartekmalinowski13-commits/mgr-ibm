@@ -1,9 +1,11 @@
 import { createContext, type ReactNode, useContext, useEffect } from "react";
 import { createPortal } from "react-dom";
+import type { SampleKey } from "../screens/samples";
 
 export interface NewRunPreset {
   projectId?: string;
-  template?: "ecg" | "pulseox" | "eeg" | "infusion";
+  /** a sample project: its catalogue key fills in the device requirements */
+  sample?: SampleKey;
 }
 
 /**
