@@ -492,17 +492,15 @@ function Counters({ rows }: { rows: { variant: string; usage: Record<string, unk
                   {t("run.variant", { variant: r.variant })}
                 </span>
               </h3>
-              <dl className="contents">
-                {cells.map((c) => (
-                  <div
-                    key={c.label}
-                    className="border-line-soft py-2 pr-4 sm:border-l sm:px-4 sm:py-3"
-                  >
-                    <dt className="text-[14px] text-muted">{c.label}</dt>
-                    <dd className="font-data text-[17px]">{c.value}</dd>
-                  </div>
-                ))}
-              </dl>
+              {cells.map((c) => (
+                <dl
+                  key={c.label}
+                  className="border-line-soft py-2 pr-4 sm:border-l sm:px-4 sm:py-3"
+                >
+                  <dt className="text-[14px] text-muted">{c.label}</dt>
+                  <dd className="font-data text-[17px]">{c.value}</dd>
+                </dl>
+              ))}
             </div>
           );
         })}

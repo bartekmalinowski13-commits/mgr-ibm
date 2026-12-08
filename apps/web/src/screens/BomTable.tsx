@@ -277,7 +277,7 @@ export function BomTable({
           <summary className={cn(tool, "cursor-pointer list-none")}>
             <Columns3 size={15} aria-hidden /> {t("bom.columnsMenu")}
           </summary>
-          <fieldset className="absolute right-0 z-20 mt-1 flex min-w-[180px] flex-col sm:left-0 sm:right-auto gap-1 rounded-control border border-ink bg-sheet p-3">
+          <fieldset className="mt-1 flex min-w-[180px] flex-col gap-1 rounded-control border border-ink bg-sheet p-3 sm:absolute sm:left-0 sm:z-20">
             <legend className="sr-only">{t("bom.columnsMenu")}</legend>
             {table.getAllLeafColumns().map((c) => (
               <label key={c.id} className="inline-flex items-center gap-2">
