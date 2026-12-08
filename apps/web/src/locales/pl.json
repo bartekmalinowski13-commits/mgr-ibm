@@ -196,11 +196,11 @@
     "create": "Utwórz projekt",
     "created": "Utworzono projekt",
     "empty": "Projekt to zestaw plików jednego urządzenia. Utwórz pierwszy projekt, a potem wgraj pliki KiCad.",
-    "files": "Pliki projektowe",
-    "drop": "Przeciągnij tutaj pliki projektu (KiCad .kicad_sch/.kicad_pro/.kicad_pcb, IPC-2581 .xml, EDIF .edf, ODB++ .tgz/.zip, DXF z listą części, BOM w PDF/CSV) albo",
+    "files": "Pliki konstrukcyjne",
+    "drop": "Przeciągnij tutaj pliki konstrukcyjne (KiCad .kicad_sch/.kicad_pro/.kicad_pcb, IPC-2581 .xml, EDIF .edf, ODB++ .tgz/.zip, DXF z listą części, BOM w PDF/CSV) albo",
     "browse": "wybierz z dysku",
     "dropHint": "Do 64 MB na plik. Pliki są sprawdzane w izolowanym środowisku przed użyciem.",
-    "noFiles": "Brak plików. Wgraj schemat KiCad, żeby uruchomić przebieg.",
+    "noFiles": "Brak plików konstrukcyjnych. Wgraj schemat KiCad, żeby uruchomić przebieg.",
     "runs": "Przebiegi projektu",
     "noRuns": "Ten projekt nie ma jeszcze przebiegu.",
     "startRun": "Uruchom przebieg",
@@ -262,7 +262,10 @@
     "submit": "Uruchom przebieg",
     "started": "Uruchomiono przebieg",
     "partlyStarted": "Wariant {{variants}} został już uruchomiony; ponowna próba uruchomi tylko pozostałe.",
-    "sampleNote": "Projekt przykładowy: wymagania urządzenia są już ustawione, możesz je zmienić."
+    "sampleNote": "Projekt przykładowy: wymagania urządzenia są już ustawione, możesz je zmienić.",
+    "version": "Wersja",
+    "versionHint": "Przebieg czyta dokładnie pliki tej wersji.",
+    "notReady": "niegotowa"
   },
   "run": {
     "title": "Przebieg",
@@ -570,12 +573,16 @@
     "reauth-required": "Twoje logowanie wygasło. Zaloguj się ponownie przez dostawcę tożsamości swojej organizacji.",
     "run-not-cancellable": "Anulować można tylko przebieg oczekujący lub trwający.",
     "runtime-variant": "To środowisko nie obsługuje wybranego wariantu. Wybierz inny wariant.",
-    "sample-read-only": "Projekty przykładowe są tylko do odczytu. Utwórz własny projekt, aby wgrać pliki.",
+    "sample-read-only": "Projektu przykładowego nie można zmieniać.",
     "slug-taken": "Ten adres organizacji jest już zajęty. Wybierz inny.",
     "sso-not-ready": "Wymuszenie logowania jednokrotnego wymaga działającego połączenia i co najmniej jednej zweryfikowanej domeny.",
     "sso-required": "Twoja organizacja wymaga logowania jednokrotnego dla tej domeny e-mail. Użyj przycisku SSO.",
     "unsupported-type": "Nieobsługiwany typ pliku. Wgraj plik PDF, Markdown lub tekstowy.",
-    "user-token-required": "Ta czynność wymaga zalogowanego użytkownika, a nie klucza API."
+    "user-token-required": "Ta czynność wymaga zalogowanego użytkownika, a nie klucza API.",
+    "revision-frozen": "Ta wersja została już użyta w przebiegu i nie można jej zmieniać. Wgraj nową wersję.",
+    "draft-exists": "Istnieje już wersja robocza (szkic). Dodaj pliki do niej.",
+    "label-taken": "Inna wersja tego projektu ma już taką nazwę.",
+    "revision-not-ready": "Ta wersja nie jest gotowa: potrzebuje co najmniej jednego sprawdzonego pliku konstrukcyjnego i żadnego, który jest jeszcze sprawdzany."
   },
   "compare": {
     "title": "Porównanie wariantów",
@@ -900,5 +907,30 @@
       "kind": "Rodzaj",
       "notes": "Uwagi"
     }
+  },
+  "revisions": {
+    "title": "Wersje",
+    "versionN": "wersja {{n}}",
+    "beforeVersions": "sprzed wersji",
+    "draft": "szkic",
+    "frozen": "zamrożona",
+    "files_one": "{{count}} plik konstrukcyjny",
+    "files_few": "{{count}} pliki konstrukcyjne",
+    "files_many": "{{count}} plików konstrukcyjnych",
+    "files_other": "{{count}} pliku konstrukcyjnego",
+    "ready": "gotowa",
+    "notReady": "niegotowa",
+    "notReadyReason": "brak sprawdzonego pliku konstrukcyjnego albo plik jest jeszcze sprawdzany",
+    "select": "Pokaż pliki: {{name}}",
+    "filesOf": "Pliki konstrukcyjne: {{name}}",
+    "frozenNote": "Ta wersja została użyta w przebiegu, więc jej plików nie można zmieniać. Wgraj nową wersję, żeby podmienić pliki.",
+    "draftNote": "Ta wersja to szkic: możesz dodawać i usuwać pliki konstrukcyjne, dopóki nie użyje jej przebieg.",
+    "newVersion": "Wgraj nową wersję",
+    "created": "Utworzono nową wersję: dodaj jej pliki konstrukcyjne",
+    "rename": "Zmień nazwę: {{name}}",
+    "renameLabel": "Nazwa wersji",
+    "renamed": "Zmieniono nazwę wersji",
+    "inputFiles": "Użyte pliki konstrukcyjne ({{count}})",
+    "noRevisions": "Brak wersji."
   }
 }

@@ -110,7 +110,8 @@ async def check_storage(conn: AsyncConnection, new_bytes: int, replaced_bytes: i
     used = (
         await conn.execute(
             text(
-                "SELECT (SELECT COALESCE(sum(size_bytes), 0) FROM projects.files)"
+                "SELECT (SELECT COALESCE(sum(size_bytes), 0) FROM (SELECT DISTINCT ON (object_key)"
+                " size_bytes FROM projects.files) f)"  # versions share stored objects
                 " + (SELECT COALESCE(sum(size_bytes), 0) FROM kb.documents"
                 " WHERE tenant_id = app.current_tenant_id() AND superseded_at IS NULL)"
             )

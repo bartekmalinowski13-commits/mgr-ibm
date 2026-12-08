@@ -143,24 +143,50 @@ async def _registered_run(app_engine, store, tenant, *, missing_object: bool = F
             ),
             {"i": pid, "t": tenant.tenant_id},
         )
+        rev = uuid.uuid4()  # the design revision the run reads (ADR-0021)
+        await conn.execute(
+            text(
+                "INSERT INTO projects.revisions (id, tenant_id, project_id, seq, label,"
+                " created_by) VALUES (:r, :t, :p, 1, 'v1', 'u')"
+            ),
+            {"r": rev, "t": tenant.tenant_id, "p": pid},
+        )
+        manifest = []
         for path in kicad_project_paths("pulse-ox"):
             key = tenant_key(tenant.tenant_id, "projects", str(pid), path.name)
             if not missing_object:
                 store.objects[key] = path.read_bytes()
             await conn.execute(
                 text(
-                    "INSERT INTO projects.files (id, tenant_id, project_id, name, object_key,"
-                    " sha256, size_bytes, created_by, status) VALUES (:i, :t, :p, :n, :k,"
-                    " repeat('a', 64), 1, 'u', 'parsed')"
+                    "INSERT INTO projects.files (id, tenant_id, project_id, revision_id, name,"
+                    " object_key, sha256, size_bytes, created_by, status) VALUES (:i, :t, :p,"
+                    " :v, :n, :k, repeat('a', 64), 1, 'u', 'parsed')"
                 ),
-                {"i": uuid.uuid4(), "t": tenant.tenant_id, "p": pid, "n": path.name, "k": key},
+                {
+                    "i": uuid.uuid4(),
+                    "t": tenant.tenant_id,
+                    "p": pid,
+                    "v": rev,
+                    "n": path.name,
+                    "k": key,
+                },
+            )
+            manifest.append(
+                {"name": path.name, "sha256": "a" * 64, "size_bytes": 1, "object_key": key}
             )
         await conn.execute(
             text(
-                "INSERT INTO runs.runs (id, tenant_id, project_id, variant, runtime, model_id,"
-                " created_by) VALUES (:r, :t, :p, 'B', 'langgraph_b', 'fake-closed', 'u')"
+                "UPDATE projects.revisions SET status = 'frozen', frozen_at = now() WHERE id = :r"
             ),
-            {"r": rid, "t": tenant.tenant_id, "p": pid},
+            {"r": rev},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs.runs (id, tenant_id, project_id, variant, runtime, model_id,"
+                " created_by, revision_id, input_files) VALUES (:r, :t, :p, 'B', 'langgraph_b',"
+                " 'fake-closed', 'u', :v, CAST(:m AS jsonb))"
+            ),
+            {"r": rid, "t": tenant.tenant_id, "p": pid, "v": rev, "m": json.dumps(manifest)},
         )
     return rid
 

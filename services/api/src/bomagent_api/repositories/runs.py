@@ -10,7 +10,14 @@ from sqlalchemy import ColumnElement, Text, cast, func, insert, literal, select,
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from bomagent_api.repositories.tables import bom_versions, runs
+from bomagent_api.repositories.tables import bom_versions, revisions, runs
+
+_REVISION_LABEL = (
+    select(revisions.c.label)
+    .where(revisions.c.id == runs.c.revision_id)
+    .correlate(runs)
+    .scalar_subquery()
+)
 
 _RUN_COLS = (
     runs.c.id,
@@ -26,12 +33,24 @@ _RUN_COLS = (
     runs.c.started_at,
     runs.c.finished_at,
     runs.c.kb_snapshot_id,
+    runs.c.revision_id,
+    _REVISION_LABEL.label("revision_label"),
+    runs.c.input_files,
 )
+
+
+def _public(row: Any) -> dict[str, Any]:
+    """A run row for the API: the manifest without the internal object keys."""
+    out = dict(row._mapping)
+    out["input_files"] = [
+        {k: f[k] for k in ("name", "sha256", "size_bytes")} for f in out["input_files"] or []
+    ]
+    return out
 
 
 async def get(conn: AsyncConnection, run_id: uuid.UUID) -> dict[str, Any] | None:
     row = (await conn.execute(select(*_RUN_COLS).where(runs.c.id == run_id))).first()
-    return dict(row._mapping) if row is not None else None
+    return _public(row) if row is not None else None
 
 
 async def list_page(
@@ -47,7 +66,7 @@ async def list_page(
     if after is not None:
         stmt = stmt.where(after)
     stmt = stmt.order_by(runs.c.created_at.desc(), runs.c.id.desc()).limit(limit)
-    return [dict(r._mapping) for r in await conn.execute(stmt)]
+    return [_public(r) for r in await conn.execute(stmt)]
 
 
 async def has_active_run(conn: AsyncConnection, project_id: uuid.UUID) -> bool:
@@ -71,6 +90,7 @@ async def get_for_rerun(conn: AsyncConnection, run_id: uuid.UUID) -> Any | None:
                 runs.c.runtime,
                 runs.c.model_id,
                 runs.c.requirements,
+                runs.c.revision_id,
             ).where(runs.c.id == run_id)
         )
     ).first()
@@ -87,6 +107,8 @@ async def insert_run(
     requirements: dict[str, Any],
     kb_snapshot_id: str | None,
     created_by: str,
+    revision_id: uuid.UUID,
+    input_files: list[dict[str, Any]],
 ) -> None:
     await conn.execute(
         insert(runs).values(
@@ -99,6 +121,8 @@ async def insert_run(
             requirements=cast(literal(json.dumps(requirements), Text), JSONB),
             kb_snapshot_id=kb_snapshot_id,
             created_by=created_by,
+            revision_id=revision_id,
+            input_files=cast(literal(json.dumps(input_files), Text), JSONB),
         )
     )
 

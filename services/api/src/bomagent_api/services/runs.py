@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from bomagent_api import idempotency
 from bomagent_api.pagination import clamp, encode_cursor, page_filter
 from bomagent_api.plans import check_new_run
-from bomagent_api.repositories import projects as projects_repo
 from bomagent_api.repositories import runs as repo
 from bomagent_api.repositories.tables import runs as runs_table
 from bomagent_api.schemas import (
@@ -33,6 +32,7 @@ from bomagent_api.schemas import (
     RunCreate,
     RunStep,
 )
+from bomagent_api.services import revisions
 from bomagent_api.services.outbox import deliver_now
 from bomagent_api.services.projects import get_project
 from bomagent_bom.diff import diff_versions
@@ -135,21 +135,17 @@ async def start_run(
     runtime: str,
     model_id: str,
     requirements: dict[str, Any],
+    revision_id: uuid.UUID | None = None,
     audit_extra: dict[str, Any] | None = None,
 ) -> tuple[Run, uuid.UUID]:
-    """Insert a queued run for the project's parsed files and queue it (outbox). Shared by
-    ``create_run`` and re-execution; the caller delivers the outbox message after commit."""
+    """Insert a queued run pinned to a design revision (ADR-0021) and queue it (outbox).
+    Without ``revision_id`` the project's latest ready revision is used; a draft is frozen by
+    its first run. Shared by ``create_run`` and re-execution; the caller delivers the outbox
+    message after commit."""
     await get_project(conn, project_id)
-    await check_new_run(conn)
-    keys = await projects_repo.parsed_object_keys(conn, project_id)
-    if not keys:
-        raise ProblemError(
-            409,
-            "Conflict",
-            "upload design files and wait until they are checked before starting a run",
-            slug="no-files",
-        )
+    await check_new_run(conn)  # takes the tenant lock before the revision lock
     rid = uuid.uuid4()
+    revision, manifest = await revisions.pin_for_run(conn, project_id, revision_id, run_id=rid)
     # ADR-0008 / R10: pin the run to the tenant's knowledge base as it is now. The snapshot id
     # is a hash of the active documents, so an unchanged KB reuses the existing row.
     kb_snapshot_id = await deps.kb.snapshot(conn)
@@ -163,6 +159,8 @@ async def start_run(
         requirements=requirements,
         kb_snapshot_id=kb_snapshot_id,
         created_by=ctx.actor_id,
+        revision_id=revision["id"],
+        input_files=manifest,
     )
     run = Run(**await get_run(conn, rid))
     await emit_audit(
@@ -176,6 +174,8 @@ async def start_run(
                 "runtime": runtime,
                 "model": model_id,
                 "kb_snapshot_id": kb_snapshot_id,
+                "revision_id": str(revision["id"]),
+                "revision_label": revision["label"],
             }
             | (audit_extra or {}),
         ),
@@ -191,7 +191,8 @@ async def start_run(
                 "variant": variant,
                 "runtime": runtime,
                 "model_id": model_id,
-                "object_keys": list(keys),
+                "revision_id": str(revision["id"]),
+                "object_keys": [f["object_key"] for f in manifest],
                 "requirements": requirements,
                 "kb_snapshot_id": kb_snapshot_id,
             },
@@ -224,6 +225,7 @@ async def create_run(
             runtime=runtime,
             model_id=body.model_id,
             requirements=payload["requirements"],
+            revision_id=body.revision_id,
         )
         await idempotency.store(
             conn, idempotency_key, payload, 202, run.model_dump(mode="json"), route=route
@@ -241,7 +243,7 @@ async def rerun(
     route: str,
 ) -> Run:
     """Starts a new run with the variant, runtime, model and requirements of ``run_id`` on
-    the project's current parsed files (the run's own file snapshot is not kept) and a fresh
+    the same design revision (runs from before revisions take the latest ready one) and a fresh
     knowledge-base snapshot (the same id as the original's when the KB is unchanged; ARCH-06).
     The model must still be allowed and the usual run quota applies."""
     payload = {"rerun_of": str(run_id)}
@@ -262,6 +264,7 @@ async def rerun(
             runtime=row.runtime,
             model_id=row.model_id,
             requirements=Requirements.model_validate(row.requirements).model_dump(mode="json"),
+            revision_id=row.revision_id,
             audit_extra={"rerun_of": str(run_id)},
         )
         await idempotency.store(
@@ -467,8 +470,15 @@ async def export_bom(
     """Render the latest BOM as CSV or XLSX (carrying the run's KB snapshot id) and audit it."""
     async with tenant_transaction(engine) as conn:
         _, version, bom = await latest_bom(conn, run_id)
-        snapshot = (await get_run(conn, run_id))["kb_snapshot_id"]
-        after: dict[str, Any] = {"version": version}
+        run = await get_run(conn, run_id)
+        snapshot = run["kb_snapshot_id"]
+        project = await get_project(conn, run["project_id"])
+        # "project · revision label" (ADR-0021); runs from before revisions have none
+        revision = f"{project['name']} · {run['revision_label']}" if run["revision_label"] else None
+        after: dict[str, Any] = {
+            "version": version,
+            "revision_id": str(run["revision_id"]) if run["revision_id"] else None,
+        }
         if fmt == "xlsx":
             after["format"] = "xlsx"
         await emit_audit(
@@ -481,9 +491,9 @@ async def export_bom(
             ),
         )
     content: str | bytes = (
-        to_xlsx(bom, demo=demo, kb_snapshot_id=snapshot)
+        to_xlsx(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision)
         if fmt == "xlsx"
-        else to_csv(bom, demo=demo, kb_snapshot_id=snapshot)
+        else to_csv(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision)
     )
     return ExportedBom(version=version, kb_snapshot_id=snapshot, content=content)
 

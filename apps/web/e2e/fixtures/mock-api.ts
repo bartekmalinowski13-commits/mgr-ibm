@@ -14,6 +14,8 @@ export const RUN_A = "00000000-0000-4000-8000-000000000142";
 export const RUN_B = "00000000-0000-4000-8000-000000000143";
 export const RUN_B_DONE = "00000000-0000-4000-8000-000000000141";
 export const RUN_A_DONE = "00000000-0000-4000-8000-000000000140";
+export const REV_1 = "00000000-0000-4000-8000-0000000000c1";
+export const REV_2 = "00000000-0000-4000-8000-0000000000c2";
 export const RUN_FAILED = "00000000-0000-4000-8000-000000000133";
 const SUB = "dev-bartek-nordvital-example";
 
@@ -158,6 +160,52 @@ const USAGE_B = {
   wall_time_s: 47,
 };
 
+const MANIFEST = [
+  { name: "holter.kicad_sch", sha256: "9f2b6c1d4e8a7f305b1c2d3e4f5a6b7c", size_bytes: 48_213 },
+  { name: "holter.kicad_pcb", sha256: "1a2b3c4d5e6f708192a3b4c5d6e7f801", size_bytes: 120_554 },
+];
+
+/** Versions of the main project: v1 was used by the runs (frozen), v2 is a draft (ADR-0021). */
+const REVISIONS = [
+  {
+    id: REV_2,
+    project_id: PROJECT,
+    seq: 2,
+    label: "v2",
+    note: "",
+    status: "draft",
+    created_by: SUB,
+    created_at: "2026-11-25T12:00:00Z",
+    frozen_at: null,
+    files: 2,
+    ready: true,
+  },
+  {
+    id: REV_1,
+    project_id: PROJECT,
+    seq: 1,
+    label: "v1",
+    note: "",
+    status: "frozen",
+    created_by: SUB,
+    created_at: "2026-11-01T00:00:00Z",
+    frozen_at: "2026-11-24T09:58:00Z",
+    files: 2,
+    ready: true,
+  },
+];
+
+const REV_FILES = MANIFEST.map((f, i) => ({
+  id: `00000000-0000-4000-8000-0000000000d${i}`,
+  revision_id: REV_1,
+  name: f.name,
+  sha256: f.sha256,
+  size_bytes: f.size_bytes,
+  status: "parsed",
+  detected_format: "kicad",
+  summary: { components: 120 },
+}));
+
 function run(
   id: string,
   variant: string,
@@ -181,6 +229,10 @@ function run(
     created_by: SUB,
     error,
     kb_snapshot_id: "kb-2026-11-25-1284",
+    // runs of the main project are pinned to v1; the other project's run predates versions
+    revision_id: project === PROJECT ? REV_1 : null,
+    revision_label: project === PROJECT ? "v1" : null,
+    input_files: project === PROJECT ? MANIFEST : [],
   };
 }
 
@@ -384,6 +436,15 @@ export async function mockApi(page: Page, opts: { lang?: "pl" | "en" } = {}): Pr
         ],
         next_cursor: null,
       });
+    const revFiles = /^\/v1\/projects\/([^/]+)\/revisions\/([^/]+)\/files$/.exec(p);
+    if (revFiles) return json(route, revFiles[2] === REV_1 ? REV_FILES : []);
+    if (/^\/v1\/projects\/([^/]+)\/revisions$/.test(p)) {
+      const project = p.split("/")[3];
+      return json(route, {
+        items: project === PROJECT ? REVISIONS : [],
+        next_cursor: null,
+      });
+    }
     if (/^\/v1\/projects\/[^/]+\/files$/.test(p)) return json(route, []);
     if (p === `/v1/projects/${PROJECT}`)
       return json(route, {

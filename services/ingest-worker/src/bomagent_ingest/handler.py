@@ -31,6 +31,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -137,29 +138,44 @@ class IngestWorker:
                 ),
             )
 
-    async def handle(self, message: Message) -> None:
-        if message.type != FILE_UPLOADED:
-            log.warning("message_type_ignored", message_type=message.type)
-            return
-        project_id = uuid.UUID(message.payload["project_id"])
+    async def _load(
+        self, message: Message, project_id: uuid.UUID
+    ) -> tuple[uuid.UUID, list[Any]] | None:
+        """The design revision (ADR-0021) to parse as one file set, and its file rows;
+        ``None`` when the project or revision was deleted after the message was queued."""
         async with tenant_transaction(self.engine, message.tenant_id) as conn:
             exists = (
                 await conn.execute(
                     text("SELECT 1 FROM projects.projects WHERE id = :p"), {"p": project_id}
                 )
             ).first()
-            if exists is None:  # deleted after the message was queued: nothing to parse
+            if exists is None:
                 log.info("project_gone_skipped", project_id=str(project_id))
-                return
+                return None
+            revision_id = await _revision_of(conn, project_id, message.payload.get("revision_id"))
+            if revision_id is None:
+                log.info("revision_gone_skipped", project_id=str(project_id))
+                return None
             rows = (
                 await conn.execute(
                     text(
                         "SELECT id, name, object_key, sha256, size_bytes FROM projects.files"
-                        " WHERE project_id = :p ORDER BY name"
+                        " WHERE revision_id = :r ORDER BY name"
                     ),
-                    {"p": project_id},
+                    {"r": revision_id},
                 )
             ).all()
+        return revision_id, list(rows)
+
+    async def handle(self, message: Message) -> None:
+        if message.type != FILE_UPLOADED:
+            log.warning("message_type_ignored", message_type=message.type)
+            return
+        project_id = uuid.UUID(message.payload["project_id"])
+        loaded_set = await self._load(message, project_id)
+        if loaded_set is None:
+            return
+        revision_id, rows = loaded_set
         foreign = [r.name for r in rows if not key_belongs_to(message.tenant_id, r.object_key)]
         if foreign:
             await self._reject_foreign_keys(message, project_id, foreign)
@@ -210,7 +226,7 @@ class IngestWorker:
             status, fmt = "failed", None
             summary = {"error": exc.code, "message": str(exc)[:500]}
         async with tenant_transaction(self.engine, message.tenant_id) as conn:
-            written = await _write_back(conn, project_id, loaded, status, fmt, summary)
+            written = await _write_back(conn, revision_id, loaded, status, fmt, summary)
             if written:
                 events.insert(0, (f"project.files_{status}", {"format": fmt, "files": written}))
             for action, after in events:  # security events are audited even if nothing changed
@@ -226,9 +242,34 @@ class IngestWorker:
         log.info("project_parsed", project_id=str(project_id), status=status, files=written)
 
 
+async def _revision_of(
+    conn: AsyncConnection, project_id: uuid.UUID, named: object
+) -> uuid.UUID | None:
+    """The revision the message names, or (messages queued before revisions existed) the
+    project's latest one. ``None`` when it is gone."""
+    if isinstance(named, str):
+        row = (
+            await conn.execute(
+                text("SELECT id FROM projects.revisions WHERE id = :r AND project_id = :p"),
+                {"r": uuid.UUID(named), "p": project_id},
+            )
+        ).first()
+    else:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT id FROM projects.revisions WHERE project_id = :p"
+                    " ORDER BY seq DESC LIMIT 1"
+                ),
+                {"p": project_id},
+            )
+        ).first()
+    return row.id if row is not None else None
+
+
 async def _write_back(
     conn: AsyncConnection,
-    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
     loaded: dict[uuid.UUID, tuple[str, str]],
     status: str,
     fmt: str | None,
@@ -236,7 +277,7 @@ async def _write_back(
 ) -> int:
     """Write the verdict to the rows this message loaded and scanned; returns their count.
 
-    The project's rows are locked and compared with ``loaded`` (id -> object key, hash): a
+    The revision's rows are locked and compared with ``loaded`` (id -> object key, hash): a
     row replaced meanwhile is skipped. If the file set changed at all (replaced, added or
     deleted), only rows still ``uploaded`` are written - a newer message has handled, or will
     handle, the others together with the current set."""
@@ -246,9 +287,9 @@ async def _write_back(
             await conn.execute(
                 text(
                     "SELECT id, object_key, sha256, status FROM projects.files"
-                    " WHERE project_id = :p FOR UPDATE"
+                    " WHERE revision_id = :r FOR UPDATE"
                 ),
-                {"p": project_id},
+                {"r": revision_id},
             )
         ).all()
     }
@@ -261,7 +302,7 @@ async def _write_back(
         same = [fid for fid in same if current[fid].status == "uploaded"]
         log.info(
             "ingest_file_set_changed",
-            project_id=str(project_id),
+            revision_id=str(revision_id),
             loaded=len(loaded),
             written=len(same),
         )
@@ -270,8 +311,8 @@ async def _write_back(
     await conn.execute(
         text(
             "UPDATE projects.files SET status = :s, detected_format = :f,"
-            " summary = CAST(:j AS jsonb) WHERE project_id = :p AND id = ANY(:ids)"
+            " summary = CAST(:j AS jsonb) WHERE revision_id = :r AND id = ANY(:ids)"
         ),
-        {"s": status, "f": fmt, "j": json.dumps(summary), "p": project_id, "ids": same},
+        {"s": status, "f": fmt, "j": json.dumps(summary), "r": revision_id, "ids": same},
     )
     return len(same)
