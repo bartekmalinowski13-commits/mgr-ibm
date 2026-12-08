@@ -15,7 +15,19 @@
 | `telemetry` | OTel tracer provider (OTLP/HTTP), FastAPI/SQLAlchemy/httpx instrumentation (`make_engine` traces every engine, best effort: the SQLAlchemy instrumentation is pinned because a private API is used, and a failure logs one warning; `outbox.deliver` is a PRODUCER span) |
 | `outbox` | transactional outbox: `enqueue()`, `deliver()` (SKIP LOCKED; after `MAX_ATTEMPTS`=10 failures a row gets `dead_at` and is no longer retried, `outbox_message_dead` is logged), `cleanup_sent()` (default retention 7 days) |
 | `problems` | RFC 9457 `application/problem+json` handlers (incl. a catch-all 500 `internal`, with optional `error_headers`), `ProblemError` |
+| `config`, `secret_files` | `ServiceSettings` (env prefix `BOMAGENT_`), inherited by every service's settings; see "Secrets from files" below |
 | `health`, `service` | `/healthz`, `/readyz`; `create_service_app()` used by all four services |
+
+## Secrets from files
+Every text setting `x` can be supplied as `BOMAGENT_X_FILE=/run/secrets/x` (Docker/Podman secrets) instead of `BOMAGENT_X`.
+The value is the file content with one trailing newline removed. Precedence: init kwargs > environment > file > default.
+Setting both `BOMAGENT_X` and `BOMAGENT_X_FILE` is an error, as is an unreadable file (the message names the variable and
+the path, never the content). Subclasses of `ServiceSettings` (API, all-in-one, workers) inherit this.
+
+Outside `BOMAGENT_ENVIRONMENT` `local`/`test`, settings ending in `password`, `_key`, `secret` or `token` and the password
+inside any `*_url` setting must not be one of `KNOWN_DEFAULT_SECRETS` (the placeholders of the local compose stack,
+`changeme`, `postgres`, ...): startup fails with `<field> uses a well-known default value`. Validation errors never echo
+input values (`hide_input_in_errors`).
 
 ## Testing
 ```bash
