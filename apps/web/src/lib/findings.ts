@@ -42,3 +42,16 @@ export function findingMessage(f: FindingLike, t: TFunction): string {
 export function fieldLabel(field: string, t: TFunction): string {
   return t(`findings.fields.${field}`, { defaultValue: field });
 }
+
+/**
+ * Why a field has its value. A deterministic rule writes a fixed English rationale, shown in the
+ * UI language by its rule id; an agent's rationale is already in the run's language.
+ */
+export function rationaleText(
+  p: { kind: string; rule_id?: string | null; rationale?: string | null },
+  t: TFunction,
+): string {
+  const text = p.rationale ?? "";
+  if (p.kind !== "rule" || !p.rule_id || !text) return text;
+  return t(`findings.rationale.${p.rule_id.replaceAll(".", "_")}`, { defaultValue: text });
+}

@@ -120,7 +120,7 @@ export function ProjectScreen() {
           ) : null}
         </div>
       ) : project.data ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <Button type="button" variant="secondary" size="sm" onClick={() => setRenaming(true)}>
             <Pencil size={16} aria-hidden /> {t("projects.rename")}
           </Button>
@@ -190,7 +190,12 @@ export function ProjectScreen() {
           <ul className="divide-y divide-line rounded-control border border-line bg-sheet">
             {files.data.map((f) => (
               <li key={f.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
-                <span className="min-w-0 flex-1 truncate font-mono text-sm">{f.name}</span>
+                <span
+                  title={f.name}
+                  className="w-full min-w-0 truncate font-mono text-sm sm:w-auto sm:flex-1"
+                >
+                  {f.name}
+                </span>
                 <span className="text-sm text-muted">
                   {f.detected_format ?? ""}
                   {typeof f.summary.components === "number"
@@ -209,7 +214,7 @@ export function ProjectScreen() {
                     type="button"
                     onClick={() => void removeFile(f.id, f.name)}
                     aria-label={t("projects.deleteFile", { name: f.name })}
-                    className="rounded-control p-1.5 text-muted hover:bg-vellum/60 hover:text-error focus-visible:outline-2 focus-visible:outline-ink"
+                    className="ml-auto grid size-10 place-items-center rounded-control text-muted hover:bg-vellum/60 hover:text-error focus-visible:outline-2 focus-visible:outline-ink sm:ml-0 sm:size-8"
                   >
                     <Trash2 size={16} aria-hidden />
                   </button>

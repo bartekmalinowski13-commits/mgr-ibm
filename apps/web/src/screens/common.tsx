@@ -1,4 +1,4 @@
-import { Button, type Status, StatusBadge } from "@bomagent/ui";
+import { Button, type Status, StatusBadge, VariantChip } from "@bomagent/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -27,6 +27,10 @@ export function RunStatus({ status }: { status: string }) {
   );
 }
 
+/**
+ * Runs of the organisation or a project. A table from the md breakpoint; below it a list of
+ * cards, so a phone shows every field without scrolling sideways.
+ */
 export function RunTable({
   runs,
   projects,
@@ -36,41 +40,78 @@ export function RunTable({
 }) {
   const { t, i18n } = useTranslation();
   const modelLabel = useModelLabel();
+  const number = (r: Schemas["Run"]) => (
+    <Link
+      to="/runs/$runId"
+      params={{ runId: r.id }}
+      className="inline-flex min-h-10 items-center font-data font-medium underline-offset-4 hover:underline"
+    >
+      #{r.id.slice(0, 8)}
+    </Link>
+  );
+  const variant = (r: Schemas["Run"]) => (
+    <VariantChip
+      variant={r.variant === "A" ? "A" : "B"}
+      label={t(`variants.${r.variant}`, { defaultValue: r.variant })}
+    />
+  );
   return (
-    <div className="overflow-x-auto rounded-control border border-line bg-sheet">
-      <table className="w-full min-w-[640px] text-left">
-        <thead className="border-b border-line text-sm text-muted">
-          <tr>
-            <th className="px-4 py-2.5 font-medium">{t("run.title")}</th>
-            {projects ? <th className="px-4 py-2.5 font-medium">{t("newRun.project")}</th> : null}
-            <th className="px-4 py-2.5 font-medium">{t("newRun.model")}</th>
-            <th className="px-4 py-2.5 font-medium">{t("audit.when")}</th>
-            <th className="px-4 py-2.5 font-medium">{t("run.statusColumn")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {runs.map((r) => (
-            <tr key={r.id} className="border-b border-line last:border-0 hover:bg-vellum/50">
-              <td className="px-4 py-3">
-                <Link
-                  to="/runs/$runId"
-                  params={{ runId: r.id }}
-                  className="font-medium underline-offset-4 hover:underline"
-                >
-                  {t("run.variant", { variant: r.variant })}
-                </Link>
-              </td>
-              {projects ? <td className="px-4 py-3">{projects.get(r.project_id) ?? "–"}</td> : null}
-              <td className="px-4 py-3">{modelLabel(r.model_id)}</td>
-              <td className="px-4 py-3 text-muted">{formatDate(r.created_at, i18n.language)}</td>
-              <td className="px-4 py-3">
-                <RunStatus status={r.status} />
-              </td>
+    <>
+      <ul className="flex flex-col gap-3 md:hidden">
+        {runs.map((r) => (
+          <li key={r.id} className="rounded-control border border-line bg-sheet p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {number(r)}
+              <RunStatus status={r.status} />
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              {variant(r)}
+              {projects ? (
+                <span className="font-semibold">{projects.get(r.project_id) ?? "–"}</span>
+              ) : null}
+            </div>
+            <p className="mt-2 text-sm text-muted">
+              {modelLabel(r.model_id)} · {formatDate(r.created_at, i18n.language)}
+            </p>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden overflow-x-auto rounded-control border border-line bg-sheet md:block">
+        <table className="w-full text-left">
+          <thead className="border-b border-line text-sm text-muted">
+            <tr>
+              <th className="px-4 py-2.5 font-medium">{t("run.title")}</th>
+              {projects ? <th className="px-4 py-2.5 font-medium">{t("newRun.project")}</th> : null}
+              <th className="px-4 py-2.5 font-medium">{t("newRun.model")}</th>
+              <th className="px-4 py-2.5 font-medium">{t("audit.when")}</th>
+              <th className="px-4 py-2.5 font-medium">{t("run.statusColumn")}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {runs.map((r) => (
+              <tr key={r.id} className="border-b border-line last:border-0 hover:bg-vellum/50">
+                <td className="px-4 py-2">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {number(r)}
+                    {variant(r)}
+                  </div>
+                </td>
+                {projects ? (
+                  <td className="px-4 py-2 font-semibold">{projects.get(r.project_id) ?? "–"}</td>
+                ) : null}
+                <td className="px-4 py-2">{modelLabel(r.model_id)}</td>
+                <td className="whitespace-nowrap px-4 py-2 text-muted">
+                  {formatDate(r.created_at, i18n.language)}
+                </td>
+                <td className="px-4 py-2">
+                  <RunStatus status={r.status} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 

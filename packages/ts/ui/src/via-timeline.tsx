@@ -92,7 +92,58 @@ export function ViaTimeline({
         className,
       )}
     >
-      <div className="flex min-w-[620px] flex-col gap-7">
+      {/* phones: each track runs top to bottom, A and B side by side */}
+      <div
+        className="grid gap-4 sm:hidden"
+        style={{ gridTemplateColumns: `repeat(${Math.max(tracks.length, 1)}, minmax(0, 1fr))` }}
+      >
+        {tracks.map((track) => {
+          const tone = TONE[track.tone];
+          return (
+            <div key={track.label} className="min-w-0">
+              {tracks.length > 1 ? (
+                <p aria-hidden className={cn("mb-2 text-[13px] font-semibold", tone.text)}>
+                  {track.label}
+                </p>
+              ) : null}
+              <ol aria-label={track.label} className="flex flex-col">
+                {track.steps.map((s, i) => {
+                  const last = i === track.steps.length - 1;
+                  const solid = s.state === "done" && track.steps[i + 1]?.state !== "todo";
+                  return (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: steps are an ordered sequence; names can repeat
+                    <li key={`${s.name}-${i}`} className="relative flex gap-2.5 pb-4 last:pb-0">
+                      {last ? null : (
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "absolute bottom-0 left-[9.5px] top-[22px]",
+                            solid
+                              ? cn("w-[3px]", tone.bg)
+                              : cn("border-l-[1.5px] border-dashed", tone.border),
+                          )}
+                        />
+                      )}
+                      <span className={tone.text}>
+                        <Via state={s.state} />
+                      </span>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="text-[13.5px] font-semibold leading-tight">{s.name}</span>
+                        <span className="font-data text-[12.5px] text-muted">{s.time ?? "—"}</span>
+                        {s.executor ? (
+                          <span className={cn("text-[13px]", tone.text)}>{s.executor}</span>
+                        ) : null}
+                      </span>
+                      <span className="sr-only">{stateLabels[s.state]}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          );
+        })}
+      </div>
+      <div className="hidden min-w-[620px] flex-col gap-7 sm:flex">
         {tracks.map((track) => {
           const tone = TONE[track.tone];
           return (

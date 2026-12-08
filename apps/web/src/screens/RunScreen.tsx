@@ -464,53 +464,47 @@ function Counters({ rows }: { rows: { variant: string; usage: Record<string, unk
       <h2 id="counters-title" className="sr-only">
         {t("run.counters")}
       </h2>
-      <section
-        aria-label={t("run.counters")}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable by keyboard
-        tabIndex={0}
-        className="relative overflow-x-auto"
-      >
-        <table className="w-full min-w-[620px] border-collapse text-left">
-          <tbody>
-            {rows.map((r) => {
-              const cells = [
-                { label: t("run.time"), value: formatDuration(n(r.usage, "wall_time_s")) },
-                {
-                  label: t("run.tokens"),
-                  value: formatNumber(
-                    n(r.usage, "input_tokens") + n(r.usage, "output_tokens"),
-                    lang,
-                  ),
-                },
-                { label: t("run.llmCalls"), value: formatNumber(n(r.usage, "llm_calls"), lang) },
-                { label: t("run.cost"), value: formatEur(n(r.usage, "cost_eur"), lang) },
-              ];
-              return (
-                <tr key={r.variant} className="border-t border-line-soft">
-                  <th
-                    scope="row"
-                    className={cn(
-                      "w-[22%] py-4 pr-4 text-[17px] font-semibold",
-                      r.variant === "A" ? "text-llm" : r.variant === "B" ? "text-rule" : "",
-                    )}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <ProvenanceGlyph kind={r.variant === "A" ? "agent" : "rule"} />
-                      {t("run.variant", { variant: r.variant })}
-                    </span>
-                  </th>
-                  {cells.map((c) => (
-                    <td key={c.label} className="border-l border-line-soft px-4 py-3">
-                      <span className="block text-[14px] text-muted">{c.label}</span>
-                      <span className="block font-data text-[17px]">{c.value}</span>
-                    </td>
-                  ))}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </section>
+      <div className="flex flex-col">
+        {rows.map((r) => {
+          const cells = [
+            { label: t("run.time"), value: formatDuration(n(r.usage, "wall_time_s")) },
+            {
+              label: t("run.tokens"),
+              value: formatNumber(n(r.usage, "input_tokens") + n(r.usage, "output_tokens"), lang),
+            },
+            { label: t("run.llmCalls"), value: formatNumber(n(r.usage, "llm_calls"), lang) },
+            { label: t("run.cost"), value: formatEur(n(r.usage, "cost_eur"), lang) },
+          ];
+          // phones: variant on its own line, then the four figures 2 by 2
+          return (
+            <div
+              key={r.variant}
+              className="grid grid-cols-2 border-t border-line-soft sm:grid-cols-[22%_repeat(4,minmax(0,1fr))]"
+            >
+              <h3
+                className={cn(
+                  "col-span-2 py-3 pr-4 text-[17px] font-semibold sm:col-span-1 sm:py-4",
+                  r.variant === "A" ? "text-llm" : r.variant === "B" ? "text-rule" : "",
+                )}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ProvenanceGlyph kind={r.variant === "A" ? "agent" : "rule"} />
+                  {t("run.variant", { variant: r.variant })}
+                </span>
+              </h3>
+              {cells.map((c) => (
+                <dl
+                  key={c.label}
+                  className="border-line-soft py-2 pr-4 sm:border-l sm:px-4 sm:py-3"
+                >
+                  <dt className="text-[14px] text-muted">{c.label}</dt>
+                  <dd className="font-data text-[17px]">{c.value}</dd>
+                </dl>
+              ))}
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }

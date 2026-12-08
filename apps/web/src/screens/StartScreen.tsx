@@ -165,7 +165,7 @@ export function StartScreen() {
         />
       ) : null}
 
-      <section aria-labelledby="samples-title" className="flex flex-col gap-3">
+      <section aria-labelledby="samples-title" className="@container flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <div>
             <h3 id="samples-title" className="text-[24px] font-semibold leading-tight">
@@ -177,7 +177,7 @@ export function StartScreen() {
         </div>
         <ul
           aria-labelledby="samples-title"
-          className="grid grid-cols-2 border-b border-r border-ink sm:grid-cols-3 lg:grid-cols-6"
+          className="grid grid-cols-2 border-b border-r border-ink @lg:grid-cols-3 @5xl:grid-cols-6"
         >
           <li className="border-l border-t border-ink">
             <Link
@@ -204,7 +204,7 @@ export function StartScreen() {
                   <SampleArt sample={key} />
                 </span>
                 <span>
-                  <span className="block text-[17px] font-semibold leading-snug">
+                  <span className="block hyphens-auto text-[17px] font-semibold leading-snug">
                     {t(`start.samples.${key}.title`)}
                   </span>
                   <span className="block text-[15px] text-muted">
@@ -234,75 +234,110 @@ export function StartScreen() {
             </Button>
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] border-collapse text-left">
-              <thead>
-                <tr className="border-b-2 border-ink">
-                  <th scope="col" className="px-3 py-2 font-normal">
-                    {t("start.recent.number")}
-                  </th>
-                  <th scope="col" className="px-3 py-2 font-normal">
-                    {t("start.recent.project")}
-                  </th>
-                  <th scope="col" className="px-3 py-2 font-normal">
-                    {t("start.recent.variant")}
-                  </th>
-                  <th scope="col" className="px-3 py-2 font-normal">
-                    {t("start.recent.state")}
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-normal">
-                    {t("start.recent.cost")}
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-normal">
-                    {t("start.recent.time")}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.slice(0, 5).map((r) => {
-                  const label = t(`run.status.${r.status}`, { defaultValue: r.status });
-                  const cost = Number(r.usage.cost_eur ?? 0);
-                  const seconds = Number(r.usage.wall_time_s ?? 0);
-                  const state = r.status === "failed" && r.error ? `${label}: ${r.error}` : label;
-                  return (
-                    <tr key={r.id} className="border-b border-line-soft">
-                      <td className="px-3 py-3 font-data">
-                        {r.status === "completed" ? (
-                          <Link
-                            to="/runs/$runId/bom"
-                            params={{ runId: r.id }}
-                            className="underline-offset-4 hover:underline"
-                          >
-                            #{shortId(r.id)}
-                          </Link>
-                        ) : (
-                          <Link
-                            to="/runs/$runId"
-                            params={{ runId: r.id }}
-                            className="underline-offset-4 hover:underline"
-                          >
-                            #{shortId(r.id)}
-                          </Link>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 font-semibold">{projectName(r.project_id)}</td>
-                      <td className="px-3 py-3">
-                        <VariantChip
-                          variant={r.variant === "A" ? "A" : "B"}
-                          label={t(`variants.${r.variant}`, { defaultValue: r.variant })}
-                        />
-                      </td>
-                      <td className="px-3 py-3">
-                        <StatusBadge status={STATUS[r.status] ?? "pending"} label={state} />
-                      </td>
-                      <td className="px-3 py-3 text-right font-data">{formatEur(cost, lang)}</td>
-                      <td className="px-3 py-3 text-right font-data">{formatDuration(seconds)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <ul className="flex flex-col border-t-2 border-ink sm:hidden">
+              {items.slice(0, 5).map((r) => {
+                const label = t(`run.status.${r.status}`, { defaultValue: r.status });
+                const state = r.status === "failed" && r.error ? `${label}: ${r.error}` : label;
+                return (
+                  <li key={r.id} className="flex flex-col gap-1.5 border-b border-line-soft py-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <Link
+                        to={r.status === "completed" ? "/runs/$runId/bom" : "/runs/$runId"}
+                        params={{ runId: r.id }}
+                        className="inline-flex min-h-10 items-center font-data underline-offset-4 hover:underline"
+                      >
+                        #{shortId(r.id)}
+                      </Link>
+                      <VariantChip
+                        variant={r.variant === "A" ? "A" : "B"}
+                        label={t(`variants.${r.variant}`, { defaultValue: r.variant })}
+                      />
+                    </div>
+                    <span className="font-semibold">{projectName(r.project_id)}</span>
+                    <StatusBadge status={STATUS[r.status] ?? "pending"} label={state} />
+                    <span className="font-data text-sm text-muted">
+                      {formatEur(Number(r.usage.cost_eur ?? 0), lang)} ·{" "}
+                      {formatDuration(Number(r.usage.wall_time_s ?? 0))}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full min-w-[640px] border-collapse text-left">
+                <thead>
+                  <tr className="border-b-2 border-ink">
+                    <th scope="col" className="px-3 py-2 font-normal">
+                      {t("start.recent.number")}
+                    </th>
+                    <th scope="col" className="px-3 py-2 font-normal">
+                      {t("start.recent.project")}
+                    </th>
+                    <th scope="col" className="px-3 py-2 font-normal">
+                      {t("start.recent.variant")}
+                    </th>
+                    <th scope="col" className="px-3 py-2 font-normal">
+                      {t("start.recent.state")}
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right font-normal">
+                      {t("start.recent.cost")}
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right font-normal">
+                      {t("start.recent.time")}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.slice(0, 5).map((r) => {
+                    const label = t(`run.status.${r.status}`, { defaultValue: r.status });
+                    const cost = Number(r.usage.cost_eur ?? 0);
+                    const seconds = Number(r.usage.wall_time_s ?? 0);
+                    const state = r.status === "failed" && r.error ? `${label}: ${r.error}` : label;
+                    return (
+                      <tr key={r.id} className="border-b border-line-soft">
+                        <td className="px-3 py-3 font-data">
+                          {r.status === "completed" ? (
+                            <Link
+                              to="/runs/$runId/bom"
+                              params={{ runId: r.id }}
+                              className="underline-offset-4 hover:underline"
+                            >
+                              #{shortId(r.id)}
+                            </Link>
+                          ) : (
+                            <Link
+                              to="/runs/$runId"
+                              params={{ runId: r.id }}
+                              className="underline-offset-4 hover:underline"
+                            >
+                              #{shortId(r.id)}
+                            </Link>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 font-semibold">{projectName(r.project_id)}</td>
+                        <td className="px-3 py-3">
+                          <VariantChip
+                            variant={r.variant === "A" ? "A" : "B"}
+                            label={t(`variants.${r.variant}`, { defaultValue: r.variant })}
+                          />
+                        </td>
+                        <td className="px-3 py-3">
+                          <StatusBadge status={STATUS[r.status] ?? "pending"} label={state} />
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 text-right font-data">
+                          {formatEur(cost, lang)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 text-right font-data">
+                          {formatDuration(seconds)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

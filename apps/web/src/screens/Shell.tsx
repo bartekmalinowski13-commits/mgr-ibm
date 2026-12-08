@@ -250,7 +250,8 @@ export function Shell() {
                   !page.header && "sr-only",
                 )}
               >
-                <div className="flex w-full min-w-0 flex-col gap-1.5 lg:w-auto lg:flex-1">
+                {/* the title keeps at least ~20rem; when the actions do not fit next to it they wrap below */}
+                <div className="flex min-w-0 flex-[1_1_20rem] flex-col gap-1.5">
                   {/* only the parent crumbs are navigation; the title and chips stay outside */}
                   <nav
                     aria-label={t("sheet.breadcrumb")}
