@@ -8,13 +8,13 @@ lane C = independent tasks.
 
 | Plan task | ID | Lane | Branch | Status | Merge commit | Evidence |
 |---|---|---|---|---|---|---|
-| 1 | T-21 | C | `chore/T-21-thesis-pin-test` | in progress | | |
-| 2 | T-01 | A | `feat/T-01-secret-files` | in progress | | |
-| 3 | T-02 | B | `feat/T-02-secure-image-posture` | in progress | | |
-| 4 | T-04a | C | | pending | | |
-| 5 | T-09 | A | | pending | | |
+| 1 | T-21 | C | `chore/T-21-thesis-pin-test` | merged | `672d251` | cli suite 56 passed; pin test 5 passed on integration; tripwire proven (seed, datasheet byte, design byte); review: 1 Important (unpinned yaml/temperature/retrieval/base.py) fixed in `301a8dd` |
+| 2 | T-01 | A | `feat/T-01-secret-files` | merged | `8a39182` | test_secret_files 22 passed (RED 18 failed); platform-common+api+all-in-one 472 passed; workers 89 passed (2 known macOS env failures); review: 0 Critical/Important, 4 Minor (case-sensitive both-set check, URL password not percent-decoded) left for follow-up |
+| 3 | T-02 | B | `feat/T-02-secure-image-posture` | fixing review findings | | |
+| 4 | T-04a | C | `feat/T-04a-egress-policy` | merged | `51c955a` | llm + pin test 150 passed; review: 1 Important (dotless numeric hosts like `http://134744072` resolve to public IPs) fixed in `029d2c4`, plus backslash parser differential; spot-checked 17 URLs by the orchestrator |
+| 5 | T-09 | A | `feat/T-09-fs-object-store` | in progress | | |
 | 6 | T-03 | B | | pending | | |
-| 7 | T-31a | C | | pending | | |
+| 7 | T-31a | C | `feat/T-31a-spa-generic-oidc` | in progress | | |
 | 8 | T-04b | B | | pending | | |
 | 9 | T-05 | A | | pending | | |
 | 10 | T-10 | - | | pending | | |
@@ -36,3 +36,7 @@ lane C = independent tasks.
 ## Log
 
 - 22:45 wave 1 dispatched (T-21, T-01, T-02).
+- 23:10 T-21 merged (`672d251`); T-04a dispatched in lane C.
+- 23:40 T-01 and T-04a merged; focused suites on integration: 349 passed. T-09 (lane A) and T-31a (lane C) dispatched.
+- Decision (orchestrator): the security posture is NOT added to `/readyz` (unauthenticated: it would tell an attacker
+  which protections are off); it is only logged at startup. Deviation from plan Task 3, recorded here.
