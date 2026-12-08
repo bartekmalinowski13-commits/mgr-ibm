@@ -20,6 +20,11 @@ from bomagent_llm.chat import ChatRequest, FakeChat, Message
 from bomagent_llm.embeddings import HashingEmbeddings
 
 
+def _is_prompt(system: str, text: str) -> bool:
+    """The system message is the prompt, possibly followed by a language instruction."""
+    return system == text or system.startswith(f"{text}\n\n")
+
+
 def create_app(cassette_dir: str | None = None) -> FastAPI:
     app = FastAPI(title="fake-llm", docs_url=None, redoc_url=None)
     chat = FakeChat(
@@ -39,7 +44,7 @@ def create_app(cassette_dir: str | None = None) -> FastAPI:
         system = next((m["content"] for m in body["messages"] if m["role"] == "system"), "")
         prompt_id = str(
             meta.get("prompt_id")
-            or next((pid for pid in HANDLERS if load_prompt(pid).text == system), "")
+            or next((pid for pid in HANDLERS if _is_prompt(system, load_prompt(pid).text)), "")
         )
         schema = (body.get("response_format") or {}).get("json_schema") or {}
         model = next(

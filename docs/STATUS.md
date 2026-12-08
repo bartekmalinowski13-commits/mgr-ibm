@@ -4,6 +4,16 @@
 
 _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MASTER_PROMPT.md` §5)._
 
+## 2026-12-08 - the item panel speaks the user's language
+
+- Rule findings carry `params` (`bomagent_bom.model.Finding`); the web app renders every
+  `core@1.0.0` message and `agent.mpn_rejected` from PL/EN templates (`apps/web/src/lib/findings.ts`).
+  The English `message` stays the text of record and the fallback for older runs.
+- `Requirements.output_language` (`en` default, `pl`): the new-run dialog sends the UI language;
+  agents append a language instruction to the system prompt and record `+pl` in the prompt
+  version. English prompts are byte-identical, so recorded runs and experiments replay unchanged.
+  The Claude Agent SDK adapter does not use it yet.
+- Item panel: field names, agent steps (as run stages) and model display names are translated.
 ## 2026-12-08 - BMP brand on the web app (ADR-0020)
 
 - The web app wears the BMP brand: Mgła / Oberżyna / Lawenda / Miedź, Instrument Sans only

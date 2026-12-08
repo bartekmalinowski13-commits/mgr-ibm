@@ -100,6 +100,8 @@ class Requirements(_Model):
     power_source: PowerSource = PowerSource.BATTERY
     notes: str = Field(default="", max_length=4000)
     preferred_manufacturers: list[str] = Field(default_factory=list)
+    #: language of the free text the agents write (rationale, findings); the UI language
+    output_language: Literal["en", "pl"] = "en"
 
 
 # --------------------------------------------------------------------------- provenance
@@ -195,6 +197,9 @@ class Finding(_Model):
     refdes: list[str] = Field(default_factory=list)
     field: str | None = None
     line: int | None = None
+    #: values of the message template, so the UI can render it in the user's language;
+    #: ``message`` (English) stays the fallback and the text of record
+    params: dict[str, str | int | float | bool] = Field(default_factory=dict)
     rule_pack: str = ""
     rule_pack_version: str = ""
 

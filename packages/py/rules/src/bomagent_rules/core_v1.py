@@ -55,7 +55,14 @@ def _schema_valid(items: list[BomItem], _: RuleContext) -> Iterable[Finding]:
     for item in items:
         for err in _VALIDATOR.iter_errors(item.model_dump(mode="json")):
             path = ".".join(str(p) for p in err.absolute_path) or "item"
-            yield finding("schema.valid", Severity.ERROR, f"{path}: {err.message}", item, path)
+            yield finding(
+                "schema.valid",
+                Severity.ERROR,
+                f"{path}: {err.message}",
+                item,
+                path,
+                params={"path": path, "detail": err.message},
+            )
 
 
 def _refdes_unique(items: list[BomItem], _: RuleContext) -> Iterable[Finding]:
@@ -70,6 +77,7 @@ def _refdes_unique(items: list[BomItem], _: RuleContext) -> Iterable[Finding]:
                 item,
                 "refdes",
                 dup,
+                params={"refdes": ", ".join(dup)},
             )
 
 
@@ -82,6 +90,7 @@ def _quantity_matches(items: list[BomItem], _: RuleContext) -> Iterable[Finding]
                 f"quantity {item.quantity} but {len(item.refdes)} designators",
                 item,
                 "quantity",
+                params={"quantity": item.quantity, "count": len(item.refdes)},
             )
 
 
@@ -128,6 +137,7 @@ def _value_parsable(items: list[BomItem], _: RuleContext) -> Iterable[Finding]:
                 f"value {item.value!r} is not a valid {item.kind} value",
                 item,
                 "value",
+                params={"value": item.value, "kind": item.kind},
             )
             continue
         if q.unit != EXPECTED_UNIT[item.kind]:
@@ -137,6 +147,7 @@ def _value_parsable(items: list[BomItem], _: RuleContext) -> Iterable[Finding]:
                 f"{q} is not a {item.kind} value (expected {EXPECTED_UNIT[item.kind]})",
                 item,
                 "value",
+                params={"value": str(q), "kind": item.kind, "unit": EXPECTED_UNIT[item.kind]},
             )
             continue
         low, high = RANGES[item.kind]
@@ -147,6 +158,7 @@ def _value_parsable(items: list[BomItem], _: RuleContext) -> Iterable[Finding]:
                 f"{q} is outside the plausible range for a {item.kind}",
                 item,
                 "value",
+                params={"value": str(q), "kind": item.kind},
             )
         if item.kind == "resistor" and q.value == 0:
             yield finding("value.zero_ohm", Severity.INFO, "0 Ω jumper", item, "value")
@@ -169,6 +181,7 @@ def _package_consistent(items: list[BomItem], _: RuleContext) -> Iterable[Findin
                     f"footprint is {item.package} but the {source} indicates {pkg}",
                     item,
                     "footprint" if source != "mpn" else "mpn",
+                    params={"package": item.package, "source": source, "indicated": pkg},
                 )
 
 
@@ -191,11 +204,15 @@ def _capacitor_voltage(items: list[BomItem], _: RuleContext) -> Iterable[Finding
             )
 
 
-def _mopp(req: Requirements) -> str:
-    if req.power_source == PowerSource.MAINS and req.applied_part in {
+def _mopp2(req: Requirements) -> bool:
+    return req.power_source == PowerSource.MAINS and req.applied_part in {
         AppliedPart.BF,
         AppliedPart.CF,
-    }:
+    }
+
+
+def _mopp(req: Requirements) -> str:
+    if _mopp2(req):
         return "2 MOPP between mains and the applied part"
     return "the means of patient protection required for the applied part (§8.5)"
 
@@ -214,6 +231,7 @@ def _iec_isolation(items: list[BomItem], ctx: RuleContext) -> Iterable[Finding]:
                 f" confirm {_mopp(req)} and creepage/clearance",
                 item,
                 "mpn",
+                params={"applied_part": req.applied_part.value, "mopp2": _mopp2(req)},
             )
 
 
@@ -235,6 +253,10 @@ def _iec_patient_connection(items: list[BomItem], ctx: RuleContext) -> Iterable[
                 f" for type {req.applied_part.value}{extra}",
                 item,
                 "mpn",
+                params={
+                    "applied_part": req.applied_part.value,
+                    "defib": req.defibrillation_proof,
+                },
             )
 
 

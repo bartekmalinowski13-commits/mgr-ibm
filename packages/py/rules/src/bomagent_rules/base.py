@@ -65,6 +65,7 @@ def finding(
     item: BomItem | None = None,
     field: str | None = None,
     refdes: list[str] | None = None,
+    params: dict[str, str | int | float | bool] | None = None,
 ) -> Finding:
     rule_id = rule.id if isinstance(rule, Rule) else rule
     return Finding(
@@ -74,6 +75,7 @@ def finding(
         refdes=refdes if refdes is not None else (list(item.refdes) if item else []),
         field=field,
         line=item.line if item else None,
+        params=params or {},
     )
 
 

@@ -238,3 +238,39 @@ def test_fixture_projects_validate_without_errors(project):
     assert report.errors == [], report.errors
     # parts without MPN in the schematic are reported for the MPN selection step
     assert any(f.rule_id == "mpn.present" for f in report.findings) or project == "pulse-ox"
+
+
+def test_findings_carry_params_for_translated_messages():
+    """The UI renders each rule message from its id and params (PL/EN); the English
+    ``message`` stays the fallback and the text of record."""
+    bad = item().model_copy(update={"quantity": 3})
+    report = run_pack(CORE_V1, [bad], only={"quantity.matches_refdes"})
+    (f,) = report.findings
+    assert f.params == {"quantity": 3, "count": 1}
+
+    dup = run_pack(CORE_V1, [item(1), item(2)], only={"refdes.unique"})
+    assert dup.findings[0].params == {"refdes": "R1"}
+
+    connector = item(1, ("J1",), kind="connector", value="Electrodes", footprint="x", package=None)
+    req = Requirements(applied_part=AppliedPart.BF, defibrillation_proof=True)
+    patient = run_pack(CORE_V1, [connector], RuleContext(req), only={"iec60601.patient_connector"})
+    assert patient.findings[0].params["applied_part"] == "BF"
+    assert patient.findings[0].params["defib"] is True
+
+
+def test_every_core_finding_has_params_for_its_template():
+    """Each message of the pack is a template: a finding without the values it needs would
+    render with a hole in the UI."""
+    parts = [
+        item(1, ("R1",), quantity=2),
+        item(2, ("C1",), kind="capacitor", value="100n", mpn="", manufacturer=""),
+        item(3, ("R1",), value="abc", footprint=""),
+    ]
+    req = Requirements(applied_part=AppliedPart.CF, power_source=PowerSource.MAINS)
+    report = run_pack(CORE_V1, parts, RuleContext(req))
+    for f in report.findings:
+        if f.rule_id in {"value.zero_ohm", "footprint.present", "mpn.present"}:
+            continue
+        if f.rule_id in {"capacitor.voltage_rating", "iec60601.mains_fuse"}:
+            continue
+        assert f.params, f.rule_id
