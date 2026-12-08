@@ -18,8 +18,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal, Self
@@ -58,6 +59,7 @@ from bomagent_kb import KnowledgeBase
 from bomagent_kb_indexer.handler import KbIndexer
 from bomagent_llm.chat import ChatClient, FakeChat, GatewayChat
 from bomagent_llm.embeddings import EmbeddingClient, GatewayEmbeddings, HashingEmbeddings
+from bomagent_llm.eu_guard import is_private_endpoint
 
 log = get_logger(__name__)
 QUEUES = ("ingest", "runs", "kb")
@@ -68,6 +70,42 @@ RetrieverFactory = Callable[[uuid.UUID, str | None], Retriever]
 
 
 SOCIAL_PROVIDERS = ("google", "azure", "apple")  # Supabase ids; Microsoft is "azure"
+#: response headers of every SPA and API response (the API adds HSTS, X-Frame-Options, ...)
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+#: ``scheme://host[:port]`` with nothing that could end a CSP source or start a directive
+_ORIGIN = re.compile(
+    r"^(?P<scheme>https?)://(?P<host>[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$"
+)
+
+
+def _csp_origin(entry: str) -> str | None:
+    """``entry`` as a normalised CSP origin, or ``None`` when it is not an acceptable one:
+    ``https://`` always, ``http://`` only for a private host (the customer's own network)."""
+    candidate = entry.rstrip("/") if entry.endswith("/") and entry.count("/") == 3 else entry
+    match = _ORIGIN.match(candidate)
+    if match is None:
+        return None
+    if match["scheme"] == "http" and not is_private_endpoint(candidate):
+        return None
+    return candidate
+
+
+def _issuer_origin(issuer: str | None) -> str | None:
+    """``scheme://host[:port]`` of the OIDC issuer (never its path), or ``None``."""
+    if not issuer:
+        return None
+    parts = urlsplit(issuer)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    port = parts.port
+    return f"{parts.scheme}://{host}" + (f":{port}" if port else "")
 
 
 class Settings(ApiSettings):
@@ -87,6 +125,16 @@ class Settings(ApiSettings):
     supabase_url: str | None = None
     #: the project's anon (publishable) key - public by design, handed to the SPA
     supabase_anon_key: str | None = None
+    #: generic OIDC sign-in (Entra ID, AD FS, Keycloak, ...) served to the SPA in
+    #: ``/config.json`` when ``auth_mode`` is ``oidc`` and Supabase is not configured; the
+    #: issuer is ``oidc_issuer`` (``BOMAGENT_OIDC_ISSUER``), the one the API validates tokens of
+    oidc_client_id: str | None = None
+    #: unset = ``<origin of the request>/auth/callback``
+    oidc_redirect_uri: str | None = None
+    oidc_scopes: str = "openid profile email"
+    #: extra origins the SPA may connect to (``connect-src``), space separated; ``https://``
+    #: or ``http://`` with a private host (``BOMAGENT_CSP_CONNECT_SRC``)
+    csp_connect_src: str = ""
     #: built SPA (``apps/web/dist``); unset = API only
     static_dir: str | None = None
     #: comma-separated Supabase social providers shown on the sign-in page (``google``,
@@ -126,6 +174,31 @@ class Settings(ApiSettings):
                 out.append(provider)
         return out
 
+    @property
+    def csp_connect_origins(self) -> list[str]:
+        """Origins beyond ``'self'`` that the SPA's CSP allows ``connect-src`` to: Supabase,
+        the OIDC issuer (``oidc`` auth only) and the operator's extra entries."""
+        found = [
+            self.supabase_url.rstrip("/") if self.supabase_url else None,
+            _issuer_origin(self.oidc_issuer) if self.auth_mode == "oidc" else None,
+            *(_csp_origin(e) for e in self.csp_connect_src.split()),
+        ]
+        out: list[str] = []
+        for origin in found:
+            if origin and origin not in out:
+                out.append(origin)
+        return out
+
+    @model_validator(mode="after")
+    def _csp_extra_origins(self) -> Self:
+        for index, entry in enumerate(self.csp_connect_src.split(), start=1):
+            if _csp_origin(entry) is None:  # never echo the value: it may carry credentials
+                raise ValueError(
+                    f"BOMAGENT_CSP_CONNECT_SRC entry {index} is not an allowed origin: use "
+                    "https://host[:port], or http://host[:port] for a private host"
+                )
+        return self
+
     @model_validator(mode="after")
     def _supabase_defaults(self) -> Self:
         if self.queue_backend != "postgres":
@@ -161,9 +234,10 @@ def _is_private_network_url(url: str | None) -> bool:
     return parsed.scheme in ("http", "https") and host.endswith(".internal") and len(host) > 9
 
 
-def spa_csp(supabase_url: str | None) -> str:
-    """CSP for the SPA: own origin only; the browser talks to Supabase Auth directly."""
-    connect = " ".join(["'self'", *([supabase_url.rstrip("/")] if supabase_url else [])])
+def spa_csp(connect_origins: Sequence[str]) -> str:
+    """CSP for the SPA: own origin plus ``connect_origins`` (the IdP the browser signs in at
+    directly: Supabase Auth or the customer's OIDC issuer, and the operator's extras)."""
+    connect = " ".join(["'self'", *(o.rstrip("/") for o in connect_origins)])
     return (
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: blob:; font-src 'self' data:; "
@@ -276,6 +350,17 @@ def create_app(
         readiness=readiness,
     )
     app.state.workers = workers
+
+    @app.middleware("http")
+    async def security_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """The SPA's and the API's responses (errors included) carry the same hardening headers."""
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers[name] = value
+        return response
+
     fake = isinstance(default_chat, FakeChat)
     fake_embeddings = isinstance(embedder, HashingEmbeddings)
     posture = security_posture(
@@ -400,7 +485,7 @@ def _install_frontend(app: FastAPI, settings: Settings) -> None:
         return
 
     @app.get("/config.json", include_in_schema=False)
-    async def config_json() -> Response:
+    async def config_json(request: Request) -> Response:
         runtime = {
             "mode": "demo" if app.state.demo else "live",
             "llm": app.state.readyz_info["llm"],
@@ -408,6 +493,24 @@ def _install_frontend(app: FastAPI, settings: Settings) -> None:
         }
         if settings.auth_mode == "local":
             return JSONResponse({"auth": {"mode": "local"}, **runtime})
+        if settings.auth_mode == "oidc" and not settings.supabase_url:
+            if not (settings.oidc_issuer and settings.oidc_client_id):
+                raise ProblemError(404, "Not Found", "no sign-in configuration")
+            redirect = (
+                settings.oidc_redirect_uri or f"{str(request.base_url).rstrip('/')}/auth/callback"
+            )
+            return JSONResponse(
+                {
+                    "auth": {
+                        "mode": "oidc",
+                        "issuer": settings.oidc_issuer,
+                        "clientId": settings.oidc_client_id,
+                        "redirectUri": redirect,
+                        "scopes": settings.oidc_scopes,
+                    },
+                    **runtime,
+                }
+            )
         if not (settings.supabase_url and settings.supabase_anon_key):
             raise ProblemError(404, "Not Found", "no sign-in configuration")
         auth: dict[str, Any] = {
@@ -423,7 +526,7 @@ def _install_frontend(app: FastAPI, settings: Settings) -> None:
         return
     root = Path(settings.static_dir).resolve()
     index = root / "index.html"
-    csp = spa_csp(settings.supabase_url)
+    csp = spa_csp(settings.csp_connect_origins)
 
     @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def spa(request: Request, path: str) -> Response:
