@@ -7,20 +7,77 @@ Secrets are never given defaults: in the cloud they come from AWS Secrets Manage
 from __future__ import annotations
 
 from typing import Literal, Self
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from pydantic import Field, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+from bomagent_common.secret_files import SecretFileSettingsSource
 
 Environment = Literal["local", "test", "dev", "staging", "prod"]
 QueueBackend = Literal["sqs", "postgres"]
 PLATFORM_ROLE = "bomagent_platform"
 
+# Placeholder secrets shipped in the local compose stack, docs and examples. They are public:
+# outside ``local``/``test`` no service starts with one of them.
+KNOWN_DEFAULT_SECRETS: frozenset[str] = frozenset(
+    {
+        "local-admin",
+        "local-migrator",
+        "local-app",
+        "local-platform",
+        "sk-local-only",
+        "local-clickhouse",
+        "local-valkey",
+        "changeme",
+        "postgres",
+        "password",
+    }
+)
+_SECRET_FIELD_SUFFIXES = ("password", "_key", "secret", "token")
+
+
+def refuse_known_default_secrets(settings: BaseSettings) -> None:
+    """Refuse well-known default secrets outside ``local``/``test``.
+
+    Inspects fields ending in ``password``/``_key``/``secret``/``token`` and the password part
+    of ``*_url`` fields. The message names the field, never the value.
+    """
+    if getattr(settings, "environment", "local") in {"local", "test"}:
+        return
+    for name in type(settings).model_fields:
+        value = getattr(settings, name, None)
+        if not isinstance(value, str) or not value:
+            continue
+        if name.endswith(_SECRET_FIELD_SUFFIXES):
+            secret: str | None = value
+        elif name.endswith("_url"):
+            try:
+                secret = urlsplit(value).password
+            except ValueError:
+                secret = None
+        else:
+            continue
+        if secret in KNOWN_DEFAULT_SECRETS:
+            raise ValueError(
+                f"{name} uses a well-known default value; set a generated secret "
+                "(see docs/platform/runbooks/onprem/install.md)"
+            )
+
 
 class ServiceSettings(BaseSettings):
     """Settings shared by every deployable service."""
 
-    model_config = SettingsConfigDict(env_prefix="BOMAGENT_", env_file=None, extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="BOMAGENT_",
+        env_file=None,
+        extra="ignore",
+        hide_input_in_errors=True,  # validation errors never echo (secret) input values
+    )
 
     service_name: str = "bomagent"
     environment: Environment = "local"
@@ -67,6 +124,23 @@ class ServiceSettings(BaseSettings):
     s3_endpoint_url: str | None = None
     s3_region: str | None = None
     s3_force_path_style: bool = False
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        # init kwargs > environment > ``BOMAGENT_X_FILE`` files > defaults
+        return (init_settings, env_settings, SecretFileSettingsSource(settings_cls))
+
+    @model_validator(mode="after")
+    def _refuse_known_default_secrets(self) -> Self:
+        refuse_known_default_secrets(self)
+        return self
 
     @model_validator(mode="after")
     def _compose_database_url(self) -> Self:
