@@ -24,4 +24,4 @@ Format: Context → Decision → Consequences → Alternatives considered. Statu
 | [0018](0018-deployment-tiers.md) | Deployment tiers: Standard (Fly + Supabase) and Enterprise (AWS) (proposed) |
 | [0019](0019-visual-direction-fabrication-drawing.md) | Visual direction: fabrication drawing (sheet with zones, title block, board panel) |
 | [0020](0020-bmp-brand-on-fabrication-drawing.md) | BMP brand (colours, Instrument Sans, 6 px radius, logo) on the fabrication-drawing structure |
-| [0021](0021-design-revisions.md) | Design revisions: a run is pinned to a frozen set of design files (proposed) |
+| [0021](0021-design-revisions.md) | Design revisions: a run is pinned to a frozen set of design files |
