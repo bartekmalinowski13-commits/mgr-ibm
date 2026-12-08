@@ -159,3 +159,16 @@ Assumptions made without consultation (the human was unavailable). Format: date 
   `apps/web/src/screens/samples.tsx`; the user can change them in the new-run dialog.
 - **Assumption:** the infusion-pump template is dropped: it had no design files, so it could not
   start a run on its own. "Your project" (upload files) takes its place on Start.
+
+## 2026-12-08 - Design revisions (ADR-0021) implementation
+- **Assumption:** the project-level upload (`POST /v1/projects/{id}/files`, kept for one release)
+  goes into the project's draft version and, when every version is frozen, starts the next one
+  as a copy of the latest. Old clients keep working and never overwrite a file a run read.
+- **Assumption:** a run is pinned by the service (`runs.revision_id` NOT NULL unless
+  `pre_revisions`); runs from before the migration keep `revision_id` NULL and the UI shows
+  "before versions" instead of linking them to `v1`.
+- **Assumption:** exports carry "project · revision label" as a `Design revision` column; the
+  file manifest (names + sha256) is in the run (`input_files`) and the API, not in the CSV/XLSX
+  rows. "Rerun on the latest version" (ADR §5) is a follow-up: a rerun always uses the
+  original version.
+- **Assumption:** the storage quota counts each stored object once, however many versions share it.
