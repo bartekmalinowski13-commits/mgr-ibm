@@ -4,6 +4,20 @@
 
 _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MASTER_PROMPT.md` §5)._
 
+## 2026-12-08 - design versions (ADR-0021)
+
+- A project's design files now come in versions (`projects.revisions`, migration 0017): `v1`,
+  `v2`, ... (renamable, e.g. "rev C"). A draft takes uploads; the first run on a version freezes
+  it, and the run records the version and the manifest of the files it read (`input_files`).
+  A new version copies the previous one and shares its stored objects, so changing one sheet
+  means replacing one file.
+- Existing projects got `v1` (frozen if they had runs; samples are a frozen `v1`); older runs
+  are marked `pre_revisions`.
+- API: `/v1/projects/{id}/revisions...`, `POST /v1/runs` takes `revision_id`; reruns use the
+  original version; workers parse and read per version; exports carry the version label.
+- Web: version list and "Upload a new version" on the project, version picker in the new-run
+  dialog, version label on runs and BOMs (PL/EN).
+
 ## 2026-12-08 - responsive and UX audit
 
 - Every screen was audited at 375, 414, 768, 1024, 1280 and 1440 px (screenshots, page overflow,

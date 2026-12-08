@@ -151,6 +151,19 @@ async def test_new_organisation_gets_all_samples_labelled_and_parsed(env) -> Non
 
 
 @pg
+async def test_samples_are_one_frozen_version_that_cannot_grow(env) -> None:
+    s = uniq()
+    owner = await env.org(f"own-{s}", f"rev-{s}")
+    sample = (await env.projects(owner))[0]
+    url = f"/v1/projects/{sample['id']}/revisions"
+    (v1,) = (await env.client.get(url, headers=owner)).json()["items"]
+    assert (v1["label"], v1["status"]) == ("v1", "frozen")
+    refused = await env.client.post(url, headers=owner, json={})
+    assert refused.status_code == 409
+    assert refused.json()["type"].endswith("/sample-read-only")
+
+
+@pg
 async def test_seeding_is_audited_and_keeps_the_hash_chain(env) -> None:
     s = uniq()
     owner = await env.org(f"own-{s}", f"audit-{s}")

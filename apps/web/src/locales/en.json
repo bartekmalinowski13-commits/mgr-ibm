@@ -193,10 +193,10 @@
     "created": "Created project",
     "empty": "A project holds the files of one device. Create your first project, then upload its KiCad files.",
     "files": "Design files",
-    "drop": "Drag the project files here (KiCad .kicad_sch/.kicad_pro/.kicad_pcb, IPC-2581 .xml, EDIF .edf, ODB++ .tgz/.zip, DXF parts list, PDF/CSV BOM) or",
+    "drop": "Drag the design files here (KiCad .kicad_sch/.kicad_pro/.kicad_pcb, IPC-2581 .xml, EDIF .edf, ODB++ .tgz/.zip, DXF parts list, PDF/CSV BOM) or",
     "browse": "choose from disk",
     "dropHint": "Up to 64 MB per file. Files are checked in an isolated environment before use.",
-    "noFiles": "No files yet. Upload a KiCad schematic to start a run.",
+    "noFiles": "No design files yet. Upload a KiCad schematic to start a run.",
     "runs": "Runs of this project",
     "noRuns": "This project has no runs yet.",
     "startRun": "Start run",
@@ -254,7 +254,10 @@
     "submit": "Start run",
     "started": "Started run",
     "partlyStarted": "Variant {{variants}} has already started; trying again starts only the rest.",
-    "sampleNote": "Sample project: the device requirements are filled in; you can change them."
+    "sampleNote": "Sample project: the device requirements are filled in; you can change them.",
+    "version": "Version",
+    "versionHint": "The run reads exactly the files of this version.",
+    "notReady": "not ready"
   },
   "run": {
     "title": "Run",
@@ -554,12 +557,16 @@
     "reauth-required": "Your sign-in has expired. Sign in again through your organisation's identity provider.",
     "run-not-cancellable": "Only a queued or running run can be cancelled.",
     "runtime-variant": "This runtime does not support the chosen variant. Choose another variant.",
-    "sample-read-only": "Sample projects are read-only. Create your own project to upload files.",
+    "sample-read-only": "A sample project cannot be changed.",
     "slug-taken": "This organisation address is already taken. Choose another one.",
     "sso-not-ready": "Enforcing single sign-on needs a working connection and at least one verified domain.",
     "sso-required": "Your organisation requires single sign-on for this e-mail domain. Use the SSO button.",
     "unsupported-type": "Unsupported file type. Upload a PDF, Markdown or text file.",
-    "user-token-required": "This action needs a signed-in user, not an API key."
+    "user-token-required": "This action needs a signed-in user, not an API key.",
+    "revision-frozen": "This version was already used by a run and cannot change. Upload a new version.",
+    "draft-exists": "There is already a draft version. Add the files there.",
+    "label-taken": "Another version of this project already has this label.",
+    "revision-not-ready": "This version is not ready: it needs at least one checked design file and none still being checked."
   },
   "compare": {
     "title": "Variant comparison",
@@ -877,5 +884,27 @@
     "rationale": {
       "bom_normalize_group": "Grouped by kind, value, footprint, MPN and DNP."
     }
+  },
+  "revisions": {
+    "title": "Versions",
+    "versionN": "version {{n}}",
+    "beforeVersions": "before versions",
+    "draft": "draft",
+    "frozen": "frozen",
+    "files_one": "{{count}} design file",
+    "files_other": "{{count}} design files",
+    "ready": "ready",
+    "notReady": "not ready",
+    "notReadyReason": "no parsed design file yet or a file is still being checked",
+    "filesOf": "Design files of {{name}}",
+    "frozenNote": "This version was used by a run, so its files cannot change. Upload a new version to replace files.",
+    "draftNote": "This version is a draft: you can add and remove design files until a run uses it.",
+    "newVersion": "Upload a new version",
+    "created": "New version created: add its design files",
+    "rename": "Rename {{name}}",
+    "renameLabel": "Version label",
+    "renamed": "Version renamed",
+    "inputFiles": "Design files used ({{count}})",
+    "noRevisions": "No versions yet."
   }
 }

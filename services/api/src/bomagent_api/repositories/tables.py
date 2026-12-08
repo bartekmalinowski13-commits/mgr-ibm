@@ -10,6 +10,7 @@ from __future__ import annotations
 from sqlalchemy import (
     ARRAY,
     BigInteger,
+    Boolean,
     Column,
     DateTime,
     Integer,
@@ -72,12 +73,28 @@ projects = Table(
     Column("created_at", _TS),
     schema="projects",
 )
+revisions = Table(
+    "revisions",
+    metadata,
+    Column("id", Uuid),
+    Column("tenant_id", Uuid),
+    Column("project_id", Uuid),
+    Column("seq", Integer),
+    Column("label", Text),
+    Column("note", Text),
+    Column("status", Text),
+    Column("created_by", Text),
+    Column("created_at", _TS),
+    Column("frozen_at", _TS),
+    schema="projects",
+)
 files = Table(
     "files",
     metadata,
     Column("id", Uuid),
     Column("tenant_id", Uuid),
     Column("project_id", Uuid),
+    Column("revision_id", Uuid),
     Column("name", Text),
     Column("object_key", Text),
     Column("sha256", Text),
@@ -108,6 +125,9 @@ runs = Table(
     Column("created_at", _TS),
     Column("started_at", _TS),
     Column("finished_at", _TS),
+    Column("revision_id", Uuid),
+    Column("input_files", JSONB),
+    Column("pre_revisions", Boolean),
     schema="runs",
 )
 bom_versions = Table(

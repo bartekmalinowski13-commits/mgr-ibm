@@ -15,7 +15,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.isolation]
 
 
 async def _project(engine, tenant) -> tuple[uuid.UUID, uuid.UUID]:
-    pid, rid = uuid.uuid4(), uuid.uuid4()
+    """A project with a frozen design revision (ADR-0021), a run on it and a BOM version."""
+    pid, rid, vid = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     async with tenant_transaction(engine, tenant.tenant_id) as conn:
         await conn.execute(
             text(
@@ -26,11 +27,19 @@ async def _project(engine, tenant) -> tuple[uuid.UUID, uuid.UUID]:
         )
         await conn.execute(
             text(
-                "INSERT INTO runs.runs (id, tenant_id, project_id, variant,"
-                " runtime, model_id, created_by) VALUES (:r, :t, :p, 'B',"
-                " 'langgraph_b', 'fake-closed', 'u')"
+                "INSERT INTO projects.revisions (id, tenant_id, project_id, seq, label,"
+                " status, frozen_at, created_by) VALUES (:v, :t, :p, 1, 'v1', 'frozen',"
+                " now(), 'u')"
             ),
-            {"r": rid, "t": tenant.tenant_id, "p": pid},
+            {"v": vid, "t": tenant.tenant_id, "p": pid},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs.runs (id, tenant_id, project_id, variant,"
+                " runtime, model_id, created_by, revision_id) VALUES (:r, :t, :p, 'B',"
+                " 'langgraph_b', 'fake-closed', 'u', :v)"
+            ),
+            {"r": rid, "t": tenant.tenant_id, "p": pid, "v": vid},
         )
         await conn.execute(
             text(
@@ -43,7 +52,9 @@ async def _project(engine, tenant) -> tuple[uuid.UUID, uuid.UUID]:
     return pid, rid
 
 
-@pytest.mark.parametrize("table", ["projects.projects", "runs.runs", "bom.versions"])
+@pytest.mark.parametrize(
+    "table", ["projects.projects", "projects.revisions", "runs.runs", "bom.versions"]
+)
 async def test_rows_invisible_to_other_tenant(app_engine, make_tenant, table):
     a, b = await make_tenant(), await make_tenant()
     await _project(app_engine, b)
@@ -113,12 +124,13 @@ async def test_memberships_lookup_returns_only_the_users_own(
     [
         (
             "INSERT INTO runs.runs (id, tenant_id, project_id, variant, runtime, model_id,"
-            " created_by) VALUES (:i, :t, :p, 'B', 'langgraph_b', 'fake-closed', 'u')",
+            " created_by, pre_revisions) VALUES (:i, :t, :p, 'B', 'langgraph_b',"
+            " 'fake-closed', 'u', true)",
             "project",
         ),
         (
-            "INSERT INTO projects.files (id, tenant_id, project_id, name, object_key, sha256,"
-            " size_bytes, created_by) VALUES (:i, :t, :p, 'f', 'k', repeat('a', 64), 1, 'u')",
+            "INSERT INTO projects.revisions (id, tenant_id, project_id, seq, label,"
+            " created_by) VALUES (:i, :t, :p, 2, 'v2', 'u')",
             "project",
         ),
         (
@@ -305,3 +317,25 @@ async def test_a_verified_domain_belongs_to_one_organisation(app_engine, make_te
             status="draft",
             domains=[(domain, True)],
         )
+
+
+async def test_files_and_runs_cannot_reference_a_foreign_revision(app_engine, make_tenant):
+    """A tenant's own project cannot take another tenant's design revision (ADR-0021)."""
+    a, b = await make_tenant(), await make_tenant()
+    await _project(app_engine, b)
+    async with tenant_transaction(app_engine, b.tenant_id) as conn:
+        vid_b = (await conn.execute(text("SELECT id FROM projects.revisions"))).scalar_one()
+    pid_a, _ = await _project(app_engine, a)
+    for sql in (
+        "INSERT INTO projects.files (id, tenant_id, project_id, revision_id, name, object_key,"
+        " sha256, size_bytes, created_by) VALUES (:i, :t, :p, :v, 'f', 'k', repeat('a', 64), 1,"
+        " 'u')",
+        "INSERT INTO runs.runs (id, tenant_id, project_id, variant, runtime, model_id,"
+        " created_by, revision_id) VALUES (:i, :t, :p, 'B', 'langgraph_b', 'fake-closed', 'u',"
+        " :v)",
+    ):
+        with pytest.raises(DBAPIError, match="foreign key"):
+            async with tenant_transaction(app_engine, a.tenant_id) as conn:
+                await conn.execute(
+                    text(sql), {"i": uuid.uuid4(), "t": a.tenant_id, "p": pid_a, "v": vid_b}
+                )

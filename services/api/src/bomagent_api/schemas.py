@@ -100,8 +100,36 @@ class SamplesAdded(_M):
     existing: list[str]
 
 
+class Revision(_M):
+    """A version of a project's design files (ADR-0021): a draft takes uploads; the first run
+    on it freezes it for good."""
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    seq: int
+    label: str
+    note: str
+    status: Literal["draft", "frozen"]
+    created_by: str
+    created_at: datetime
+    frozen_at: datetime | None
+    files: int  # design files in this revision
+    ready: bool  # at least one file and every file parsed: a run can start on it
+
+
+class RevisionCreate(_M):
+    label: str | None = Field(default=None, min_length=1, max_length=40)
+    note: str = Field(default="", max_length=2000)
+
+
+class RevisionUpdate(_M):
+    label: str | None = Field(default=None, min_length=1, max_length=40)
+    note: str | None = Field(default=None, max_length=2000)
+
+
 class FileInfo(_M):
     id: uuid.UUID
+    revision_id: uuid.UUID
     name: str
     size_bytes: int
     sha256: str
@@ -113,10 +141,20 @@ class FileInfo(_M):
 
 class RunCreate(_M):
     project_id: uuid.UUID
+    #: the design revision to read; default: the project's latest ready revision
+    revision_id: uuid.UUID | None = None
     variant: Literal["A", "B"]
     model_id: str = "fake-closed"
     runtime: Literal["langgraph_a", "langgraph_b", "claude_agent_sdk_a"] | None = None
     requirements: Requirements = Field(default_factory=Requirements)
+
+
+class RunInputFile(_M):
+    """One design file a run read, as it was: the manifest of the run's input."""
+
+    name: str
+    sha256: str
+    size_bytes: int
 
 
 class Run(_M):
@@ -133,6 +171,10 @@ class Run(_M):
     started_at: datetime | None
     finished_at: datetime | None
     kb_snapshot_id: str | None = None  # knowledge base the run is pinned to (ADR-0008)
+    #: the design revision the run read (ADR-0021); null for runs from before revisions
+    revision_id: uuid.UUID | None = None
+    revision_label: str | None = None
+    input_files: list[RunInputFile] = Field(default_factory=list)
 
 
 class BomEnvelope(_M):

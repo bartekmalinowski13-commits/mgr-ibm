@@ -17,9 +17,13 @@ from bomagent_api.schemas import (
     Project,
     ProjectCreate,
     ProjectUpdate,
+    Revision,
+    RevisionCreate,
+    RevisionUpdate,
     problem_responses,
 )
 from bomagent_api.services import projects as service
+from bomagent_api.services import revisions as revisions_service
 from bomagent_cad.sandbox import MAX_PROJECT_BYTES, MAX_PROJECT_FILES
 from bomagent_common.problems import ProblemError
 
@@ -82,8 +86,10 @@ async def delete_project(request: Request, ctx: OrgContext, project_id: uuid.UUI
     return Response(status_code=204)
 
 
-@router.get("/{project_id}/files", summary="List design files of a project")
+@router.get("/{project_id}/files", summary="List design files of the latest version")
 async def list_files(request: Request, ctx: OrgContext, project_id: uuid.UUID) -> list[FileInfo]:
+    """The files of the project's latest version (ADR-0021); a version's own files are under
+    ``/revisions/{revision_id}/files``."""
     require(ctx, "project.read")
     return await service.list_files(request.app.state.engine, project_id)
 
@@ -92,8 +98,9 @@ async def list_files(request: Request, ctx: OrgContext, project_id: uuid.UUID) -
 async def delete_file(
     request: Request, ctx: OrgContext, project_id: uuid.UUID, file_id: uuid.UUID
 ) -> Response:
-    """Removes the file and its stored object. Refused while a run of the project is queued or
-    running (``file-in-use``): the run holds the object keys. Sample projects are read-only."""
+    """Removes the file from its version, which must be a draft (``revision-frozen``
+    otherwise). The stored object is removed when no other version refers to it. Sample
+    projects are read-only."""
     require(ctx, "file.upload")
     await service.delete_file(
         request.app.state.engine, request.app.state.store, ctx, project_id, file_id
@@ -123,7 +130,20 @@ async def upload_file(
     request: Request, ctx: OrgContext, project_id: uuid.UUID, file: UploadFile
 ) -> FileInfo:
     """Stores the file under the tenant prefix and queues it for the sandboxed
-    ingest-worker (parsing never happens in the API process - ADR-0009)."""
+    ingest-worker (parsing never happens in the API process - ADR-0009). The file goes into
+    the project's draft version, which is started (as a copy of the latest version) when every
+    version is frozen. Prefer ``/revisions/{revision_id}/files``."""
+    return await _upload(request, ctx, project_id, file, revision_id=None)
+
+
+async def _upload(
+    request: Request,
+    ctx: OrgContext,
+    project_id: uuid.UUID,
+    file: UploadFile,
+    *,
+    revision_id: uuid.UUID | None,
+) -> FileInfo:
     require(ctx, "file.upload")
     size, sha256 = await measure_upload(file, limit=MAX_UPLOAD)
     # the per-project limits are read here, at call time, and handed to the service
@@ -139,4 +159,118 @@ async def upload_file(
         sha256=sha256,
         max_project_files=MAX_PROJECT_FILES,
         max_project_bytes=MAX_PROJECT_BYTES,
+        revision_id=revision_id,
     )
+
+
+# --------------------------------------------------------------------- versions (ADR-0021)
+@router.get("/{project_id}/revisions", summary="List the versions of a project's design")
+async def list_revisions(
+    request: Request,
+    ctx: OrgContext,
+    project_id: uuid.UUID,
+    cursor: str | None = None,
+    limit: int = 25,
+) -> Page[Revision]:
+    """Newest first."""
+    require(ctx, "project.read")
+    return await revisions_service.list_revisions(
+        request.app.state.engine, project_id, cursor=cursor, limit=limit
+    )
+
+
+@router.post("/{project_id}/revisions", status_code=201, summary="Start a new version")
+async def create_revision(
+    request: Request,
+    ctx: OrgContext,
+    project_id: uuid.UUID,
+    body: RevisionCreate,
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> Revision:
+    """A new draft version holding the files of the latest version (the same stored objects;
+    nothing is uploaded or parsed again). A project has one draft at most (``draft-exists``)."""
+    require(ctx, "file.upload")
+    return await revisions_service.create_revision(
+        request.app.state.engine,
+        ctx,
+        project_id,
+        body,
+        idempotency_key=idempotency_key,
+        route=idempotency.route_of(request),
+    )
+
+
+@router.get("/{project_id}/revisions/{revision_id}", summary="Get a version")
+async def read_revision(
+    request: Request, ctx: OrgContext, project_id: uuid.UUID, revision_id: uuid.UUID
+) -> Revision:
+    require(ctx, "project.read")
+    return await revisions_service.read_revision(request.app.state.engine, project_id, revision_id)
+
+
+@router.patch(
+    "/{project_id}/revisions/{revision_id}", summary="Rename a version or change its note"
+)
+async def update_revision(
+    request: Request,
+    ctx: OrgContext,
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    body: RevisionUpdate,
+) -> Revision:
+    """Allowed on frozen versions too: only their files never change."""
+    require(ctx, "file.upload")
+    return await revisions_service.update_revision(
+        request.app.state.engine, project_id, revision_id, body
+    )
+
+
+@router.get("/{project_id}/revisions/{revision_id}/files", summary="List a version's files")
+async def list_revision_files(
+    request: Request, ctx: OrgContext, project_id: uuid.UUID, revision_id: uuid.UUID
+) -> list[FileInfo]:
+    require(ctx, "project.read")
+    return await revisions_service.list_revision_files(
+        request.app.state.engine, project_id, revision_id
+    )
+
+
+@router.post(
+    "/{project_id}/revisions/{revision_id}/files",
+    status_code=201,
+    summary="Upload a design file into a draft version",
+)
+async def upload_revision_file(
+    request: Request,
+    ctx: OrgContext,
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    file: UploadFile,
+) -> FileInfo:
+    """A file of the same name is replaced. Refused on a frozen version (``revision-frozen``):
+    start a new version to change files."""
+    return await _upload(request, ctx, project_id, file, revision_id=revision_id)
+
+
+@router.delete(
+    "/{project_id}/revisions/{revision_id}/files/{file_id}",
+    status_code=204,
+    summary="Delete a design file from a draft version",
+)
+async def delete_revision_file(
+    request: Request,
+    ctx: OrgContext,
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    file_id: uuid.UUID,
+) -> Response:
+    require(ctx, "file.upload")
+    await service.delete_file(
+        request.app.state.engine,
+        request.app.state.store,
+        ctx,
+        project_id,
+        file_id,
+        revision_id=revision_id,
+    )
+    return Response(status_code=204)

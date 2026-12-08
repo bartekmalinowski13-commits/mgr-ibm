@@ -134,24 +134,30 @@ async def test_rename_and_delete_own_project_removes_objects(env) -> None:
     assert (await env.c.get("/v1/audit-events/verify", headers=h)).json()["ok"] is True
 
 
-async def test_delete_file_removes_object_and_is_refused_while_a_run_is_active(env) -> None:
+async def test_delete_file_removes_object_until_a_run_freezes_its_version(env) -> None:
     s = uniq()
     h = await env.org(f"o-{s}", f"file-{s}")
     pid, info = await env.project_with_file(h)
     run = await env.run(h, pid)
+    # the run froze the version it read (ADR-0021): its files never change again
     refused = await env.c.delete(f"/v1/projects/{pid}/files/{info['id']}", headers=h)
     assert refused.status_code == 409
-    assert refused.json()["type"].endswith("file-in-use")
+    assert refused.json()["type"].endswith("revision-frozen")
     assert refused.headers["content-type"].startswith("application/problem+json")
-    assert env.store.objects  # nothing was removed
+    kept = len(env.store.objects)
+    assert kept  # nothing was removed
     assert (await env.c.delete(f"/v1/projects/{pid}", headers=h)).status_code == 409
-
     await env.set_status(h, run["id"], "completed")
-    ok = await env.c.delete(f"/v1/projects/{pid}/files/{info['id']}", headers=h)
+    still = await env.c.delete(f"/v1/projects/{pid}/files/{info['id']}", headers=h)
+    assert still.status_code == 409
+
+    # a file of a draft version (no run yet) is deleted with its stored object
+    draft_pid, draft_file = await env.project_with_file(h)
+    ok = await env.c.delete(f"/v1/projects/{draft_pid}/files/{draft_file['id']}", headers=h)
     assert ok.status_code == 204, ok.text
-    assert not env.store.objects
-    assert (await env.c.get(f"/v1/projects/{pid}/files", headers=h)).json() == []
-    again = await env.c.delete(f"/v1/projects/{pid}/files/{info['id']}", headers=h)
+    assert len(env.store.objects) == kept
+    assert (await env.c.get(f"/v1/projects/{draft_pid}/files", headers=h)).json() == []
+    again = await env.c.delete(f"/v1/projects/{draft_pid}/files/{draft_file['id']}", headers=h)
     assert again.status_code == 404
     assert "file.deleted" in await env.actions(h)
 
@@ -204,11 +210,8 @@ async def test_cancel_run(env) -> None:
     assert again.status_code == 409
     assert again.json()["type"].endswith("run-not-cancellable")
     assert "run.cancelled" in await env.actions(h)
-    # the project is free again: its files can be deleted
-    files = (await env.c.get(f"/v1/projects/{pid}/files", headers=h)).json()
-    assert (
-        await env.c.delete(f"/v1/projects/{pid}/files/{files[0]['id']}", headers=h)
-    ).status_code == 204
+    # the project is free again: it can be deleted
+    assert (await env.c.delete(f"/v1/projects/{pid}", headers=h)).status_code == 204
 
 
 async def test_rerun_uses_the_same_settings_and_is_idempotent(env) -> None:

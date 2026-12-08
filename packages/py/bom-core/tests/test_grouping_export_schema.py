@@ -139,3 +139,18 @@ def test_committed_json_schema_is_current():
     # regenerate: uv run python -m bomagent_bom.schema > <bom-core>/schemas/bom.schema.json
     assert json.loads(SCHEMA_FILE.read_text()) == json.loads(dump(bom_json_schema()))
     assert bom_item_json_schema()["properties"]["refdes"]["minItems"] == 1
+
+
+def test_exports_carry_the_design_revision_only_when_given():
+    """ADR-0021: "project · revision label"; runs from before revisions have none."""
+    bom = BomVersion(design_name="t", items=[BomItem(line=1, refdes=["R1"], quantity=1)])
+    plain = list(csv.reader(io.StringIO(to_csv(bom, kb_snapshot_id="kbs_abc"))))
+    pinned = list(
+        csv.reader(io.StringIO(to_csv(bom, kb_snapshot_id="kbs_abc", revision="Holter · v2")))
+    )
+    assert "Design revision" not in plain[0]
+    assert pinned[0][-2:] == ["Design revision", "KB snapshot"]
+    assert pinned[1][-2:] == ["Holter · v2", "kbs_abc"]
+    # a label is user text: never a formula in a spreadsheet
+    hostile = list(csv.reader(io.StringIO(to_csv(bom, revision="=HYPERLINK(1)"))))
+    assert hostile[1][-1] == "'=HYPERLINK(1)"

@@ -9,13 +9,23 @@ import {
 } from "@bomagent/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Pencil, Trash2, UploadCloud } from "lucide-react";
+import { Lock, Pencil, Trash2, UploadCloud } from "lucide-react";
 import { type DragEvent, type FormEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, call, problemMessage, uploadFile } from "../lib/api";
-import { formatBytes } from "../lib/format";
+import { api, call, problemMessage } from "../lib/api";
+import { formatBytes, formatDate } from "../lib/format";
 import { usePageTitle, useShell } from "../lib/layout";
-import { useIsAdmin, useRuns } from "../lib/queries";
+import {
+  type Revision,
+  useCreateRevision,
+  useDeleteRevisionFile,
+  useIsAdmin,
+  useRevisionFiles,
+  useRevisions,
+  useRuns,
+  useUploadRevisionFiles,
+} from "../lib/queries";
+import { revisionName } from "../lib/revisions";
 import { useSession } from "../lib/session";
 import { useToast } from "../lib/toast";
 import { projectRoute } from "../router";
@@ -34,21 +44,25 @@ export function ProjectScreen() {
   const isAdmin = useIsAdmin();
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [selectedId, setSelectedId] = useState<string>();
   const project = useQuery({
     queryKey: ["project", orgId, projectId],
     queryFn: () =>
       call(api.GET("/v1/projects/{project_id}", { params: { path: { project_id: projectId } } })),
   });
-  const files = useQuery({
-    queryKey: ["files", orgId, projectId],
-    queryFn: () =>
-      call(
-        api.GET("/v1/projects/{project_id}/files", { params: { path: { project_id: projectId } } }),
-      ),
-    refetchInterval: (q) => (q.state.data?.some((f) => f.status === "uploaded") ? 1500 : false),
-  });
+  const revisions = useRevisions(projectId);
+  const versions = revisions.data?.items ?? [];
+  // default: the latest version (the list is newest first)
+  const selected = versions.find((v) => v.id === selectedId) ?? versions[0];
+  const draft = versions.find((v) => v.status === "draft");
+  const files = useRevisionFiles(projectId, selected?.id);
+  const uploadFiles = useUploadRevisionFiles(projectId, selected?.id);
+  const deleteFile = useDeleteRevisionFile(projectId, selected?.id);
+  const createRevision = useCreateRevision(projectId);
+  const sample = !!project.data?.is_sample;
+  const editable = !sample && selected?.status === "draft";
+  const busy = uploadFiles.isPending;
   const runs = useRuns(projectId);
   usePageTitle(project.data?.name ?? t("projects.title"));
 
@@ -70,12 +84,7 @@ export function ProjectScreen() {
   const removeFile = async (fileId: string, name: string) => {
     if (!window.confirm(t("projects.confirmDeleteFile", { name }))) return;
     try {
-      await call(
-        api.DELETE("/v1/projects/{project_id}/files/{file_id}", {
-          params: { path: { project_id: projectId, file_id: fileId } },
-        }),
-      );
-      await queryClient.invalidateQueries({ queryKey: ["files", orgId, projectId] });
+      await deleteFile.mutateAsync(fileId);
       toast(t("projects.fileDeleted"));
     } catch (err) {
       toast(problemMessage(err), "error");
@@ -84,15 +93,26 @@ export function ProjectScreen() {
 
   const upload = async (list: FileList | null) => {
     if (!list?.length) return;
-    setBusy(true);
     try {
-      for (const file of Array.from(list)) await uploadFile(projectId, file);
+      await uploadFiles.mutateAsync(Array.from(list));
       toast(t("projects.uploaded", { count: list.length }));
     } catch (err) {
       toast(problemMessage(err), "error");
-    } finally {
-      setBusy(false);
-      await queryClient.invalidateQueries({ queryKey: ["files", orgId, projectId] });
+    }
+  };
+
+  /** A frozen version cannot change: a new draft copies its files, then the user replaces some. */
+  const newVersion = async () => {
+    if (draft) {
+      setSelectedId(draft.id);
+      return;
+    }
+    try {
+      const created = await createRevision.mutateAsync({ note: "" });
+      setSelectedId(created.id);
+      toast(t("revisions.created"));
+    } catch (err) {
+      toast(problemMessage(err), "error");
     }
   };
   const onDrop = (e: DragEvent) => {
@@ -102,7 +122,9 @@ export function ProjectScreen() {
   };
 
   if (project.isError) return <LoadError error={project.error} />;
-  const ready = files.data?.some((f) => f.status === "parsed");
+  // the shown files count too: the version list refreshes only after they are parsed
+  const shownReady = !!files.data?.length && files.data.every((f) => f.status === "parsed");
+  const ready = shownReady || versions.some((v) => v.ready);
   const finished = new Set(
     (runs.data?.items ?? []).filter((r) => r.status === "completed").map((r) => r.variant),
   );
@@ -140,51 +162,95 @@ export function ProjectScreen() {
           description={project.data.description}
         />
       ) : null}
-      <section aria-labelledby="files-title" className="flex flex-col gap-3">
+      <section aria-labelledby="versions-title" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="files-title" className="text-[24px] font-semibold leading-tight">
-            {t("projects.files")}
+          <h2 id="versions-title" className="text-[24px] font-semibold leading-tight">
+            {t("revisions.title")}
           </h2>
           <Button onClick={() => openNewRun({ projectId })} disabled={!ready}>
             {t("projects.startRun")}
           </Button>
         </div>
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: drop target only; the "choose from disk" button is the keyboard path */}
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={onDrop}
-          className={`flex flex-col items-center gap-2 rounded-control border-2 border-dashed p-8 text-center ${
-            dragging ? "border-llm bg-llm/5" : "border-line bg-sheet"
-          }`}
-        >
-          <UploadCloud size={28} aria-hidden className="text-muted" />
-          <p>
-            {t("projects.drop")}{" "}
-            <button
+        {revisions.isPending ? (
+          <Skeleton rows={2} />
+        ) : versions.length ? (
+          <ul className="divide-y divide-line rounded-control border border-line bg-sheet">
+            {versions.map((v) => (
+              <VersionRow
+                key={v.id}
+                version={v}
+                current={v.id === selected?.id}
+                onSelect={() => setSelectedId(v.id)}
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="text-muted">{t("revisions.noRevisions")}</p>
+        )}
+      </section>
+
+      <section aria-labelledby="files-title" className="flex flex-col gap-3">
+        <h2 id="files-title" className="text-[24px] font-semibold leading-tight">
+          {selected
+            ? t("revisions.filesOf", { name: revisionName(selected.label, t) })
+            : t("projects.files")}
+        </h2>
+        {!sample && selected?.status === "frozen" ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-line bg-sheet p-4">
+            <p className="flex max-w-[70ch] items-start gap-2 text-muted">
+              <Lock size={16} aria-hidden className="mt-1 shrink-0" />
+              {t("revisions.frozenNote")}
+            </p>
+            <Button
               type="button"
-              disabled={busy}
-              onClick={() => input.current?.click()}
-              className="font-medium underline underline-offset-4"
+              disabled={createRevision.isPending}
+              onClick={() => void newVersion()}
             >
-              {t("projects.browse")}
-            </button>
-          </p>
-          <p className="text-sm text-muted">{t("projects.dropHint")}</p>
-          <input
-            ref={input}
-            type="file"
-            multiple
-            className="sr-only"
-            aria-label={t("projects.browse")}
-            onChange={(e) => void upload(e.target.files)}
-            data-testid="file-input"
-          />
-        </div>
-        {files.isPending ? (
+              <UploadCloud size={16} aria-hidden /> {t("revisions.newVersion")}
+            </Button>
+          </div>
+        ) : null}
+        {editable ? (
+          <>
+            <p className="max-w-[70ch] text-sm text-muted">{t("revisions.draftNote")}</p>
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: drop target only; the "choose from disk" button is the keyboard path */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
+              className={`flex flex-col items-center gap-2 rounded-control border-2 border-dashed p-8 text-center ${
+                dragging ? "border-llm bg-llm/5" : "border-line bg-sheet"
+              }`}
+            >
+              <UploadCloud size={28} aria-hidden className="text-muted" />
+              <p>
+                {t("projects.drop")}{" "}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => input.current?.click()}
+                  className="font-medium underline underline-offset-4"
+                >
+                  {t("projects.browse")}
+                </button>
+              </p>
+              <p className="text-sm text-muted">{t("projects.dropHint")}</p>
+              <input
+                ref={input}
+                type="file"
+                multiple
+                className="sr-only"
+                aria-label={t("projects.browse")}
+                onChange={(e) => void upload(e.target.files)}
+                data-testid="file-input"
+              />
+            </div>
+          </>
+        ) : null}
+        {files.isPending && selected ? (
           <Skeleton rows={2} />
         ) : files.data?.length ? (
           <ul className="divide-y divide-line rounded-control border border-line bg-sheet">
@@ -209,7 +275,7 @@ export function ProjectScreen() {
                   status={FILE_STATUS[f.status as keyof typeof FILE_STATUS] ?? "pending"}
                   label={t(`projects.fileStatus.${f.status}`)}
                 />
-                {project.data?.is_sample ? null : (
+                {editable ? (
                   <button
                     type="button"
                     onClick={() => void removeFile(f.id, f.name)}
@@ -218,7 +284,7 @@ export function ProjectScreen() {
                   >
                     <Trash2 size={16} aria-hidden />
                   </button>
-                )}
+                ) : null}
               </li>
             ))}
           </ul>
@@ -250,6 +316,42 @@ export function ProjectScreen() {
         )}
       </section>
     </div>
+  );
+}
+
+function VersionRow({
+  version,
+  current,
+  onSelect,
+}: {
+  version: Revision;
+  current: boolean;
+  onSelect: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const name = revisionName(version.label, t);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={current}
+        className={`flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-left focus-visible:outline-2 focus-visible:outline-ink ${
+          current ? "bg-vellum/60" : "hover:bg-vellum/30"
+        }`}
+      >
+        <span className="min-w-0 flex-1 break-words font-medium">{name}</span>
+        <StatusBadge
+          status={version.status === "draft" ? "pending" : "ok"}
+          label={t(`revisions.${version.status}`)}
+        />
+        <span className="text-sm text-muted">{t("revisions.files", { count: version.files })}</span>
+        <span className="text-sm text-muted">
+          {version.ready ? t("revisions.ready") : t("revisions.notReady")}
+        </span>
+        <span className="text-sm text-muted">{formatDate(version.created_at, i18n.language)}</span>
+      </button>
+    </li>
   );
 }
 

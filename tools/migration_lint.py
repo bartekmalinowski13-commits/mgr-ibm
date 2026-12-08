@@ -41,6 +41,14 @@ BASELINE: dict[tuple[str, str], str] = {
     ("0014", "index-on-existing-table"): (
         "already applied; partial unique index on projects.projects (pilot-scale table)"
     ),
+    ("0017", "set-not-null"): (
+        "ADR-0021 design revisions: projects.files.revision_id is backfilled in the same "
+        "transaction; pilot-scale table (hundreds of rows), the validation scan is brief"
+    ),
+    ("0017", "index-on-existing-table"): (
+        "ADR-0021: files_object_key and runs_revision on pilot-scale tables, built inside the "
+        "same transaction as the backfill (the migration runs before the app starts)"
+    ),
 }
 
 _RULES: list[tuple[str, re.Pattern[str]]] = [

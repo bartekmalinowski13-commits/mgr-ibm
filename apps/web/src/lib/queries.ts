@@ -1,5 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import { api, call } from "./api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { api, call, type Schemas, uploadFile } from "./api";
 import { runtimeInfo } from "./oidc";
 import { useSession } from "./session";
 
@@ -83,5 +84,117 @@ export function useModels() {
     queryFn: () => call(api.GET("/v1/models")),
     enabled: !!orgId,
     staleTime: 5 * 60_000,
+  });
+}
+
+export type Revision = Schemas["Revision"];
+
+/** Versions of a project's design files, newest first (ADR-0021). */
+export function useRevisions(projectId: string) {
+  const { orgId } = useSession();
+  return useQuery({
+    queryKey: ["revisions", orgId, projectId],
+    queryFn: () =>
+      call(
+        api.GET("/v1/projects/{project_id}/revisions", {
+          params: { path: { project_id: projectId } },
+        }),
+      ),
+    enabled: !!orgId && !!projectId,
+  });
+}
+
+/** Files of one version. Polls while any file is still being checked; when the last one is
+ *  checked the versions are refreshed too (their `ready` flag drives "Start run"). */
+export function useRevisionFiles(projectId: string, revisionId: string | undefined) {
+  const { orgId } = useSession();
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: ["files", orgId, projectId, revisionId],
+    queryFn: () =>
+      call(
+        api.GET("/v1/projects/{project_id}/revisions/{revision_id}/files", {
+          params: { path: { project_id: projectId, revision_id: revisionId as string } },
+        }),
+      ),
+    enabled: !!orgId && !!revisionId,
+    refetchInterval: (q) => (q.state.data?.some((f) => f.status === "uploaded") ? 1500 : false),
+  });
+  const pending = query.data?.some((f) => f.status === "uploaded") ?? false;
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (wasPending.current && !pending) {
+      void queryClient.invalidateQueries({ queryKey: ["revisions", orgId, projectId] });
+    }
+    wasPending.current = pending;
+  }, [pending, queryClient, orgId, projectId]);
+  return query;
+}
+
+/** Refresh what a change of versions or of their files affects. */
+function useInvalidateRevisions() {
+  const queryClient = useQueryClient();
+  return async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["revisions"] }),
+      queryClient.invalidateQueries({ queryKey: ["files"] }),
+      queryClient.invalidateQueries({ queryKey: ["runs"] }),
+      queryClient.invalidateQueries({ queryKey: ["project"] }),
+    ]);
+  };
+}
+
+export function useCreateRevision(projectId: string) {
+  const invalidate = useInvalidateRevisions();
+  return useMutation({
+    mutationFn: (body: Schemas["RevisionCreate"] = { note: "" }) =>
+      call(
+        api.POST("/v1/projects/{project_id}/revisions", {
+          params: { path: { project_id: projectId } },
+          body,
+          headers: { "Idempotency-Key": crypto.randomUUID() },
+        }),
+      ),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRenameRevision(projectId: string) {
+  const invalidate = useInvalidateRevisions();
+  return useMutation({
+    mutationFn: ({ revisionId, label }: { revisionId: string; label: string }) =>
+      call(
+        api.PATCH("/v1/projects/{project_id}/revisions/{revision_id}", {
+          params: { path: { project_id: projectId, revision_id: revisionId } },
+          body: { label },
+        }),
+      ),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUploadRevisionFiles(projectId: string, revisionId: string | undefined) {
+  const invalidate = useInvalidateRevisions();
+  return useMutation({
+    mutationFn: async (files: File[]) => {
+      if (!revisionId) throw new Error("no version");
+      for (const file of files) await uploadFile(projectId, file, revisionId);
+    },
+    onSettled: invalidate,
+  });
+}
+
+export function useDeleteRevisionFile(projectId: string, revisionId: string | undefined) {
+  const invalidate = useInvalidateRevisions();
+  return useMutation({
+    mutationFn: (fileId: string) =>
+      call(
+        api.DELETE("/v1/projects/{project_id}/revisions/{revision_id}/files/{file_id}", {
+          params: {
+            path: { project_id: projectId, revision_id: revisionId as string, file_id: fileId },
+          },
+        }),
+      ),
+    onSuccess: invalidate,
   });
 }

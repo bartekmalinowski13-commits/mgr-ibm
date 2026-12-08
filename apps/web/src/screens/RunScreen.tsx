@@ -19,6 +19,7 @@ import { useIntentKeys } from "../lib/idempotency";
 import { SheetSlot, usePageTitle } from "../lib/layout";
 import { formatEur } from "../lib/provenance";
 import { useModelLabel, useProjects, useRuns } from "../lib/queries";
+import { revisionName } from "../lib/revisions";
 import { useSession } from "../lib/session";
 import {
   collapseTrace,
@@ -228,6 +229,9 @@ export function RunScreen() {
       );
       keys.done(`rerun:${runId}`);
       await queryClient.invalidateQueries({ queryKey: ["runs"] });
+      // a run freezes the version it reads (ADR-0021): refresh versions and their files
+      await queryClient.invalidateQueries({ queryKey: ["revisions"] });
+      await queryClient.invalidateQueries({ queryKey: ["files"] });
       toast(t("run.rerunStarted"));
       await navigate({ to: "/runs/$runId", params: { runId: next.id } });
     } catch (err) {
@@ -269,6 +273,7 @@ export function RunScreen() {
             >
               {project.name}
             </Link>
+            <span className="text-muted">{revisionName(run.data.revision_label, t)}</span>
             <span aria-hidden>/</span>
           </>
         ) : null}
@@ -316,7 +321,10 @@ export function RunScreen() {
           name={t("run.blockName", { id: short })}
           sheetLabel={t("sheet.number", { n: 2, m: 4 })}
           cells={[
-            { label: t("titleBlock.project"), value: project?.name ?? "—" },
+            {
+              label: t("titleBlock.project"),
+              value: `${project?.name ?? "—"} · ${revisionName(run.data.revision_label, t)}`,
+            },
             { label: t("titleBlock.variant"), value: pairs.map((p) => p.run.variant).join(" + ") },
             { label: t("titleBlock.model"), value: modelLabel(run.data.model_id) },
             { label: t("titleBlock.runtime"), value: run.data.runtime },
@@ -387,6 +395,8 @@ export function RunScreen() {
             </p>
           </section>
 
+          <InputFiles files={run.data.input_files ?? []} />
+
           <Counters
             rows={pairs.map((p) => ({
               variant: p.run.variant,
@@ -408,6 +418,29 @@ export function RunScreen() {
         />
       </div>
     </>
+  );
+}
+
+/** The manifest of design files the run reads (ADR-0021): name and the start of the sha256. */
+function InputFiles({ files }: { files: Schemas["RunInputFile"][] }) {
+  const { t } = useTranslation();
+  if (!files.length) return null;
+  return (
+    <details className="rounded-control border border-line bg-sheet">
+      <summary className="cursor-pointer px-4 py-3 font-medium focus-visible:outline-2 focus-visible:outline-ink">
+        {t("revisions.inputFiles", { count: files.length })}
+      </summary>
+      <ul className="divide-y divide-line border-t border-line">
+        {files.map((f) => (
+          <li key={f.name} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2">
+            <span className="min-w-0 flex-1 break-all font-mono text-sm">{f.name}</span>
+            <span className="font-mono text-sm text-muted" title={f.sha256}>
+              {f.sha256.slice(0, 8)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

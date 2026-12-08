@@ -124,7 +124,7 @@ class RunWorker:
                         "UPDATE runs.runs SET status = 'running', started_at = now()"
                         " WHERE id = :i AND status = 'queued'"
                         " RETURNING project_id, variant, runtime, model_id, requirements,"
-                        " kb_snapshot_id"
+                        " kb_snapshot_id, input_files, pre_revisions"
                     ),
                     {"i": run_id},
                 )
@@ -148,22 +148,32 @@ class RunWorker:
 
     @staticmethod
     async def _params(conn: AsyncConnection, row: Any) -> dict[str, Any]:
-        keys = (
-            await conn.execute(
-                text(
-                    "SELECT object_key FROM projects.files"
-                    " WHERE project_id = :p AND status = 'parsed' ORDER BY name"
-                ),
-                {"p": row.project_id},
+        """A run reads exactly the files of its design revision, as recorded when it was
+        created (ADR-0021). Runs from before revisions read the latest revision's parsed files."""
+        if row.pre_revisions:
+            keys = list(
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT f.object_key FROM projects.files f"
+                            " WHERE f.status = 'parsed' AND f.revision_id = ("
+                            "  SELECT v.id FROM projects.revisions v WHERE v.project_id = :p"
+                            "  ORDER BY v.seq DESC LIMIT 1)"
+                            " ORDER BY f.name"
+                        ),
+                        {"p": row.project_id},
+                    )
+                ).scalars()
             )
-        ).scalars()
+        else:
+            keys = [f["object_key"] for f in row.input_files]
         return {
             "variant": row.variant,
             "runtime": row.runtime,
             "model_id": row.model_id,
             "requirements": row.requirements,
             "kb_snapshot_id": row.kb_snapshot_id,
-            "object_keys": list(keys),
+            "object_keys": keys,
             "registered": True,
         }
 
@@ -192,7 +202,7 @@ class RunWorker:
                         "UPDATE runs.runs SET started_at = now()"
                         " WHERE id = :i AND status = 'running' AND started_at = :s"
                         " RETURNING project_id, variant, runtime, model_id, requirements,"
-                        " kb_snapshot_id,"
+                        " kb_snapshot_id, input_files, pre_revisions,"
                         " (SELECT count(*) FROM jsonb_array_elements(trace) t"
                         "  WHERE t->>'node' = :n) AS resumes"
                     ),

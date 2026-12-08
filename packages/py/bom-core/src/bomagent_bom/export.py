@@ -24,6 +24,7 @@ CSV_COLUMNS = (
     "Decided by",
 )
 KB_COLUMN = "KB snapshot"
+REVISION_COLUMN = "Design revision"
 DEMO_COLUMN = "Demo"
 DEMO_NOTICE = "illustrative: deterministic demo model"
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -35,13 +36,18 @@ def _cell(value: object) -> str:
     return "'" + text if text.startswith(_FORMULA_PREFIXES) else text
 
 
-def _header(demo: bool, kb_snapshot_id: str | None) -> tuple[str, ...]:
+def _header(demo: bool, kb_snapshot_id: str | None, revision: str | None) -> tuple[str, ...]:
+    rev = (REVISION_COLUMN,) if revision else ()
     kb = (KB_COLUMN,) if kb_snapshot_id else ()
-    return (*CSV_COLUMNS, *kb, *((DEMO_COLUMN,) if demo else ()))
+    return (*CSV_COLUMNS, *rev, *kb, *((DEMO_COLUMN,) if demo else ()))
 
 
-def _tail(demo: bool, kb_snapshot_id: str | None) -> list[str]:
-    return [*([kb_snapshot_id] if kb_snapshot_id else []), *([DEMO_NOTICE] if demo else [])]
+def _tail(demo: bool, kb_snapshot_id: str | None, revision: str | None) -> list[str]:
+    return [
+        *([revision] if revision else []),
+        *([kb_snapshot_id] if kb_snapshot_id else []),
+        *([DEMO_NOTICE] if demo else []),
+    ]
 
 
 def to_csv(
@@ -50,12 +56,14 @@ def to_csv(
     compact_refdes: bool = False,
     demo: bool = False,
     kb_snapshot_id: str | None = None,
+    revision: str | None = None,
 ) -> str:
     """``demo`` appends a ``Demo`` column to every row: the BOM came from the fake model.
-    ``kb_snapshot_id`` appends a ``KB snapshot`` column (the knowledge base the run used)."""
+    ``kb_snapshot_id`` appends a ``KB snapshot`` column (the knowledge base the run used);
+    ``revision`` a ``Design revision`` column ("project · revision label", ADR-0021)."""
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow(_header(demo, kb_snapshot_id))
+    writer.writerow(_header(demo, kb_snapshot_id, revision))
     for item in bom.items:
         decided = sorted({p.kind.value for p in item.provenance.values()})
         row = [
@@ -74,7 +82,7 @@ def to_csv(
                 "+".join(decided),
             )
         ]
-        writer.writerow([*row, *_tail(demo, kb_snapshot_id)])
+        writer.writerow([*row, *(_cell(x) for x in _tail(demo, kb_snapshot_id, revision))])
     return buf.getvalue()
 
 
@@ -107,13 +115,14 @@ def to_xlsx(
     compact_refdes: bool = False,
     demo: bool = False,
     kb_snapshot_id: str | None = None,
+    revision: str | None = None,
 ) -> bytes:
     """Same table as :func:`to_csv` as a minimal XLSX workbook (stdlib only).
 
     Text cells are written as inline strings and numbers as numbers - never as formulas -
     so cell content cannot be evaluated by the spreadsheet application.
     """
-    header = _header(demo, kb_snapshot_id)
+    header = _header(demo, kb_snapshot_id, revision)
     rows: list[list[object]] = [list(header)]
     for item in bom.items:
         decided = sorted({p.kind.value for p in item.provenance.values()})
@@ -130,7 +139,7 @@ def to_xlsx(
             "DNP" if item.dnp else "",
             "+".join(decided),
         ]
-        rows.append([*row, *_tail(demo, kb_snapshot_id)])
+        rows.append([*row, *_tail(demo, kb_snapshot_id, revision)])
     sheet_rows = []
     for r, values in enumerate(rows, start=1):
         cells = []

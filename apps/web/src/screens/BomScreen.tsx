@@ -16,6 +16,7 @@ import { formatNumber } from "../lib/format";
 import { SheetSlot, usePageTitle } from "../lib/layout";
 import type { BomItem } from "../lib/provenance";
 import { useProjects } from "../lib/queries";
+import { revisionName } from "../lib/revisions";
 import { useSession } from "../lib/session";
 import { useToast } from "../lib/toast";
 import { bomRoute } from "../router";
@@ -68,6 +69,7 @@ export function BomScreen() {
           <Link to="/runs/$runId" params={{ runId }} className="hover:text-ink hover:underline">
             {project?.name ?? t("run.title")}
           </Link>
+          <span className="text-muted">{revisionName(run.data.revision_label, t)}</span>
           <span aria-hidden>/</span>
         </>
       ) : null}
@@ -115,7 +117,10 @@ export function BomScreen() {
           name={t("bomScreen.blockName", { version: bom.data.version })}
           sheetLabel={t("sheet.number", { n: 3, m: 4 })}
           cells={[
-            { label: t("titleBlock.project"), value: project?.name ?? bom.data.bom.design_name },
+            {
+              label: t("titleBlock.project"),
+              value: `${project?.name ?? bom.data.bom.design_name} · ${revisionName(run.data?.revision_label, t)}`,
+            },
             {
               label: t("titleBlock.variant"),
               value: t(`variants.${variant}`, { defaultValue: variant }),
