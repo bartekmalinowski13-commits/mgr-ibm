@@ -122,7 +122,9 @@ export function ProjectScreen() {
   };
 
   if (project.isError) return <LoadError error={project.error} />;
-  const ready = versions.some((v) => v.ready);
+  // the shown files count too: the version list refreshes only after they are parsed
+  const shownReady = !!files.data?.length && files.data.every((f) => f.status === "parsed");
+  const ready = shownReady || versions.some((v) => v.ready);
   const finished = new Set(
     (runs.data?.items ?? []).filter((r) => r.status === "completed").map((r) => r.variant),
   );
