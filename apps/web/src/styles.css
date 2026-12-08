@@ -1,66 +1,121 @@
 @import "tailwindcss";
-@import "@fontsource-variable/archivo/wdth.css";
-@import "@fontsource/martian-mono/latin-400.css";
-@import "@fontsource/martian-mono/latin-ext-400.css";
 @source "../../../packages/ts/ui/src";
 
-/* Tokens: "fabrication drawing" (ADR-0019, docs/design/UX_GUIDELINES.md §3) */
-@theme {
-  --color-vellum: #e6e9e4; /* app background (tracing paper) */
-  --color-sheet: #f4f6f2; /* sheet, panels, tables */
-  --color-ink: #1a1d1b; /* text, sheet frame, primary button, focus */
-  --color-ink-hover: #343a36;
-  --color-muted: #59605b; /* secondary text, 5.9:1 on sheet */
-  --color-line: #b7bfb9; /* construction lines, outer frame */
-  --color-line-soft: #d4dad5; /* row separators */
-  --color-mask: #0e4733; /* board panel (solder mask) */
-  --color-silk: #eef2ea; /* silkscreen text on the board */
-  --color-gold: #c9a43b; /* mounting holes, board-map selection; never text on light */
-  --color-llm: #4b3bdb; /* provenance: LLM agent, variant A */
-  --color-llm-bg: #e7e4fb;
-  --color-llm-light: #b9b2ff; /* variant A bars on the board */
-  --color-rule: #17694a; /* provenance: deterministic rule, variant B */
-  --color-rule-bg: #dcede3;
-  --color-parser: #6e756f; /* provenance: read from the design file (glyph only) */
-  --color-user: #1a1d1b; /* provenance: a person decided */
-  --color-ok: #17694a;
-  --color-warn: #94580a;
-  --color-error: #b4321f;
-  --color-error-bg: #f6e1dc;
-
-  --font-sans: "Archivo Variable", "Archivo", system-ui, sans-serif;
-  --font-mono: "Martian Mono", ui-monospace, monospace;
-
-  /* radius follows hierarchy: sheet 0, board panel 18, controls 4, chips 2 */
-  --radius-mask: 18px;
-  --radius-control: 4px;
-  --radius-chip: 2px;
-  --shadow-dialog: 0 24px 64px -24px rgb(26 29 27 / 0.35);
+/* BMP brand (preview): Instrument Sans only, tokens from the BMP design system v2 */
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/instrument-sans/InstrumentSans-latin-400.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+2215;
+}
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/instrument-sans/InstrumentSans-latin-ext-400.woff2") format("woff2");
+  unicode-range: U+0100-02AF, U+1E00-1EFF, U+2020, U+20A0-20AB, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/instrument-sans/InstrumentSans-latin-600.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+2215;
+}
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/instrument-sans/InstrumentSans-latin-ext-600.woff2") format("woff2");
+  unicode-range: U+0100-02AF, U+1E00-1EFF, U+2020, U+20A0-20AB, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/instrument-sans/InstrumentSans-latin-700.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+2215;
+}
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/instrument-sans/InstrumentSans-latin-ext-700.woff2") format("woff2");
+  unicode-range: U+0100-02AF, U+1E00-1EFF, U+2020, U+20A0-20AB, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* Archivo 125/800: greeting, screen titles, panel headings, title-block name */
+/* Tokens: BMP (Mgła / Oberżyna / Lawenda / Miedź), mapped onto the ADR-0019 token names */
+@theme {
+  --color-vellum: #f3f1f5; /* Mgła: app background */
+  --color-sheet: #ffffff; /* Biel: sheet, panels, tables */
+  --color-ink: #2a1b2d; /* Oberżyna: text, frame, primary button */
+  --color-ink-hover: #45304a;
+  --color-muted: #65586b; /* Szary: secondary text, 5.9:1 on Mgła */
+  --color-line: #dcd5e0; /* helper lines 1px */
+  --color-line-soft: #ebe6ee; /* row separators */
+  --color-mask: #2a1b2d; /* conclusion panel: Oberżyna */
+  --color-silk: #ffffff; /* text on Oberżyna */
+  --color-muted-dark: #cfc6d6; /* tekst-2 on Oberżyna, 9.8:1 */
+  --color-gold: #d9784a; /* Miedź: small signal only, never text on light */
+  --color-lavender: #b3a3f2; /* Lawenda: gradient start, focus ring */
+  --color-copper: #d9784a; /* Miedź: gradient end */
+  --color-llm: #5f4bd0; /* provenance: LLM agent, variant A (deep lavender, text-safe) */
+  --color-llm-bg: #eeeafd;
+  --color-llm-light: #b3a3f2; /* variant A bars on the dark panel */
+  --color-rule: #9a4b26; /* provenance: deterministic rule, variant B (deep copper, text-safe) */
+  --color-rule-bg: #f8e8df;
+  --color-parser: #8a7f8f; /* provenance: read from the design file (glyph only) */
+  --color-user: #2a1b2d; /* provenance: a person decided */
+  --color-ok: #3c6b4e;
+  --color-warn: #94580a;
+  --color-error: #b3261e; /* blad: errors only, never copper */
+  --color-error-bg: #f9e3e1;
+
+  --font-sans: "Instrument Sans", system-ui, sans-serif;
+  --font-mono: "Instrument Sans", system-ui, sans-serif;
+
+  /* one radius for everything in apps: 6px */
+  --radius-mask: 6px;
+  --radius-control: 6px;
+  --radius-chip: 6px;
+  --shadow-dialog: 0 24px 64px -24px rgb(42 27 45 / 0.3);
+}
+
+/* BMP gradient: Lawenda to Miedź, 90 degrees. Only for the active state and one highlight. */
+@utility bg-bmp-gradient {
+  background-image: linear-gradient(90deg, var(--color-lavender), var(--color-copper));
+}
+
+/* Screen titles: Instrument Sans 400, tight tracking (h1-app) */
 @utility font-display {
   font-family: var(--font-sans);
-  font-stretch: 125%;
-  font-weight: 800;
-  letter-spacing: -0.015em;
-  line-height: 1.02;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
 }
 
-/* Archivo 86: dense table columns (value, manufacturer) */
+/* dense table columns: same family, nothing to narrow */
 @utility font-narrow {
-  font-stretch: 86%;
+  letter-spacing: -0.005em;
 }
 
-/* Martian Mono for technical data: MPN, designators, packages, times, costs */
+/* technical data: Instrument Sans with tabular figures (no second family in BMP) */
 @utility font-data {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
   letter-spacing: 0;
 }
 
-/* 135° hatching (the "empty project" cell) */
+/* 135° hatching (the "empty project" cell), in the BMP line colour */
 @utility hatch {
   background-image: repeating-linear-gradient(
     135deg,
@@ -93,17 +148,31 @@ html {
   color: var(--color-ink);
   font-family: var(--font-sans);
   font-size: 15px;
-  line-height: 1.5;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
 
 body {
   background: var(--color-vellum);
+  font-size: 16px; /* body-app: 16/1.55; rem stays 15 px so the layout grid is unchanged */
+  line-height: 1.55;
+}
+table {
+  font-variant-numeric: tabular-nums;
 }
 
-/* Visible focus: 2 px ink + 2 px offset (gold on the board panel, see MaskPanel) */
+/* label-app: column headers 13/600 Szary, sentence case, 2 px Oberżyna line under the header */
+thead th {
+  font-size: 13px;
+  font-weight: 600 !important;
+  color: var(--color-muted);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Visible focus: 2 px Lawenda + 2 px offset (BMP) */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--color-ink);
+  outline: 2px solid var(--color-lavender) !important;
   outline-offset: 2px;
 }
 

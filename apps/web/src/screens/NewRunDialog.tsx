@@ -118,10 +118,9 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
       await queryClient.invalidateQueries({ queryKey: ["runs"] });
       toast(t("newRun.started"));
       onClose();
+      // the live run view; for "both" it shows variant B next to A (sibling run)
       const first = runs[0];
-      if (runs.length === 1 && first)
-        await navigate({ to: "/runs/$runId", params: { runId: first.id } });
-      else await navigate({ to: "/projects/$projectId", params: { projectId } });
+      if (first) await navigate({ to: "/runs/$runId", params: { runId: first.id } });
     } catch (err) {
       const started = variants.filter((v) => created.current.has(v));
       const message = problemMessage(err);

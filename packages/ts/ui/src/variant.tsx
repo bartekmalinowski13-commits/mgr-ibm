@@ -26,7 +26,7 @@ export function VariantChip({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-chip px-2 py-0.5 text-[13px] font-semibold leading-5",
+        "inline-flex items-center gap-1.5 rounded-chip px-2.5 py-0.5 text-[13px] font-semibold leading-5",
         tone,
         className,
       )}

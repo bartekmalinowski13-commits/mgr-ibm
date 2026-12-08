@@ -142,7 +142,7 @@ export function ProjectScreen() {
       ) : null}
       <section aria-labelledby="files-title" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="files-title" className="font-display text-2xl font-bold">
+          <h2 id="files-title" className="text-[24px] font-semibold leading-tight">
             {t("projects.files")}
           </h2>
           <Button onClick={() => openNewRun({ projectId })} disabled={!ready}>
@@ -224,7 +224,7 @@ export function ProjectScreen() {
 
       <section aria-labelledby="runs-title" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="runs-title" className="font-display text-2xl font-bold">
+          <h2 id="runs-title" className="text-[24px] font-semibold leading-tight">
             {t("projects.runs")}
           </h2>
           {comparable ? (

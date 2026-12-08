@@ -60,7 +60,7 @@ export function ReferencePanel({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="ref-title" className="font-display text-[22px]">
+          <h2 id="ref-title" className="text-[24px] font-semibold leading-tight">
             {t("reference.title")}
           </h2>
           <p className="max-w-[70ch] text-sm text-muted">{t("reference.lead")}</p>
@@ -95,7 +95,7 @@ export function ReferencePanel({
             {HEADLINE.map((k) => (
               <div key={k}>
                 <dt className="text-sm text-muted">{t(`reference.metrics.${k}`)}</dt>
-                <dd className="font-display text-2xl font-bold tabular-nums">
+                <dd className="text-[32px] font-normal leading-none tracking-[-0.02em] tabular-nums">
                   {pct(result.summary[k])}
                 </dd>
               </div>

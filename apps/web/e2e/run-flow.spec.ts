@@ -41,16 +41,9 @@ test("new run from a template -> live progress -> BOM -> provenance -> correctio
   await expectAccessible(page);
   await dialog.getByRole("button", { name: "Uruchom przebieg" }).click();
 
-  await page.waitForURL("**/runs/*");
-  // ADR-0019: the run sheet shows the steps; the BOM is its own sheet
-  const openBom = page.getByRole("link", { name: "Otwórz zestawienie BOM" });
-  await expect(openBom).toBeVisible({ timeout: 90_000 });
-  await expect(page.getByText("Gotowy", { exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Kroki przebiegu" })).toBeAttached();
-  await expectAccessible(page);
-
-  await openBom.click();
-  await page.waitForURL("**/runs/*/bom");
+  // ADR-0019: the live run sheet opens first; the BOM is its own sheet, opened on its own once
+  // the run the user is watching finishes (a fast run may skip straight past the run sheet)
+  await page.waitForURL("**/runs/*/bom", { timeout: 90_000 });
   await expect(page.getByRole("heading", { name: /BOM, wersja 1/ })).toBeVisible();
   await page.getByTestId("reference-input").setInputFiles(path.join(FIXTURE, "reference_bom.csv"));
   await expect(page.getByText("F1 pozycji")).toBeVisible();

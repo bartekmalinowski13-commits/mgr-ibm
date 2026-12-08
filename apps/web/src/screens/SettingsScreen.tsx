@@ -48,7 +48,7 @@ function Section({ title, lead, children }: { title: string; lead?: string; chil
   return (
     <section className="flex flex-col gap-3">
       <div>
-        <h2 className="font-display text-2xl font-bold">{title}</h2>
+        <h2 className="text-[24px] font-semibold leading-tight">{title}</h2>
         {lead ? <p className="max-w-[70ch] text-muted">{lead}</p> : null}
       </div>
       {children}
@@ -306,7 +306,7 @@ function SsoSettings() {
   return (
     <Section title={t("settings.sso")} lead={t("settings.ssoLead")}>
       <div className="flex flex-col gap-3 rounded-control border border-line bg-sheet p-4">
-        <h3 className="font-display text-lg font-bold">{t("sso.domains")}</h3>
+        <h3 className="text-[18px] font-semibold leading-snug">{t("sso.domains")}</h3>
         <p className="text-sm text-muted">{t("sso.domainsLead")}</p>
         <form
           className="flex flex-col gap-3 sm:flex-row sm:items-end"
@@ -417,7 +417,7 @@ function SsoSettings() {
           });
         }}
       >
-        <h3 className="font-display text-lg font-bold">{t("sso.provider")}</h3>
+        <h3 className="text-[18px] font-semibold leading-snug">{t("sso.provider")}</h3>
         <label className="flex flex-col gap-1.5 font-medium sm:w-60">
           {t("sso.protocol")}
           <Select value={protocol} onChange={(e) => setProtocol(e.target.value as typeof protocol)}>
@@ -689,7 +689,7 @@ function Usage() {
         {rows.map((r) => (
           <div key={r.key} className="rounded-control border border-line bg-sheet p-4">
             <dt className="text-muted">{t(`settings.usageItems.${r.key}`)}</dt>
-            <dd className="mt-1 font-display text-2xl font-bold tabular-nums">
+            <dd className="mt-1 text-[32px] font-normal leading-none tracking-[-0.02em] tabular-nums">
               {r.fmt(r.used)}{" "}
               {r.limit ? (
                 <span className="font-sans text-base font-normal text-muted">

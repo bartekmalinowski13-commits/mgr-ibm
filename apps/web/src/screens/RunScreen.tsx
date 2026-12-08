@@ -10,9 +10,10 @@ import {
 } from "@bomagent/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, call, problemMessage, type RunProgress, type Schemas, streamRun } from "../lib/api";
+import { nextAfterFinish } from "../lib/autoAdvance";
 import { formatDate, formatDuration, formatNumber } from "../lib/format";
 import { useIntentKeys } from "../lib/idempotency";
 import { SheetSlot, usePageTitle } from "../lib/layout";
@@ -118,6 +119,52 @@ export function RunScreen() {
   }, [run.data, projectRuns.data]);
   const main = useLiveRun(run.data);
   const other = useLiveRun(sibling);
+  // a run the user watched finish moves them on: "both" -> the comparison, one variant -> its BOM
+  const watched = useRef(false);
+  const advanced = useRef(false);
+  const statusMain = main.status ?? run.data?.status;
+  const statusOther = other.status ?? sibling?.status;
+  const siblingsKnown = projectRuns.isSuccess;
+  // only the live stream proves the run was still going while this view was open: the query
+  // cache can still say "running" after Back from the BOM, which must not redirect again
+  const liveMain = main.live?.status;
+  const liveOther = other.live?.status;
+  useEffect(() => {
+    const me = run.data;
+    if (!me || !statusMain || advanced.current) return;
+    const watching = [
+      { id: me.id, variant: me.variant, status: statusMain },
+      ...(sibling && statusOther
+        ? [{ id: sibling.id, variant: sibling.variant, status: statusOther }]
+        : []),
+    ];
+    if ([liveMain, liveOther].some((s) => s && !TERMINAL.has(s))) watched.current = true;
+    const next = nextAfterFinish({ watched: watched.current, siblingsKnown, runs: watching });
+    if (!next) return;
+    advanced.current = true;
+    if (next.to === "compare") {
+      toast(t("run.autoCompare"));
+      void navigate({
+        to: "/projects/$projectId/compare",
+        params: { projectId: me.project_id },
+        search: { a: next.a, b: next.b },
+      });
+    } else {
+      toast(t("run.autoBom"));
+      void navigate({ to: "/runs/$runId/bom", params: { runId: next.runId } });
+    }
+  }, [
+    run.data,
+    sibling,
+    statusMain,
+    statusOther,
+    liveMain,
+    liveOther,
+    siblingsKnown,
+    navigate,
+    toast,
+    t,
+  ]);
   const short = runId.slice(0, 8);
   usePageTitle(t("run.heading", { id: short }));
 

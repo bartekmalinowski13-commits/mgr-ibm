@@ -174,7 +174,11 @@
       "time": "Time",
       "empty": "There are no runs yet.",
       "emptyAction": "New run"
-    }
+    },
+    "kpis": "Key figures",
+    "kpiCost": "LLM cost this month, limit {{limit}}",
+    "kpiProjects": "Projects in the organisation",
+    "kpiRuns": "Runs in total"
   },
   "projects": {
     "title": "Projects",
@@ -282,6 +286,8 @@
     "cancelledHelp": "This run was cancelled. You can run it again with the same settings.",
     "rerun": "Run again",
     "rerunStarted": "New run started with the same settings",
+    "autoCompare": "Both variants are done. Opening the A/B comparison.",
+    "autoBom": "Run finished. Opening the BOM.",
     "findings_one": "{{count}} validation finding",
     "findings_other": "{{count}} validation findings",
     "statusColumn": "Status",
@@ -568,7 +574,7 @@
     "projects": "Projects",
     "export": "Export for thesis (CSV)",
     "exported": "Comparison exported to CSV",
-    "silk": "BOM-AGENT · {{project}} · Variant {{a}} ↔ {{b}}",
+    "silk": "BOM Agent · {{project}} · Variant {{a}} ↔ {{b}}",
     "verdict": {
       "cheaper": "{{right}} costs {{x}} times less than {{left}}.",
       "pricier": "{{right}} costs {{x}} times more than {{left}}.",

@@ -7,7 +7,7 @@ export interface TitleBlockCell {
 
 /**
  * Drawing title block (ADR-0019) in the bottom-right corner of a sheet: the object's name
- * (Archivo 125/800) and sheet number, then up to six label/value cells (3 × 2).
+ * (Instrument Sans 600, BMP) and sheet number, then up to six label/value cells (3 × 2).
  */
 export function TitleBlock({
   name,
@@ -34,8 +34,8 @@ export function TitleBlock({
       )}
     >
       <div className="col-span-2 flex flex-col justify-center border-b border-line px-4 py-3 sm:col-span-1 sm:row-span-2 sm:border-b-0 sm:border-r">
-        <p className="font-display text-[24px] leading-tight">{name}</p>
-        {sheetLabel ? <p className="text-[14px]">{sheetLabel}</p> : null}
+        <p className="text-[22px] font-semibold leading-tight tracking-[-0.01em]">{name}</p>
+        {sheetLabel ? <p className="text-[13px] text-muted">{sheetLabel}</p> : null}
       </div>
       <dl className="contents">
         {shown.map((c, i) => (
@@ -48,7 +48,7 @@ export function TitleBlock({
               "max-sm:border-b max-sm:odd:border-r",
             )}
           >
-            <dt className="text-[12.5px] text-muted">{c.label}</dt>
+            <dt className="text-[13px] font-semibold text-muted">{c.label}</dt>
             <dd className="truncate text-[14px] font-semibold" title={c.value}>
               {c.value}
             </dd>

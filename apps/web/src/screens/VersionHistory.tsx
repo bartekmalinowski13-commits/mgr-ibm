@@ -49,7 +49,7 @@ export function VersionHistory({ runId, current }: { runId: string; current: num
 
   return (
     <section aria-labelledby="history-title" className="flex flex-col gap-3">
-      <h2 id="history-title" className="font-display text-[22px]">
+      <h2 id="history-title" className="text-[24px] font-semibold leading-tight">
         {t("history.title")}
       </h2>
       <ol className="divide-y divide-line rounded-control border border-line bg-sheet">

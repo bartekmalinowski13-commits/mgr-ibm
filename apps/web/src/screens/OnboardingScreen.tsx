@@ -92,7 +92,7 @@ export function OnboardingScreen() {
       </form>
 
       <form onSubmit={join} className="mt-6 rounded-control border border-dashed border-line p-6">
-        <h2 className="font-display text-xl font-bold">{t("onboarding.inviteTitle")}</h2>
+        <h2 className="text-[20px] font-semibold leading-tight">{t("onboarding.inviteTitle")}</h2>
         <p className="mt-1 text-muted">{t("onboarding.inviteLead")}</p>
         <div className="mt-4 flex flex-col gap-3 sm:flex-row">
           <label className="sr-only" htmlFor="invite-token">

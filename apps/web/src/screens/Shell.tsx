@@ -21,6 +21,7 @@ import { authConfig, logoutUrl } from "../lib/oidc";
 import { useMe, useProjects, useUsage } from "../lib/queries";
 import { useSession } from "../lib/session";
 import { signOutRemote } from "../lib/supabase";
+import { BmpLogo } from "./BmpLogo";
 import { NavDrawer } from "./NavDrawer";
 import { NewRunDialog } from "./NewRunDialog";
 import { QuotaChips } from "./QuotaChips";
@@ -70,8 +71,9 @@ export function Shell() {
   };
 
   const navItem =
-    "flex items-center gap-3 rounded-control border border-transparent px-3 py-2 text-[15px] text-ink hover:bg-sheet/70 " +
-    "focus-visible:outline-2 focus-visible:outline-ink data-[status=active]:border-line data-[status=active]:bg-sheet data-[status=active]:font-semibold";
+    "relative flex items-center gap-3 rounded-control border border-transparent px-3 py-2 text-[15px] text-ink hover:bg-sheet/70 " +
+    "focus-visible:outline-2 data-[status=active]:border-line data-[status=active]:bg-sheet data-[status=active]:font-semibold " +
+    "data-[status=active]:before:absolute data-[status=active]:before:inset-y-[-1px] data-[status=active]:before:left-[-1px] data-[status=active]:before:w-[3px] data-[status=active]:before:rounded-l-control data-[status=active]:before:bg-bmp-gradient data-[status=active]:before:content-['']";
   const projectCount =
     projects.data && !projects.data.next_cursor ? projects.data.items.length : undefined;
   const initials = (org?.name ?? "?")
@@ -84,11 +86,17 @@ export function Shell() {
 
   const sidebar = (
     <nav aria-label={t("nav.label")} className="flex h-full flex-col gap-5 p-4">
+      <Link to="/start" onClick={close} className="flex items-center gap-3 px-1 pt-1">
+        <BmpLogo className="h-8" />
+        <span className="border-l border-line pl-3 text-[14px] font-semibold text-muted">
+          BOM Agent
+        </span>
+      </Link>
       <Menu>
         <MenuTrigger className="flex w-full items-center gap-3 rounded-control border border-line bg-sheet p-3 text-left hover:border-ink/40 focus-visible:outline-2 focus-visible:outline-ink">
           <span
             aria-hidden
-            className="grid size-10 shrink-0 place-items-center rounded-full border-[1.5px] border-ink font-display text-[13px]"
+            className="grid size-10 shrink-0 place-items-center rounded-control bg-ink text-[13px] font-semibold text-sheet"
           >
             {initials}
           </span>
@@ -231,26 +239,34 @@ export function Shell() {
             >
               {sidebar}
             </NavDrawer>
+            <BmpLogo className="h-7" />
             <span className="min-w-0 flex-1 truncate font-semibold">{org?.name}</span>
           </header>
           <main className="w-full px-2 py-3 sm:px-4 sm:py-4">
             <Sheet titleBlock={<div ref={slotRef.titleBlock} className="contents" />}>
               <div
                 className={cn(
-                  "flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-line-soft px-4 py-4 sm:px-10 sm:py-5",
+                  "flex flex-wrap items-end gap-x-4 gap-y-3 border-b border-line px-4 py-5 sm:px-10 sm:py-7",
                   !page.header && "sr-only",
                 )}
               >
-                <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[15px] text-muted sm:text-[17px] lg:w-auto lg:flex-1">
+                <div className="flex w-full min-w-0 flex-col gap-1.5 lg:w-auto lg:flex-1">
                   {/* only the parent crumbs are navigation; the title and chips stay outside */}
                   <nav
                     aria-label={t("sheet.breadcrumb")}
-                    className="contents [&:not(:has(a))]:hidden"
+                    className="flex flex-wrap items-center gap-x-2 text-[14px] text-muted [&:not(:has(a))]:hidden"
                   >
-                    <div ref={slotRef.crumbs} className="contents" />
+                    <div
+                      ref={slotRef.crumbs}
+                      className="contents [&>span[aria-hidden]:last-child]:hidden"
+                    />
                   </nav>
-                  <h1 className="min-w-0 font-semibold text-ink">{title}</h1>
-                  <div ref={slotRef.chips} className="contents" />
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <h1 className="min-w-0 font-display text-[30px] text-ink sm:text-[40px]">
+                      {title}
+                    </h1>
+                    <div ref={slotRef.chips} className="contents" />
+                  </div>
                 </div>
                 <div
                   ref={slotRef.actions}

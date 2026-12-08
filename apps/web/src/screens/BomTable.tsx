@@ -301,7 +301,7 @@ export function BomTable({
       </div>
       <div ref={scrollRef} className="relative max-h-[70vh] overflow-auto">
         <table className="w-full min-w-[720px] border-collapse text-left text-[14.5px]">
-          <thead className="sticky top-0 z-10 bg-sheet text-[14px] text-muted shadow-[inset_0_-1px_0_var(--color-ink)]">
+          <thead className="sticky top-0 z-10 bg-sheet text-[14px] text-muted shadow-[inset_0_-2px_0_var(--color-ink)]">
             {table.getHeaderGroups().map((g) => (
               <tr key={g.id}>
                 <th scope="col" className="w-[5px] p-0">
@@ -372,7 +372,7 @@ export function BomTable({
                   }}
                   className={cn(
                     "group cursor-pointer border-b border-line-soft focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink",
-                    active ? "bg-llm-bg/50" : "hover:bg-vellum/50",
+                    active ? "bg-vellum" : "hover:bg-vellum/60",
                     row.original.dnp && "text-muted",
                   )}
                 >

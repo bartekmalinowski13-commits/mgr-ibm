@@ -178,7 +178,11 @@
       "time": "Czas",
       "empty": "Nie ma jeszcze przebiegów.",
       "emptyAction": "Nowy przebieg"
-    }
+    },
+    "kpis": "Najważniejsze liczby",
+    "kpiCost": "Koszt LLM w tym miesiącu, limit {{limit}}",
+    "kpiProjects": "Projekty w organizacji",
+    "kpiRuns": "Przebiegi łącznie"
   },
   "projects": {
     "title": "Projekty",
@@ -292,6 +296,8 @@
     "cancelledHelp": "Ten przebieg został anulowany. Możesz uruchomić go ponownie z tymi samymi ustawieniami.",
     "rerun": "Uruchom ponownie",
     "rerunStarted": "Uruchomiono nowy przebieg z tymi samymi ustawieniami",
+    "autoCompare": "Oba warianty gotowe. Otwieram porównanie A/B.",
+    "autoBom": "Przebieg gotowy. Otwieram zestawienie BOM.",
     "findings_one": "{{count}} uwaga walidacji",
     "findings_few": "{{count}} uwagi walidacji",
     "findings_many": "{{count}} uwag walidacji",
@@ -586,7 +592,7 @@
     "projects": "Projekty",
     "export": "Eksportuj do pracy (CSV)",
     "exported": "Wyeksportowano porównanie do CSV",
-    "silk": "BOM-AGENT · {{project}} · Wariant {{a}} ↔ {{b}}",
+    "silk": "BOM Agent · {{project}} · Wariant {{a}} ↔ {{b}}",
     "verdict": {
       "cheaper": "{{right}} kosztuje {{x}} razy mniej niż {{left}}.",
       "pricier": "{{right}} kosztuje {{x}} razy więcej niż {{left}}.",
