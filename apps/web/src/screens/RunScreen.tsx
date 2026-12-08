@@ -125,6 +125,10 @@ export function RunScreen() {
   const statusMain = main.status ?? run.data?.status;
   const statusOther = other.status ?? sibling?.status;
   const siblingsKnown = projectRuns.isSuccess;
+  // only the live stream proves the run was still going while this view was open: the query
+  // cache can still say "running" after Back from the BOM, which must not redirect again
+  const liveMain = main.live?.status;
+  const liveOther = other.live?.status;
   useEffect(() => {
     const me = run.data;
     if (!me || !statusMain || advanced.current) return;
@@ -134,7 +138,7 @@ export function RunScreen() {
         ? [{ id: sibling.id, variant: sibling.variant, status: statusOther }]
         : []),
     ];
-    if (watching.some((r) => !TERMINAL.has(r.status))) watched.current = true;
+    if ([liveMain, liveOther].some((s) => s && !TERMINAL.has(s))) watched.current = true;
     const next = nextAfterFinish({ watched: watched.current, siblingsKnown, runs: watching });
     if (!next) return;
     advanced.current = true;
@@ -149,7 +153,18 @@ export function RunScreen() {
       toast(t("run.autoBom"));
       void navigate({ to: "/runs/$runId/bom", params: { runId: next.runId } });
     }
-  }, [run.data, sibling, statusMain, statusOther, siblingsKnown, navigate, toast, t]);
+  }, [
+    run.data,
+    sibling,
+    statusMain,
+    statusOther,
+    liveMain,
+    liveOther,
+    siblingsKnown,
+    navigate,
+    toast,
+    t,
+  ]);
   const short = runId.slice(0, 8);
   usePageTitle(t("run.heading", { id: short }));
 

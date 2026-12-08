@@ -26,7 +26,6 @@ test("compare variants A and B on the same project", async ({ page }) => {
   await dialog.getByText("Oba i porównanie").click();
   await dialog.getByRole("button", { name: "Uruchom przebieg" }).click();
   // the live view of the pair, then the comparison on its own once both variants finish
-  await page.waitForURL(/\/runs\/[^/]+$/);
   await page.waitForURL("**/compare?*", { timeout: 90_000 });
   await expect(page.getByRole("table", { name: "Metryki przebiegów" })).toBeVisible();
   await expect(page.getByRole("heading", { name: /między wariantami|tak samo/ })).toBeVisible();
