@@ -16,11 +16,11 @@ Brief: the owner's prompt (Polish), kept outside the repo. Rules: `CLAUDE.md` + 
 
 | Phase | Status | Output |
 |---|---|---|
-| 0 Setup + baseline | in progress | `BASELINE.md` |
-| 1 Questions and assumptions | in progress | `01_QUESTIONS_AND_ASSUMPTIONS.md`, rows in `docs/DECISIONS_LOG.md` |
-| 2 Audit | in progress (evidence collection by subagents) | `evidence/*.md`, `02_AUDIT_EN.md`, `02_AUDIT_PL_SUMMARY.md`, ADR drafts 0022+ |
-| 3 Tasks, checklist, plan | todo | `03_TASKS.md`, `04_VERIFICATION_CHECKLIST.md`, `docs/plans/2026-12-09-onprem-night-run.md` |
-| 4 Execution | todo | `PROGRESS.md` |
+| 0 Setup + baseline | done | `BASELINE.md` |
+| 1 Questions and assumptions | done | `01_QUESTIONS_AND_ASSUMPTIONS.md`, rows in `docs/DECISIONS_LOG.md` |
+| 2 Audit | done | `evidence/*.md`, `02_AUDIT_EN.md`, `02_AUDIT_PL_SUMMARY.md`, ADR drafts 0022-0025 |
+| 3 Tasks, checklist, plan | done | `03_TASKS.md`, `04_VERIFICATION_CHECKLIST.md`, `docs/plans/2026-12-09-onprem-night-run.md`, `ORCHESTRATOR_PROMPT.md` |
+| 4 Execution | in progress | `PROGRESS.md` (per-task status, merge commits, evidence) |
 | Final verification, push, draft PR | todo | `BASELINE.md` (comparison section) |
 | Morning summary (PL) | todo | `MORNING_SUMMARY_PL.md` |
 
@@ -35,4 +35,7 @@ Brief: the owner's prompt (Polish), kept outside the repo. Rules: `CLAUDE.md` + 
 
 ## Next step
 
-Finish Phase 1 and the audit report from `evidence/*.md`.
+Phase 4 per `ORCHESTRATOR_PROMPT.md`: read `PROGRESS.md`, continue with the first task that is not merged.
+Lane worktrees: `.claude/worktrees/onprem-lane-{a,b,c}`; SDD workspace (briefs, reports, reviews):
+`.superpowers/sdd/2026-12-09-onprem-night-run/` in the integration worktree. A task branch that has commits but
+no review file needs a review before merge; one with a review but no merge needs the gate and the merge.
