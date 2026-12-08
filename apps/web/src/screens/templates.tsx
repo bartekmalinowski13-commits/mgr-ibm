@@ -2,13 +2,23 @@ import type { NewRunPreset } from "../lib/layout";
 
 type Template = NonNullable<NewRunPreset["template"]>;
 
+/**
+ * A template fills the device requirements of a run (IEC 60601 context). It carries no design
+ * files: ``sample`` names the sample project (``[Sample] <title>``, added to every new
+ * organisation) whose files fit the device, when there is one.
+ */
 export const TEMPLATES: Record<
   Template,
-  { appliedPart: "B" | "BF" | "CF"; power: "battery" | "usb" | "mains"; defib: boolean }
+  {
+    appliedPart: "B" | "BF" | "CF";
+    power: "battery" | "usb" | "mains";
+    defib: boolean;
+    sample?: string;
+  }
 > = {
-  ecg: { appliedPart: "BF", power: "battery", defib: true },
-  pulseox: { appliedPart: "BF", power: "usb", defib: false },
-  eeg: { appliedPart: "CF", power: "battery", defib: false },
+  ecg: { appliedPart: "BF", power: "battery", defib: true, sample: "ECG front-end" },
+  pulseox: { appliedPart: "BF", power: "usb", defib: false, sample: "Pulse oximeter" },
+  eeg: { appliedPart: "CF", power: "battery", defib: false, sample: "EEG 2-channel" },
   infusion: { appliedPart: "CF", power: "mains", defib: false },
 };
 

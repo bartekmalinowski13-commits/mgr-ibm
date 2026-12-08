@@ -14,6 +14,14 @@ _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MAS
   version. English prompts are byte-identical, so recorded runs and experiments replay unchanged.
   The Claude Agent SDK adapter does not use it yet.
 - Item panel: field names, agent steps (as run stages) and model display names are translated.
+
+## 2026-12-08 - device templates pick their sample project
+
+- A Start template ("Pulsoksymetr na palec", ...) only sets the device requirements; the
+  new-run dialog now preselects the matching `[Sample]` project (ECG front-end, Pulse oximeter,
+  EEG 2-channel) and says so. A template without a sample (infusion pump), or whose sample the
+  organisation deleted, tells the user to pick a project or upload a schematic.
+
 ## 2026-12-08 - BMP brand on the web app (ADR-0020)
 
 - The web app wears the BMP brand: Mgła / Oberżyna / Lawenda / Miedź, Instrument Sans only

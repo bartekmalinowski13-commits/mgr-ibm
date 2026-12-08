@@ -239,6 +239,8 @@
     "closed": "zamknięty",
     "openWeight": "otwarte wagi",
     "comingSoon": "wkrótce",
+    "templateSample": "Ten przykład ma gotowe pliki: wybrano projekt {{name}}. Szablon ustawia tylko wymagania urządzenia (część aplikacyjna, zasilanie).",
+    "templateNoSample": "Ten przykład ustawia tylko wymagania urządzenia i nie ma plików projektu. Wybierz swój projekt albo załóż nowy i wgraj schemat.",
     "device": "Nazwa urządzenia",
     "appliedPart": "Część aplikacyjna",
     "appliedParts": {

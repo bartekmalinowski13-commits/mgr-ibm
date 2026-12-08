@@ -231,6 +231,8 @@
     "closed": "closed",
     "openWeight": "open weights",
     "comingSoon": "coming soon",
+    "templateSample": "This example has design files: project {{name}} is selected. The template only sets the device requirements (applied part, power).",
+    "templateNoSample": "This example only sets the device requirements and has no design files. Pick your project or create one and upload a schematic.",
     "device": "Device name",
     "appliedPart": "Applied part",
     "appliedParts": {
