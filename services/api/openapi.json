@@ -1134,6 +1134,26 @@
             "title": "Message",
             "type": "string"
           },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Params",
+            "type": "object"
+          },
           "refdes": {
             "items": {
               "type": "string"
@@ -2287,6 +2307,15 @@
             "default": "",
             "maxLength": 4000,
             "title": "Notes",
+            "type": "string"
+          },
+          "output_language": {
+            "default": "en",
+            "enum": [
+              "en",
+              "pl"
+            ],
+            "title": "Output Language",
             "type": "string"
           },
           "power_source": {

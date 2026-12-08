@@ -19,8 +19,11 @@ import {
 import { useTranslation } from "react-i18next";
 import { api, call, problemMessage, type Schemas } from "../lib/api";
 import { ruleLabel } from "../lib/bomView";
+import { fieldLabel, findingMessage } from "../lib/findings";
 import type { BomItem } from "../lib/provenance";
+import { useModelLabel } from "../lib/queries";
 import { useSession } from "../lib/session";
+import { stageOf } from "../lib/stages";
 import { useToast } from "../lib/toast";
 import { BoardMap } from "./BoardMap";
 import { findingsFor } from "./BomTable";
@@ -33,12 +36,18 @@ const matchesXl = () =>
 const EDITABLE = ["mpn", "manufacturer", "value", "footprint"] as const;
 type Editable = (typeof EDITABLE)[number];
 
-function origin(p: Schemas["Provenance"], t: TFunction): string {
+function origin(p: Schemas["Provenance"], t: TFunction, model: (id: string) => string): string {
   switch (p.kind) {
     case "rule":
       return t("panel.rule", { rule: p.rule_id, pack: p.rule_pack, version: p.rule_pack_version });
-    case "agent":
-      return t("panel.agent", { agent: p.agent, model: p.model_id });
+    case "agent": {
+      // the agent's graph node (``mpn_select``) as the run stage the user knows ("Dobór MPN")
+      const stage = p.agent ? stageOf(p.agent) : undefined;
+      return t("panel.agent", {
+        agent: stage ? t(`run.stages.${stage}`) : (p.agent ?? ""),
+        model: p.model_id ? model(p.model_id) : "",
+      });
+    }
     case "user":
       return t("panel.user", { user: p.user_id });
     default:
@@ -61,6 +70,7 @@ export function ItemPanel({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const modelLabel = useModelLabel();
   const { orgId } = useSession();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -211,8 +221,10 @@ export function ItemPanel({
             <ProvenanceGlyph kind={whyKind} />
             {t("panel.why")}
           </h3>
-          <p className="mt-1.5 text-[15px]">{why.rationale || origin(why, t)}</p>
-          {why.rationale ? <p className="mt-1 text-[13px] text-muted">{origin(why, t)}</p> : null}
+          <p className="mt-1.5 text-[15px]">{why.rationale || origin(why, t, modelLabel)}</p>
+          {why.rationale ? (
+            <p className="mt-1 text-[13px] text-muted">{origin(why, t, modelLabel)}</p>
+          ) : null}
           {why.citations?.map((c) => (
             <blockquote
               key={c.chunk_id}
@@ -244,7 +256,7 @@ export function ItemPanel({
                   label={ruleLabel(f.rule_id)}
                   className="self-start"
                 />
-                <span>{f.message}</span>
+                <span>{findingMessage(f, t)}</span>
               </li>
             ))}
           </ul>
@@ -270,7 +282,8 @@ export function ItemPanel({
                 />
                 <div className="min-w-0">
                   <p>
-                    <span className="font-data text-[12.5px]">{field}</span>: {origin(p, t)}
+                    <span className="font-medium">{fieldLabel(field, t)}</span>:{" "}
+                    {origin(p, t, modelLabel)}
                   </p>
                   {p.rationale && field !== "mpn" ? (
                     <p className="text-muted">{p.rationale}</p>

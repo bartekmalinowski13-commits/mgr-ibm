@@ -845,5 +845,55 @@
     "findingsValue_many": "{{count}} otwartych",
     "findingsValue_other": "{{count}} otwartej",
     "pick": "Wybierz pozycję, aby zobaczyć, kto i dlaczego ją dobrał, gdzie leży na płytce i co powiedziały reguły."
+  },
+  "findings": {
+    "rules": {
+      "schema_valid": "Pole {{path}} nie spełnia schematu BOM: {{detail}}",
+      "refdes_unique": "Oznaczenie {{refdes}} występuje w więcej niż jednej pozycji.",
+      "quantity_matches_refdes": "Ilość {{quantity}}, a oznaczeń jest {{count}}.",
+      "footprint_present": "Brak przypisanej obudowy (footprintu).",
+      "mpn_present": "Brak numeru części producenta (MPN) – tej części nie da się zamówić w obecnej postaci.",
+      "manufacturer_present": "MPN bez producenta.",
+      "value_parsable": "Wartość „{{value}}” nie jest poprawną wartością dla elementu: {{kind}}.",
+      "value_unit_kind": "{{value}} to nie jest wartość dla elementu: {{kind}} (oczekiwana jednostka: {{unit}}).",
+      "value_range": "{{value}} jest poza wiarygodnym zakresem dla elementu: {{kind}}.",
+      "value_zero_ohm": "Zworka 0 Ω.",
+      "footprint_package_match": "Obudowa to {{package}}, ale {{source}} wskazuje na {{indicated}}.",
+      "capacitor_voltage_rating": "Brak napięcia znamionowego i MPN – nie da się sprawdzić zapasu napięciowego (deratingu).",
+      "iec60601_isolation_barrier": "Element bariery izolacyjnej części aplikacyjnej typu {{applied_part}}: potwierdź {{mopp}} oraz odstępy izolacyjne (powierzchniowe i powietrzne).",
+      "iec60601_patient_connector": "Połączenie z pacjentem: potwierdź limity prądu upływu pacjenta dla typu {{applied_part}}{{defibClause}}.",
+      "iec60601_mains_fuse": "Urządzenie zasilane z sieci bez bezpiecznika w BOM: potwierdź zabezpieczenie.",
+      "iec60601_y_capacitor": "Kondensator Y: uwzględnij go w budżecie prądu upływu do ziemi i dotykowego.",
+      "iec60601_battery": "Bateria / złącze baterii: potwierdź ogniwa z certyfikatem IEC 62133 i układ zabezpieczający.",
+      "agent_mpn_rejected": "{{step}}: MPN „{{mpn}}” nie występuje w żadnym znalezionym dowodzie i został odrzucony."
+    },
+    "kinds": {
+      "resistor": "rezystor",
+      "capacitor": "kondensator",
+      "inductor": "cewka"
+    },
+    "sources": {
+      "mpn": "numer części (MPN)",
+      "value": "wartość",
+      "description": "opis"
+    },
+    "mopp2": "2 MOPP między siecią a częścią aplikacyjną",
+    "moppGeneric": "środki ochrony pacjenta wymagane dla części aplikacyjnej (§8.5)",
+    "defibClause": " oraz ochronę przed defibrylacją",
+    "fields": {
+      "item": "Pozycja",
+      "line": "Poz.",
+      "refdes": "Oznaczenie",
+      "quantity": "Ilość",
+      "value": "Wartość",
+      "footprint": "Obudowa (footprint)",
+      "package": "Obudowa",
+      "manufacturer": "Producent",
+      "mpn": "MPN",
+      "description": "Opis",
+      "dnp": "Nie montować (DNP)",
+      "kind": "Rodzaj",
+      "notes": "Uwagi"
+    }
   }
 }

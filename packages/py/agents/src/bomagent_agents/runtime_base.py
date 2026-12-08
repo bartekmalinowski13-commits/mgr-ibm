@@ -48,6 +48,15 @@ R = TypeVar("R")
 #: findings flagging a failed call whose usage the provider did not report (I3):
 #: ``estimated`` - billed, cost estimated from the prompt; ``unbilled`` - an explicit 0
 BILLING_FLAGS = {"estimated": "llm.usage_estimated", "unbilled": "llm.call_unbilled"}
+#: added to the system prompt when the user works in another language than English; the
+#: default (English) prompts stay byte-identical, so recorded runs and experiments replay
+OUTPUT_LANGUAGES = {
+    "pl": (
+        "Language: write every free-text field you return (rationale, message, reason,"
+        " notes) in Polish. Keep part numbers, values, units, designators and quotes from"
+        " documents exactly as they are."
+    ),
+}
 
 
 @dataclass
@@ -108,6 +117,7 @@ class AgentContext:
                         refdes=list(item.refdes),
                         message=f"{step}: MPN {item.mpn!r} is in no "
                         "retrieved evidence and was discarded",
+                        params={"step": step, "mpn": item.mpn},
                     )
                 )
                 prov = {
@@ -169,12 +179,18 @@ class AgentContext:
                 if not h.injection_suspect
             ]
             parts.append(data_block("knowledge", json.dumps(excerpts, ensure_ascii=False)))
+        system, version = prompt.text, prompt.full_version
+        language = OUTPUT_LANGUAGES.get(self.requirements.output_language)
+        if language is not None:
+            # recorded in the version: a Polish run is a different prompt for the experiment
+            system = f"{system}\n\n{language}"
+            version = f"{version}+{self.requirements.output_language}"
         request = ChatRequest(
             max_tokens=max_tokens,
             prompt_id=prompt.id,
-            prompt_version=prompt.full_version,
+            prompt_version=version,
             model=model,
-            messages=[Message("system", prompt.text), Message("user", "\n\n".join(parts))],
+            messages=[Message("system", system), Message("user", "\n\n".join(parts))],
             schema_name=schema.__name__,
             json_schema=schema_of(schema),
             metadata={"run_id": self.run_id, "tenant_id": self.tenant_id, "prompt_id": prompt.id},

@@ -1312,6 +1312,10 @@ export interface components {
             line?: number | null;
             /** Message */
             message: string;
+            /** Params */
+            params?: {
+                [key: string]: string | number | boolean;
+            };
             /** Refdes */
             refdes?: string[];
             /** Rule Id */
@@ -1741,6 +1745,12 @@ export interface components {
              * @default
              */
             notes: string;
+            /**
+             * Output Language
+             * @default en
+             * @enum {string}
+             */
+            output_language: "en" | "pl";
             /** @default battery */
             power_source: components["schemas"]["PowerSource"];
             /** Preferred Manufacturers */

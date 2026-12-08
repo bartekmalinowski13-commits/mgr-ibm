@@ -819,5 +819,55 @@
     "findingsValue_one": "{{count}} open",
     "findingsValue_other": "{{count}} open",
     "pick": "Pick a line to see who chose it and why, where it sits on the board and what the rules said."
+  },
+  "findings": {
+    "rules": {
+      "schema_valid": "Field {{path}} does not match the BOM schema: {{detail}}",
+      "refdes_unique": "Designator {{refdes}} appears on more than one line.",
+      "quantity_matches_refdes": "Quantity {{quantity}}, but {{count}} designators.",
+      "footprint_present": "No footprint assigned.",
+      "mpn_present": "No manufacturer part number (MPN) – the part cannot be purchased as is.",
+      "manufacturer_present": "MPN without manufacturer.",
+      "value_parsable": "Value “{{value}}” is not a valid {{kind}} value.",
+      "value_unit_kind": "{{value}} is not a {{kind}} value (expected unit: {{unit}}).",
+      "value_range": "{{value}} is outside the plausible range for a {{kind}}.",
+      "value_zero_ohm": "0 Ω jumper.",
+      "footprint_package_match": "Footprint is {{package}}, but the {{source}} indicates {{indicated}}.",
+      "capacitor_voltage_rating": "No voltage rating and no MPN – derating cannot be checked.",
+      "iec60601_isolation_barrier": "Part of the isolation barrier of a type {{applied_part}} applied part: confirm {{mopp}} and creepage/clearance.",
+      "iec60601_patient_connector": "Patient connection: confirm patient leakage current limits for type {{applied_part}}{{defibClause}}.",
+      "iec60601_mains_fuse": "Mains-powered device without a fuse in the BOM: confirm protection.",
+      "iec60601_y_capacitor": "Y capacitor: include it in the earth/touch leakage current budget.",
+      "iec60601_battery": "Battery / battery connector: confirm IEC 62133 certified cells and a protection circuit.",
+      "agent_mpn_rejected": "{{step}}: MPN “{{mpn}}” is in no retrieved evidence and was discarded."
+    },
+    "kinds": {
+      "resistor": "resistor",
+      "capacitor": "capacitor",
+      "inductor": "inductor"
+    },
+    "sources": {
+      "mpn": "part number (MPN)",
+      "value": "value",
+      "description": "description"
+    },
+    "mopp2": "2 MOPP between mains and the applied part",
+    "moppGeneric": "the means of patient protection required for the applied part (§8.5)",
+    "defibClause": " and defibrillation protection",
+    "fields": {
+      "item": "Line",
+      "line": "Line",
+      "refdes": "Designator",
+      "quantity": "Quantity",
+      "value": "Value",
+      "footprint": "Footprint",
+      "package": "Package",
+      "manufacturer": "Manufacturer",
+      "mpn": "MPN",
+      "description": "Description",
+      "dnp": "Do not place (DNP)",
+      "kind": "Kind",
+      "notes": "Notes"
+    }
   }
 }

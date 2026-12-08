@@ -54,7 +54,7 @@ const VARIANTS: { id: Choice; steps: ("llm" | "rule")[] }[] = [
 ];
 
 export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClose: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const toast = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -91,6 +91,8 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
       power_source: power as "battery" | "usb" | "mains" | "external_psu",
       defibrillation_proof: defib,
       notes: "",
+      // the agents write their rationale and findings in the language the user works in
+      output_language: (i18n.language.startsWith("pl") ? "pl" : "en") as "pl" | "en",
     };
     const variants: ("A" | "B")[] = variant === "both" ? ["A", "B"] : [variant];
     try {
