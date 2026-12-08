@@ -11,7 +11,7 @@ from structlog.testing import capture_logs
 
 from bomagent_agents.fake_responder import heuristic_responder
 from bomagent_allinone.app import Settings, create_app
-from bomagent_allinone.posture import log_security_posture, security_posture
+from bomagent_allinone.posture import is_weak, log_security_posture, security_posture
 from bomagent_common.messaging import InMemoryQueue
 from bomagent_common.storage import InMemoryObjectStore
 from bomagent_llm.chat import FakeChat, GatewayChat
@@ -36,6 +36,14 @@ class S3ObjectStore:
     pass
 
 
+class FileObjectStore:
+    pass
+
+
+class NoopScanner:
+    pass
+
+
 class OddStore:
     pass
 
@@ -54,6 +62,23 @@ def _state(**kw: Any) -> SimpleNamespace:
 def _settings(**kw: Any) -> Settings:
     base: dict[str, Any] = {"environment": "local", "auth_mode": "local"}
     return Settings(**(base | kw))
+
+
+def _hardened_settings() -> Settings:
+    return _settings(
+        environment="prod", client_ip_header="X-Forwarded-For", audit_anchor_dir="/anchors"
+    )
+
+
+def _hardened_state(**kw: Any) -> SimpleNamespace:
+    base: dict[str, Any] = {
+        "store": S3ObjectStore(),
+        "queues": {"runs": PostgresQueue()},
+        "chat": GatewayChat("https://gw.example.eu", "k"),
+        "embedder": GatewayEmbeddings("https://gw.example.eu", "k", "m"),
+        "scanner": ClamdScanner(),
+    }
+    return SimpleNamespace(**(base | kw))
 
 
 def test_posture_reports_demo_settings_in_local():
@@ -145,8 +170,36 @@ def test_posture_never_contains_secret_values():
     assert all(isinstance(v, str | bool) for v in p.values())
 
 
+def test_file_object_store_is_fs():
+    assert security_posture(_settings(), _state(store=FileObjectStore()))["object_store"] == "fs"
+
+
+def test_mixed_queue_kinds_with_memory_are_weak():
+    p = security_posture(
+        _hardened_settings(),
+        _hardened_state(queues={"a": PostgresQueue(), "b": InMemoryQueue("b")}),
+    )
+    assert p["queue"] == "memory,postgres"
+    assert is_weak(p)
+
+
+def test_missing_llm_noop_scanner_and_missing_scanner_are_none_and_weak():
+    base = _hardened_state()
+    assert not is_weak(security_posture(_hardened_settings(), base))
+    for kw, key in (
+        ({"chat": None}, "llm"),
+        ({"embedder": None}, "embeddings"),
+        ({"scanner": NoopScanner()}, "malware_scanner"),
+        ({"scanner": None}, "malware_scanner"),
+    ):
+        p = security_posture(_hardened_settings(), _hardened_state(**kw))
+        assert p[key] == "none"
+        if key != "embeddings":
+            assert is_weak(p)
+
+
 @pytest.mark.integration
-async def test_readyz_includes_posture(app_engine, platform_engine):
+async def test_readyz_does_not_expose_the_posture(app_engine, platform_engine):
     app = create_app(
         _settings(supabase_url="https://abcdefghijklmnop.supabase.co", start_workers=False),
         engine=app_engine,
@@ -158,9 +211,7 @@ async def test_readyz_includes_posture(app_engine, platform_engine):
             app.router.lifespan_context(app),
             httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c,
         ):
-            body = (await c.get("/readyz")).json()
-    assert body["posture"]["environment"] == "local"
-    assert body["posture"]["object_store"] == "memory"
-    assert body["posture"]["queue"] == "postgres"
-    assert body["llm"] == "fake"
+            text = (await c.get("/readyz")).text
+    assert "posture" not in text
+    assert "eicar" not in text
     assert [e for e in logs if e["event"] == "security_posture"]

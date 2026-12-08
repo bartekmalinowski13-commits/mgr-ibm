@@ -16,19 +16,22 @@ if TYPE_CHECKING:
 
 log = get_logger(__name__)
 
-_STORES = {"S3ObjectStore": "s3", "FilesystemObjectStore": "fs", "InMemoryObjectStore": "memory"}
+_STORES = {"S3ObjectStore": "s3", "FileObjectStore": "fs", "InMemoryObjectStore": "memory"}
 _QUEUES = {"SqsQueue": "sqs", "PostgresQueue": "postgres", "InMemoryQueue": "memory"}
-_SCANNERS = {"ClamdScanner": "clamd", "EicarScanner": "eicar-only"}
+_SCANNERS = {"ClamdScanner": "clamd", "EicarScanner": "eicar-only", "NoopScanner": "none"}
+_CHATS = {"FakeChat": "fake"}
+_EMBEDDINGS = {"HashingEmbeddings": "hashing"}
 #: environments that keep the demo conveniences or the relaxed development rules
 _NOT_HARDENED = {"local", "test", "dev"}
 
 
-def _label(obj: object | None, known: dict[str, str]) -> str:
-    """Fixed label of a known class; an unknown class yields its lower-case class name."""
+def _label(obj: object | None, known: dict[str, str], default: str | None = None) -> str:
+    """Fixed label of a known class; an unknown class yields ``default`` or its lower-case
+    class name; a missing object is ``none``."""
     if obj is None:
         return "none"
     name = type(obj).__name__
-    return known.get(name, name.lower())
+    return known.get(name, default or name.lower())
 
 
 def _anchors(settings: Settings) -> str:
@@ -49,14 +52,8 @@ def security_posture(settings: Settings, app_state: Any) -> dict[str, str | bool
         "auth_mode": str(settings.auth_mode),
         "object_store": _label(getattr(app_state, "store", None), _STORES),
         "queue": ",".join(queue_kinds) if queue_kinds else "none",
-        "llm": "fake"
-        if type(getattr(app_state, "chat", None)).__name__ == "FakeChat"
-        else "gateway",
-        "embeddings": (
-            "hashing"
-            if type(getattr(app_state, "embedder", None)).__name__ == "HashingEmbeddings"
-            else "gateway"
-        ),
+        "llm": _label(getattr(app_state, "chat", None), _CHATS, default="gateway"),
+        "embeddings": _label(getattr(app_state, "embedder", None), _EMBEDDINGS, default="gateway"),
         "malware_scanner": _label(getattr(app_state, "scanner", None), _SCANNERS),
         "audit_anchors": _anchors(settings),
         "client_ip_header": bool(settings.client_ip_header),
@@ -67,9 +64,9 @@ def security_posture(settings: Settings, app_state: Any) -> dict[str, str | bool
 def is_weak(posture: dict[str, str | bool]) -> bool:
     return (
         posture["object_store"] == "memory"
-        or posture["queue"] == "memory"
-        or posture["llm"] == "fake"
-        or posture["malware_scanner"] == "eicar-only"
+        or "memory" in str(posture["queue"]).split(",")
+        or posture["llm"] in {"fake", "none"}
+        or posture["malware_scanner"] in {"eicar-only", "none"}
         or posture["audit_anchors"] == "none"
         or not posture["client_ip_header"]
         or posture["environment"] in _NOT_HARDENED

@@ -291,7 +291,6 @@ def create_app(
     app.state.readyz_info = {  # shown by /readyz
         "llm": "fake" if fake else "gateway",
         "embeddings": "fake" if fake_embeddings else "gateway",
-        "posture": posture,
     }
     # demo mode (UX-01): BOMs come from the deterministic fake model; the UI says so
     app.state.demo = fake

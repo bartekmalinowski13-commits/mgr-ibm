@@ -194,9 +194,7 @@ async def test_fake_provider_models_are_selectable_only_without_a_gateway(
     )
     assert app.state.allow_local_models is (not gateway)
     kind = "gateway" if gateway else "fake"
-    info = app.state.readyz_info
-    assert {k: info[k] for k in ("llm", "embeddings")} == {"llm": kind, "embeddings": kind}
-    assert info["posture"]["llm"] == kind
+    assert app.state.readyz_info == {"llm": kind, "embeddings": kind}
     assert app.state.demo is (not gateway)
 
 
