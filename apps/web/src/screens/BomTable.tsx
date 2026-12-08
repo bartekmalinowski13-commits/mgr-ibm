@@ -226,7 +226,7 @@ export function BomTable({
     { id: "agent", label: t("bom.filters.agent"), count: byAgent.length, glyph: "agent" },
   ];
   const tool =
-    "flex items-center gap-1.5 rounded-control border border-line bg-sheet px-2.5 py-1 text-[14px] hover:border-ink focus-visible:outline-2 focus-visible:outline-ink";
+    "flex min-h-10 items-center gap-1.5 rounded-control border border-line bg-sheet px-2.5 py-1 text-[14px] hover:border-ink sm:min-h-8 focus-visible:outline-2 focus-visible:outline-ink";
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
@@ -271,13 +271,13 @@ export function BomTable({
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t("bom.search")}
           aria-label={t("bom.search")}
-          className="h-8 min-w-[180px] flex-1 rounded-control border border-line bg-sheet px-2.5 text-[14px] focus-visible:outline-2 focus-visible:outline-ink sm:max-w-[260px]"
+          className="h-10 min-w-[180px] flex-1 rounded-control sm:h-8 border border-line bg-sheet px-2.5 text-[14px] focus-visible:outline-2 focus-visible:outline-ink sm:max-w-[260px]"
         />
         <details className="relative">
           <summary className={cn(tool, "cursor-pointer list-none")}>
             <Columns3 size={15} aria-hidden /> {t("bom.columnsMenu")}
           </summary>
-          <fieldset className="absolute z-20 mt-1 flex min-w-[180px] flex-col gap-1 rounded-control border border-ink bg-sheet p-3">
+          <fieldset className="absolute right-0 z-20 mt-1 flex min-w-[180px] flex-col sm:left-0 sm:right-auto gap-1 rounded-control border border-ink bg-sheet p-3">
             <legend className="sr-only">{t("bom.columnsMenu")}</legend>
             {table.getAllLeafColumns().map((c) => (
               <label key={c.id} className="inline-flex items-center gap-2">
@@ -324,7 +324,7 @@ export function BomTable({
                       <button
                         type="button"
                         onClick={h.column.getToggleSortingHandler()}
-                        className="inline-flex items-center gap-1 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
+                        className="inline-flex min-h-10 items-center gap-1 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink sm:min-h-0"
                       >
                         {flexRender(h.column.columnDef.header, h.getContext())}
                         {dir === "asc" ? (

@@ -4,6 +4,20 @@
 
 _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MASTER_PROMPT.md` §5)._
 
+## 2026-12-08 - responsive and UX audit
+
+- Every screen was audited at 375, 414, 768, 1024, 1280 and 1440 px (screenshots, page overflow,
+  text overflow, tap targets) against the mock API and on the pilot.
+- Fixed: no screen scrolls sideways any more (Knowledge base upload form overflowed by up to
+  175 px); run lists and recent runs are cards on phones and show the run number + variant chip;
+  the run's step tracks run top to bottom on phones and its counters wrap 2 by 2; Start sample
+  tiles and the A/B comparison size by their container (2, 3 or 6 tiles, never squeezed); page
+  titles keep ~20rem and push actions below instead of breaking a word per line; file names are
+  no longer cut to a few characters on phones.
+- Tap targets: small buttons, the BOM toolbar, sort headers, the dialog close button and file
+  delete are 40 px on phones (compact from `sm`).
+- The grouping rule's rationale in the item panel is shown in the UI language.
+
 ## 2026-12-08 - Start offers sample projects
 
 - Start shows the organisation's `[Sample]` projects (ECG, EEG, pulse oximeter, ECG patch,

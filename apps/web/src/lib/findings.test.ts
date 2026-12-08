@@ -1,7 +1,7 @@
 import i18n from "i18next";
 import { beforeAll, describe, expect, it } from "vitest";
 import "./i18n";
-import { fieldLabel, findingMessage } from "./findings";
+import { fieldLabel, findingMessage, rationaleText } from "./findings";
 
 const t = (lng: string) => i18n.getFixedT(lng);
 const f = (rule_id: string, message: string, params?: Record<string, unknown>) => ({
@@ -71,5 +71,23 @@ describe("fieldLabel", () => {
     expect(fieldLabel("quantity", t("pl"))).toBe("Ilość");
     expect(fieldLabel("mpn", t("pl"))).toBe("MPN");
     expect(fieldLabel("unknown_field", t("pl"))).toBe("unknown_field");
+  });
+});
+
+describe("rationaleText", () => {
+  const rule = {
+    kind: "rule",
+    rule_id: "bom.normalize_group",
+    rationale: "grouped by kind, value, footprint, MPN, DNP",
+  };
+
+  it("shows a rule's fixed rationale in the UI language", () => {
+    expect(rationaleText(rule, t("pl"))).not.toMatch(/grouped by/);
+    expect(rationaleText(rule, t("en"))).toBe("Grouped by kind, value, footprint, MPN and DNP.");
+  });
+
+  it("keeps an agent's rationale and an unknown rule's text as written", () => {
+    expect(rationaleText({ kind: "agent", rationale: "Wybrano X7R" }, t("pl"))).toBe("Wybrano X7R");
+    expect(rationaleText({ ...rule, rule_id: "new.rule" }, t("pl"))).toBe(rule.rationale);
   });
 });
