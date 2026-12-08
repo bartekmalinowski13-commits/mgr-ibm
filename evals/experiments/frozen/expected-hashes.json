@@ -3,6 +3,9 @@
     "fake-closed": "sha256:632d8308a915dbb9bc51937075c4af398902c9e1b8feca33efb2207325a418c8",
     "fake-open-weight": "sha256:d1e6d2d7dee4258c55ccf882ae97da5780b44dbdebda50704fd20c51db000a4c"
   },
+  "configs": {
+    "evals/experiments/pilot-fake.yaml": "sha256:7da4ea36b72540563e1ca516bf05d0e11cec73b08e8cb83c7ba14acce49c893f"
+  },
   "datasheets": {
     "all_files": "sha256:9ac8e87338d4342b37939829ad8ee810dd08584de201730e06f38d64f1f7f7e2",
     "files": 18,
@@ -33,8 +36,21 @@
     "repair": "1+86a22a00",
     "validate": "1+3f516794"
   },
+  "retrieval": {
+    "embedding": "HashingEmbeddings",
+    "embedding_dimensions": 1024,
+    "kb_k_experiment_budget": 5,
+    "kb_k_run_config": 5,
+    "reranker": "LexicalReranker"
+  },
   "rule_pack": {
-    "source_sha256": "sha256:e8437ff7ae783f12477d67c49454534b48a71fb99981b8df0eef6a6569242dbd",
+    "source_sha256": {
+      "base.py": "sha256:9fd04416920dd1fdb6218624178e005cac46ff8407c18834ef1db8fbbadbc368",
+      "core_v1.py": "sha256:e8437ff7ae783f12477d67c49454534b48a71fb99981b8df0eef6a6569242dbd"
+    },
     "version": "1.0.0"
+  },
+  "sampling": {
+    "temperature": 0.0
   }
 }
