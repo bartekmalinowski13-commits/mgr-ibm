@@ -18,7 +18,7 @@ Tests: `uv run pytest services/ingest-worker tests/services` (PostgreSQL).
 ## Malware scan (audit SEC-09)
 
 Every file is scanned **before any parser runs** (`bomagent_ingest.scanner`, `FileScanner`
-protocol). If any file in a project is flagged, the whole project is marked `failed` with the
+protocol). Each message names a design version (ADR-0021; older messages: the project's latest version), and its files are parsed as one set. If any file in a version is flagged, the whole version is marked `failed` with the
 generic error `file.rejected` (no signature, scanner or file name shown to the user), an audit
 event `project.file_malware_detected` records the file names and signatures, and
 `bomagent_malware_scan_total{outcome=clean|infected|error}` plus

@@ -33,7 +33,8 @@ async def _run_row(engine, tenant_id: uuid.UUID) -> uuid.UUID:
         await conn.execute(
             text(
                 "INSERT INTO runs.runs (id, tenant_id, project_id, variant, runtime, model_id,"
-                " created_by) VALUES (:r, :t, :p, 'B', 'langgraph_b', 'fake-closed', 'u')"
+                " created_by, pre_revisions) VALUES (:r, :t, :p, 'B', 'langgraph_b',"
+                " 'fake-closed', 'u', true)"
             ),
             {"r": rid, "t": tenant_id, "p": pid},
         )

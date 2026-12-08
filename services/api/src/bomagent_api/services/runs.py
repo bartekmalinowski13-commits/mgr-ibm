@@ -470,8 +470,15 @@ async def export_bom(
     """Render the latest BOM as CSV or XLSX (carrying the run's KB snapshot id) and audit it."""
     async with tenant_transaction(engine) as conn:
         _, version, bom = await latest_bom(conn, run_id)
-        snapshot = (await get_run(conn, run_id))["kb_snapshot_id"]
-        after: dict[str, Any] = {"version": version}
+        run = await get_run(conn, run_id)
+        snapshot = run["kb_snapshot_id"]
+        project = await get_project(conn, run["project_id"])
+        # "project · revision label" (ADR-0021); runs from before revisions have none
+        revision = f"{project['name']} · {run['revision_label']}" if run["revision_label"] else None
+        after: dict[str, Any] = {
+            "version": version,
+            "revision_id": str(run["revision_id"]) if run["revision_id"] else None,
+        }
         if fmt == "xlsx":
             after["format"] = "xlsx"
         await emit_audit(
@@ -484,9 +491,9 @@ async def export_bom(
             ),
         )
     content: str | bytes = (
-        to_xlsx(bom, demo=demo, kb_snapshot_id=snapshot)
+        to_xlsx(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision)
         if fmt == "xlsx"
-        else to_csv(bom, demo=demo, kb_snapshot_id=snapshot)
+        else to_csv(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision)
     )
     return ExportedBom(version=version, kb_snapshot_id=snapshot, content=content)
 
