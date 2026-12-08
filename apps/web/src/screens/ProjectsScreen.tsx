@@ -83,7 +83,7 @@ export function ProjectsScreen() {
           className="flex flex-col gap-3 rounded-control border border-line bg-sheet p-4 sm:flex-row sm:items-center sm:justify-between"
         >
           <div>
-            <h3 id="samples-title" className="font-display text-lg font-bold">
+            <h3 id="samples-title" className="text-[18px] font-semibold leading-snug">
               {t("samples.title")}
             </h3>
             <p className="max-w-[70ch] text-muted">{t("samples.lead")}</p>
@@ -108,7 +108,7 @@ export function ProjectsScreen() {
                 params={{ projectId: p.id }}
                 className="block rounded-control border border-line bg-sheet p-4 hover:border-ink/40 focus-visible:outline-2 focus-visible:outline-ink"
               >
-                <span className="block font-display text-lg font-bold">
+                <span className="block text-[18px] font-semibold leading-snug">
                   {p.name}
                   {p.is_sample ? <SampleBadge /> : null}
                 </span>

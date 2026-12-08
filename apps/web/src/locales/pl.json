@@ -178,7 +178,11 @@
       "time": "Czas",
       "empty": "Nie ma jeszcze przebiegów.",
       "emptyAction": "Nowy przebieg"
-    }
+    },
+    "kpis": "Najważniejsze liczby",
+    "kpiCost": "Koszt LLM w tym miesiącu, limit {{limit}}",
+    "kpiProjects": "Projekty w organizacji",
+    "kpiRuns": "Przebiegi łącznie"
   },
   "projects": {
     "title": "Projekty",
@@ -588,7 +592,7 @@
     "projects": "Projekty",
     "export": "Eksportuj do pracy (CSV)",
     "exported": "Wyeksportowano porównanie do CSV",
-    "silk": "BOM-AGENT · {{project}} · Wariant {{a}} ↔ {{b}}",
+    "silk": "BOM Agent · {{project}} · Wariant {{a}} ↔ {{b}}",
     "verdict": {
       "cheaper": "{{right}} kosztuje {{x}} razy mniej niż {{left}}.",
       "pricier": "{{right}} kosztuje {{x}} razy więcej niż {{left}}.",

@@ -58,7 +58,7 @@ export function FirstBomChecklist({
     >
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h3 id="checklist-title" className="font-display text-2xl font-bold">
+          <h3 id="checklist-title" className="text-[24px] font-semibold leading-tight">
             {t("checklist.title")}
           </h3>
           <p className="mt-1 text-muted">{t("checklist.progress", { done })}</p>

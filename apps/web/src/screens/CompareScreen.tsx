@@ -102,12 +102,12 @@ function Bars({ a, b }: { a: number; b: number }) {
     <div aria-hidden className="flex min-w-[90px] flex-col gap-1.5">
       {(
         [
-          [a, "bg-llm-light"],
-          [b, "bg-silk"],
+          [a, "bg-muted-dark"],
+          [b, "bg-bmp-gradient"],
         ] as const
       ).map(([v, color]) => (
-        <div key={color} className="h-2 rounded-chip bg-silk/15">
-          <div className={`h-full rounded-chip ${color}`} style={{ width: w(v) }} />
+        <div key={color} className="h-2 bg-silk/10">
+          <div className={`h-full ${color}`} style={{ width: w(v) }} />
         </div>
       ))}
     </div>
@@ -328,7 +328,7 @@ export function CompareScreen() {
                 <Silk>{t("compare.silk", { project: project?.name ?? "—", a: va, b: vb })}</Silk>
                 <h2
                   id="verdict-title"
-                  className="mt-3 max-w-[16ch] font-display text-[34px] leading-[1.02] text-silk sm:text-[52px]"
+                  className="mt-3 max-w-[18ch] font-display text-[34px] leading-[1.05] text-silk sm:text-[48px]"
                 >
                   {t(v.key, {
                     x: v.params.x === undefined ? undefined : num(v.params.x),
@@ -336,7 +336,7 @@ export function CompareScreen() {
                     left: name(runA.variant, va, false),
                   })}
                 </h2>
-                <p className="mt-4 max-w-[52ch] text-[16px] leading-relaxed text-silk">
+                <p className="mt-4 max-w-[52ch] text-[16px] leading-relaxed text-muted-dark">
                   {t("compare.lead", {
                     a: va,
                     b: vb,
@@ -367,7 +367,7 @@ export function CompareScreen() {
                           <Bars a={r.a} b={r.b} />
                         </td>
                         <td className="py-3 text-right font-data text-[14px] leading-[1.35] whitespace-nowrap">
-                          <span className="block text-llm-light">
+                          <span className="block text-muted-dark">
                             {va} {r.fmt(r.a)}
                           </span>
                           <span className="block">
@@ -382,7 +382,7 @@ export function CompareScreen() {
             )}
 
             <section aria-labelledby="diff-title" className="flex min-w-0 flex-col gap-3">
-              <h2 id="diff-title" className="text-[22px] font-semibold">
+              <h2 id="diff-title" className="text-[24px] font-semibold leading-tight">
                 {t("compare.differences", { count: disagree.length })}
               </h2>
               {loading ? (
@@ -402,7 +402,7 @@ export function CompareScreen() {
                       className="overflow-x-auto"
                     >
                       <table className="w-full min-w-[460px] border-collapse text-left">
-                        <thead className="text-[14px] text-muted">
+                        <thead className="border-b-2 border-ink">
                           <tr className="border-b border-ink">
                             <th scope="col" className="py-2 pr-3 font-normal">
                               {t("compare.colRefdes")}

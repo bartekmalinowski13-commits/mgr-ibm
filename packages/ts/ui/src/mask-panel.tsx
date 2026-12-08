@@ -14,7 +14,8 @@ function Hole({ className }: { className: string }) {
 }
 
 /**
- * The board panel (ADR-0019): solder-mask green, white silkscreen, gold mounting holes.
+ * The board panel (ADR-0019, BMP colours): Oberżyna "solder mask", white silkscreen, copper
+ * mounting holes.
  * Only where a conclusion is shown (A/B verdict, part location map). At most one per screen.
  */
 export function MaskPanel({
@@ -35,7 +36,7 @@ export function MaskPanel({
     <Tag
       className={cn(
         "relative rounded-mask bg-mask text-silk",
-        "[&_:focus-visible]:outline-gold",
+        "[&_:focus-visible]:outline-lavender",
         className,
       )}
       {...rest}
@@ -53,11 +54,7 @@ export function MaskPanel({
   );
 }
 
-/** Silkscreen line on the board: the only all-caps text of the product. */
+/** Meta line on the dark panel (context, never all-caps): tekst-2 on Oberżyna. */
 export function Silk({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <p className={cn("font-data text-[13px] uppercase tracking-[0.04em] text-gold", className)}>
-      {children}
-    </p>
-  );
+  return <p className={cn("text-[14px] font-semibold text-muted-dark", className)}>{children}</p>;
 }

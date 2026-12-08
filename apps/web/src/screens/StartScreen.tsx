@@ -15,6 +15,7 @@ import {
   useUsage,
 } from "../lib/queries";
 import { useSession } from "../lib/session";
+import { BmpKpis } from "./bmp";
 import { AddSamplesButton } from "./common";
 import { FirstBomChecklist } from "./FirstBomChecklist";
 import { TEMPLATES, TemplateArt } from "./templates";
@@ -92,11 +93,11 @@ export function StartScreen() {
       </SheetSlot>
 
       <header className="flex flex-col gap-4">
-        <h2 className="font-display text-[44px] font-extrabold leading-[1.02] tracking-tight sm:text-[64px]">
+        <h2 className="font-display text-[40px] leading-[1.05] sm:text-[56px]">
           {t("start.greeting", { name })}
         </h2>
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <p className="max-w-[60ch] text-[18px] leading-snug">
+          <p className="max-w-[60ch] text-[18px] leading-snug text-muted">
             {runs.data && items.length === 0 ? t("start.lead.empty") : null}
             {newestDone ? (
               <Trans
@@ -120,13 +121,32 @@ export function StartScreen() {
             <Link
               to="/runs/$runId/bom"
               params={{ runId: newestDone.id }}
-              className="inline-flex h-10 items-center rounded-control border border-ink px-4 font-medium hover:bg-vellum"
+              className="inline-flex h-10 items-center rounded-control border border-ink px-4 font-semibold hover:bg-vellum"
             >
               {t("start.reviewNotes")}
             </Link>
           ) : null}
         </div>
       </header>
+
+      <BmpKpis
+        label={t("start.kpis")}
+        items={[
+          {
+            label: t("start.kpiProjects"),
+            value: projects.data ? String(projects.data.items.length) : "—",
+          },
+          {
+            label: t("start.kpiRuns"),
+            value: String(usage.data?.usage.runs ?? items.length),
+          },
+          {
+            label: t("start.kpiCost", { limit: limit ? formatEur(limit, lang) : "—" }),
+            value: cost !== undefined ? formatEur(cost, lang) : "—",
+            highlight: true,
+          },
+        ]}
+      />
 
       {projects.data && runs.data ? (
         <FirstBomChecklist
@@ -142,7 +162,7 @@ export function StartScreen() {
 
       <section aria-labelledby="templates-title" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <h3 id="templates-title" className="text-[22px] font-semibold">
+          <h3 id="templates-title" className="text-[24px] font-semibold leading-tight">
             {t("start.templatesTitle")}
           </h3>
           <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[15px] text-muted">
@@ -196,7 +216,7 @@ export function StartScreen() {
       </section>
 
       <section aria-labelledby="recent-title" className="flex flex-col gap-3">
-        <h3 id="recent-title" className="text-[22px] font-semibold">
+        <h3 id="recent-title" className="text-[24px] font-semibold leading-tight">
           {t("start.recent.title")}
         </h3>
         {runs.data && items.length === 0 ? (
@@ -210,7 +230,7 @@ export function StartScreen() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] border-collapse text-left">
               <thead>
-                <tr className="border-b border-ink text-[14px] font-normal text-muted">
+                <tr className="border-b-2 border-ink">
                   <th scope="col" className="px-3 py-2 font-normal">
                     {t("start.recent.number")}
                   </th>

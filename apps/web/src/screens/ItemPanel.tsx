@@ -193,7 +193,7 @@ export function ItemPanel({
         id="panel-title"
         ref={titleRef}
         tabIndex={-1}
-        className="mt-2 font-display text-[22px] [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-ink"
+        className="mt-2 text-[24px] font-semibold leading-tight [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-ink"
       >
         {item.mpn || t("panel.noMpn")}
       </h2>

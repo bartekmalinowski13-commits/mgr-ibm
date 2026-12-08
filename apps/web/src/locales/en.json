@@ -174,7 +174,11 @@
       "time": "Time",
       "empty": "There are no runs yet.",
       "emptyAction": "New run"
-    }
+    },
+    "kpis": "Key figures",
+    "kpiCost": "LLM cost this month, limit {{limit}}",
+    "kpiProjects": "Projects in the organisation",
+    "kpiRuns": "Runs in total"
   },
   "projects": {
     "title": "Projects",
@@ -570,7 +574,7 @@
     "projects": "Projects",
     "export": "Export for thesis (CSV)",
     "exported": "Comparison exported to CSV",
-    "silk": "BOM-AGENT · {{project}} · Variant {{a}} ↔ {{b}}",
+    "silk": "BOM Agent · {{project}} · Variant {{a}} ↔ {{b}}",
     "verdict": {
       "cheaper": "{{right}} costs {{x}} times less than {{left}}.",
       "pricier": "{{right}} costs {{x}} times more than {{left}}.",

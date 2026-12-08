@@ -4,6 +4,14 @@
 
 _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MASTER_PROMPT.md` §5)._
 
+## 2026-12-08 - BMP brand on the web app (ADR-0020)
+
+- The web app wears the BMP brand: Mgła / Oberżyna / Lawenda / Miedź, Instrument Sans only
+  (self-hosted), 6 px radius, BMP logo in the navigation, sign-in and phone header, Lawenda
+  focus ring, gradient only on the active nav item and one highlighted figure.
+- The fabrication-drawing structure of ADR-0019 stays (zone frame, title block, board panel
+  with mounting holes, vias, hatching), repainted in BMP. Start gains a row of key figures.
+
 ## 2026-12-08 - the run view leads the user on
 
 - Starting a run (one variant or "both and compare") opens its live run view; before, "both"
