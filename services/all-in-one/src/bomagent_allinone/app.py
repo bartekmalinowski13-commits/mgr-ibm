@@ -21,6 +21,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit
 
@@ -33,6 +34,7 @@ from bomagent_agent_worker.handler import RunWorker
 from bomagent_agent_worker.trace_cap import DEFAULT_TRACE_MAX_BYTES
 from bomagent_agents.fake_responder import heuristic_responder
 from bomagent_agents.retrieval import Retriever
+from bomagent_allinone.posture import log_security_posture, security_posture
 from bomagent_api.app import Settings as ApiSettings
 from bomagent_api.app import create_app as create_api
 from bomagent_api.app import require_https
@@ -241,12 +243,14 @@ def create_app(
         )
         assert queue is not None  # postgres backend (validated in Settings)
         queues[name] = queue
+    ingest = IngestWorker(engine, store)
+    effective_chat = chat or default_chat
     handlers: dict[str, Handler] = {
-        "ingest": IngestWorker(engine, store).handle,
+        "ingest": ingest.handle,
         "runs": RunWorker(
             engine=engine,
             store=store,
-            chat=chat or default_chat,
+            chat=effective_chat,
             kb=kb,
             retriever_factory=retriever_factory,
             allow_unregistered=local,
@@ -274,6 +278,16 @@ def create_app(
     app.state.workers = workers
     fake = isinstance(default_chat, FakeChat)
     fake_embeddings = isinstance(embedder, HashingEmbeddings)
+    posture = security_posture(
+        settings,
+        SimpleNamespace(
+            store=store,
+            queues=queues,
+            chat=effective_chat,
+            embedder=embedder,
+            scanner=ingest.scanner,
+        ),
+    )
     app.state.readyz_info = {  # shown by /readyz
         "llm": "fake" if fake else "gateway",
         "embeddings": "fake" if fake_embeddings else "gateway",
@@ -285,7 +299,7 @@ def create_app(
         # (``fake-closed``, the default model; residency ``local``) must be selectable
         # outside local/test; with the gateway the API's rule (no local models) applies
         app.state.allow_local_models = True
-    _wrap_lifespan(app, workers)
+    _wrap_lifespan(app, workers, posture)
     _install_frontend(app, settings)
     return app
 
@@ -361,13 +375,14 @@ class _Workers:
         self.tasks.clear()
 
 
-def _wrap_lifespan(app: FastAPI, workers: _Workers) -> None:
+def _wrap_lifespan(app: FastAPI, workers: _Workers, posture: dict[str, str | bool]) -> None:
     api_lifespan = app.router.lifespan_context
     start = workers._settings.runs_workers
 
     @contextlib.asynccontextmanager
     async def lifespan(a: FastAPI) -> AsyncIterator[Any]:
         async with api_lifespan(a) as state:
+            log_security_posture(posture)
             if start:
                 workers.start()
                 # SIGTERM: stop claiming new messages now, not after open connections drained
