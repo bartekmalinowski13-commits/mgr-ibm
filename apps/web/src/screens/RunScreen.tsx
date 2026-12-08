@@ -66,7 +66,14 @@ function useLiveRun(run: Run | undefined) {
       },
       ctrl.signal,
     )
-      .then(() => queryClient.invalidateQueries({ queryKey: ["run", orgId, id] }))
+      .then((final) => {
+        // the stream ends with the run's final status: without it the last progress event
+        // ("running") stays, and the sibling of a pair (read from the runs list) looked
+        // unfinished for good, so "both" never reached the comparison
+        if (final) setLive((prev) => ({ ...(prev ?? {}), status: final }) as RunProgress);
+        void queryClient.invalidateQueries({ queryKey: ["run", orgId, id] });
+        void queryClient.invalidateQueries({ queryKey: ["runs"] });
+      })
       .catch(() => undefined);
     return () => ctrl.abort();
   }, [id, terminal, orgId, queryClient]);
