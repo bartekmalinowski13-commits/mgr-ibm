@@ -1,13 +1,18 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   authorizeUrl,
   completeLogin,
   decodeIdToken,
   emailDomain,
   idTokenNonce,
+  logoutTarget,
+  logoutUrl,
   parseRuntime,
   pkceChallenge,
+  refreshOidcSession,
+  resetDiscoveryCache,
+  startLogin,
 } from "./oidc";
 
 describe("PKCE", () => {
@@ -181,5 +186,183 @@ describe("nonce", () => {
 
   it("still rejects a state mismatch", async () => {
     await expect(login(saved, { sub: "u", nonce: "n-1" }, "evil")).rejects.toThrow(/invalid/);
+  });
+});
+
+describe("generic OIDC provider (discovery + PKCE)", () => {
+  const issuer = "https://idp.example/realms/acme";
+  const gen = {
+    mode: "oidc" as const,
+    issuer,
+    clientId: "web",
+    redirectUri: "https://app/auth/callback",
+  };
+  const doc = (over: Record<string, unknown> = {}) => ({
+    issuer,
+    authorization_endpoint: `${issuer}/protocol/openid-connect/auth`,
+    token_endpoint: `${issuer}/protocol/openid-connect/token`,
+    end_session_endpoint: `${issuer}/protocol/openid-connect/logout`,
+    ...over,
+  });
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  let spy: ReturnType<typeof vi.spyOn>;
+  const assign = vi.fn();
+  beforeEach(() => {
+    resetDiscoveryCache();
+    sessionStorage.clear();
+    spy = vi.spyOn(globalThis, "fetch");
+    vi.stubGlobal("location", { ...window.location, assign });
+    assign.mockClear();
+  });
+  afterEach(() => {
+    spy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("discovery endpoints are used for authorize and token", async () => {
+    spy.mockResolvedValueOnce(json(doc()));
+    await startLogin(gen);
+    expect(spy.mock.calls[0]?.[0]).toBe(`${issuer}/.well-known/openid-configuration`);
+    const url = new URL(assign.mock.calls[0]?.[0] as string);
+    expect(url.origin + url.pathname).toBe(`${issuer}/protocol/openid-connect/auth`);
+    const nonce = sessionStorage.getItem("bomagent.pkce.nonce");
+    spy.mockResolvedValueOnce(json({ id_token: idToken({ sub: "u", nonce }) }));
+    await completeLogin(
+      gen,
+      new URLSearchParams({
+        code: "c",
+        state: sessionStorage.getItem("bomagent.pkce.state") ?? "",
+      }),
+    );
+    // discovery was fetched once and cached; the second call is the token endpoint
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy.mock.calls[1]?.[0]).toBe(`${issuer}/protocol/openid-connect/token`);
+  });
+
+  it("authorize URL carries code_challenge S256, state and nonce", async () => {
+    spy.mockResolvedValueOnce(json(doc()));
+    await startLogin({ ...gen, scopes: "openid profile email offline_access" }, "ignored-idp");
+    const url = new URL(assign.mock.calls[0]?.[0] as string);
+    const verifier = sessionStorage.getItem("bomagent.pkce.verifier") ?? "";
+    expect(verifier.length).toBeGreaterThanOrEqual(43);
+    expect(url.searchParams.get("code_challenge")).toBe(
+      createHash("sha256").update(verifier).digest("base64url"),
+    );
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("state")).toBe(sessionStorage.getItem("bomagent.pkce.state"));
+    expect(url.searchParams.get("nonce")).toBe(sessionStorage.getItem("bomagent.pkce.nonce"));
+    expect(url.searchParams.get("scope")).toBe("openid profile email offline_access");
+    expect(url.searchParams.get("response_type")).toBe("code");
+    expect(url.searchParams.has("identity_provider")).toBe(false);
+  });
+
+  it("state mismatch is rejected before any token request", async () => {
+    sessionStorage.setItem("bomagent.pkce.verifier", "v");
+    sessionStorage.setItem("bomagent.pkce.state", "st");
+    sessionStorage.setItem("bomagent.pkce.nonce", "n");
+    await expect(
+      completeLogin(gen, new URLSearchParams({ code: "c", state: "evil" })),
+    ).rejects.toThrow(/invalid/);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("rejects a discovery document whose issuer differs", async () => {
+    spy.mockResolvedValueOnce(json(doc({ issuer: "https://evil.example" })));
+    await expect(startLogin(gen)).rejects.toThrow(/issuer/);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("rejects non-https endpoints, and an http issuer unless it is a development host", async () => {
+    spy.mockResolvedValueOnce(json(doc({ token_endpoint: "http://idp.example/token" })));
+    await expect(startLogin(gen)).rejects.toThrow(/https/);
+    resetDiscoveryCache();
+    await expect(startLogin({ ...gen, issuer: "http://idp.example" })).rejects.toThrow(/https/);
+    expect(spy).toHaveBeenCalledTimes(1);
+    resetDiscoveryCache();
+    const local = "http://localhost:8080/realms/dev";
+    spy.mockResolvedValueOnce(
+      json(
+        doc({
+          issuer: local,
+          authorization_endpoint: `${local}/auth`,
+          token_endpoint: `${local}/token`,
+        }),
+      ),
+    );
+    await startLogin({ ...gen, issuer: local });
+    expect(assign).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not remember a failed discovery", async () => {
+    spy.mockResolvedValueOnce(new Response("", { status: 503 }));
+    await expect(startLogin(gen)).rejects.toThrow(/503/);
+    spy.mockResolvedValueOnce(json(doc()));
+    await startLogin(gen);
+    expect(assign).toHaveBeenCalledTimes(1);
+  });
+
+  it("logout uses end_session_endpoint when present and falls back to local sign-out", async () => {
+    spy.mockResolvedValueOnce(json(doc()));
+    const url = new URL((await logoutTarget(gen, "the-id-token")) ?? "");
+    expect(url.origin + url.pathname).toBe(`${issuer}/protocol/openid-connect/logout`);
+    expect(url.searchParams.get("id_token_hint")).toBe("the-id-token");
+    expect(url.searchParams.get("post_logout_redirect_uri")).toBe("https://app/login");
+    resetDiscoveryCache();
+    spy.mockResolvedValueOnce(json(doc({ end_session_endpoint: undefined })));
+    expect(await logoutTarget(gen)).toBeUndefined();
+    resetDiscoveryCache();
+    spy.mockRejectedValueOnce(new Error("offline"));
+    expect(await logoutTarget(gen)).toBeUndefined();
+  });
+
+  it("keeps the refresh token and expiry, and refreshes through the token endpoint", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 300;
+    sessionStorage.setItem("bomagent.pkce.verifier", "v");
+    sessionStorage.setItem("bomagent.pkce.state", "st");
+    sessionStorage.setItem("bomagent.pkce.nonce", "n");
+    spy.mockResolvedValueOnce(json(doc()));
+    spy.mockResolvedValueOnce(
+      json({ id_token: idToken({ sub: "u", nonce: "n", exp }), refresh_token: "r-1" }),
+    );
+    const session = await completeLogin(gen, new URLSearchParams({ code: "c", state: "st" }));
+    expect(session).toMatchObject({ refreshToken: "r-1", expiresAt: exp * 1000 });
+    spy.mockResolvedValueOnce(json({ id_token: idToken({ sub: "u", exp: exp + 300 }) }));
+    const next = await refreshOidcSession(gen, "r-1");
+    const body = new URLSearchParams(
+      (spy.mock.calls[2] as [string, RequestInit])[1].body as string,
+    );
+    expect(Object.fromEntries(body)).toEqual({
+      grant_type: "refresh_token",
+      client_id: "web",
+      refresh_token: "r-1",
+    });
+    expect(next).toMatchObject({ refreshToken: "r-1", expiresAt: (exp + 300) * 1000 });
+  });
+});
+
+describe("legacy cognito config", () => {
+  const cognito = {
+    mode: "oidc" as const,
+    domain: "https://login.example",
+    clientId: "abc",
+    redirectUri: "https://app/auth/callback",
+  };
+  it("still builds the cognito URLs", async () => {
+    resetDiscoveryCache();
+    const spy = vi.spyOn(globalThis, "fetch");
+    expect(logoutUrl(cognito)).toBe(
+      "https://login.example/logout?client_id=abc&logout_uri=https%3A%2F%2Fapp%2Flogin",
+    );
+    expect(await logoutTarget(cognito)).toBe(logoutUrl(cognito));
+    sessionStorage.setItem("bomagent.pkce.verifier", "v");
+    sessionStorage.setItem("bomagent.pkce.state", "st");
+    sessionStorage.setItem("bomagent.pkce.nonce", "n-1");
+    spy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ id_token: idToken({ nonce: "n-1" }) })),
+    );
+    await completeLogin(cognito, new URLSearchParams({ code: "c", state: "st" }));
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]?.[0]).toBe("https://login.example/oauth2/token");
+    spy.mockRestore();
   });
 });

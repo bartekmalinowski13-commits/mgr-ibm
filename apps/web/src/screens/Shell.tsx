@@ -17,7 +17,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type NewRunPreset, type PageOptions, type SheetSlotName, ShellCtx } from "../lib/layout";
-import { authConfig, logoutUrl } from "../lib/oidc";
+import { authConfig, logoutTarget } from "../lib/oidc";
 import { useMe, useProjects, useUsage } from "../lib/queries";
 import { useSession } from "../lib/session";
 import { signOutRemote } from "../lib/supabase";
@@ -211,7 +211,11 @@ export function Shell() {
               const token = session.token;
               signOut();
               void authConfig().then((cfg) => {
-                if (cfg.mode === "oidc") window.location.assign(logoutUrl(cfg));
+                if (cfg.mode === "oidc") {
+                  void logoutTarget(cfg, token).then((url) => {
+                    if (url) window.location.assign(url);
+                  });
+                }
                 if (cfg.mode === "supabase") void signOutRemote(cfg, token);
               });
             }}

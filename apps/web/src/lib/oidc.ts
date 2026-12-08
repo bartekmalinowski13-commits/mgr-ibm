@@ -1,19 +1,48 @@
 /**
- * Sign-in with the OIDC hosted login (Amazon Cognito in AWS, ADR-0005): authorization
- * code flow with PKCE for a public client (no secret in the browser). The ID token is
- * sent to the API as the bearer token; the API verifies issuer, audience, expiry and
- * the verified e-mail. Locally `/config.json` is absent and the mock IdP is used.
+ * Sign-in with OIDC: authorization code flow with PKCE for a public client (no secret in
+ * the browser). Two shapes of the `oidc` config: a generic provider (`issuer`; endpoints
+ * come from its discovery document: Entra ID, AD FS, Keycloak, Authentik, ...) and the
+ * Amazon Cognito hosted login (`domain`, ADR-0005; kept for backward compatibility). The
+ * ID token is sent to the API as the bearer token; the API verifies issuer, audience,
+ * expiry and the verified e-mail. Locally `/config.json` is absent and the mock IdP is used.
  */
 import type { Session } from "./session";
 
+/** Generic OIDC provider (the server contract of the all-in-one `/config.json`). */
+export type GenericOidcConfig = {
+  mode: "oidc";
+  issuer: string;
+  clientId: string;
+  redirectUri: string;
+  scopes?: string;
+  logoutUri?: string;
+  domain?: never;
+};
+
+/** Amazon Cognito hosted login: no `issuer`, URLs are built from `domain`. */
+export type CognitoOidcConfig = {
+  mode: "oidc";
+  domain: string;
+  clientId: string;
+  redirectUri: string;
+  logoutUri?: string;
+  issuer?: never;
+  scopes?: never;
+};
+
+export type OidcConfig = GenericOidcConfig | CognitoOidcConfig;
+
 export type AuthConfig =
   | { mode: "local" }
-  | { mode: "oidc"; domain: string; clientId: string; redirectUri: string; logoutUri?: string }
+  | OidcConfig
   | { mode: "supabase"; url: string; anonKey: string; providers?: string[] };
 
 const VERIFIER = "bomagent.pkce.verifier";
 const STATE = "bomagent.pkce.state";
 const NONCE = "bomagent.pkce.nonce";
+const DEFAULT_SCOPES = "openid email profile";
+
+type Endpoints = { authorization: string; token: string; endSession?: string };
 
 /** What answers the runs: `demo` = the deterministic fake model (BOMs are illustrative). */
 export type RuntimeInfo = { mode: "demo" | "live"; llm?: string; embeddings?: string };
@@ -66,25 +95,32 @@ export async function pkceChallenge(verifier: string): Promise<string> {
 }
 
 export function authorizeUrl(
-  cfg: Extract<AuthConfig, { mode: "oidc" }>,
+  cfg: OidcConfig,
   challenge: string,
   state: string,
   identityProvider?: string,
   nonce?: string,
+  /** `authorization_endpoint` from discovery; required for a generic provider. */
+  authorizationEndpoint?: string,
 ): string {
   const params = new URLSearchParams({
     response_type: "code",
     client_id: cfg.clientId,
     redirect_uri: cfg.redirectUri,
-    scope: "openid email profile",
+    scope: cfg.issuer !== undefined ? (cfg.scopes ?? DEFAULT_SCOPES) : DEFAULT_SCOPES,
     code_challenge_method: "S256",
     code_challenge: challenge,
     state,
   });
   // Cognito skips its own page and goes to the organisation's SAML / OIDC provider
-  if (identityProvider) params.set("identity_provider", identityProvider);
+  if (identityProvider && cfg.issuer === undefined)
+    params.set("identity_provider", identityProvider);
   // binds the ID token to this browser session (token-injection defence)
   if (nonce) params.set("nonce", nonce);
+  if (cfg.issuer !== undefined) {
+    if (!authorizationEndpoint) throw new Error("authorization endpoint is unknown");
+    return `${authorizationEndpoint}?${params}`;
+  }
   return `${cfg.domain}/oauth2/authorize?${params}`;
 }
 
@@ -150,10 +186,84 @@ export async function discoverSso(email: string): Promise<string | undefined> {
   return body.sso && body.provider ? body.provider : undefined;
 }
 
-export async function startLogin(
-  cfg: Extract<AuthConfig, { mode: "oidc" }>,
-  identityProvider?: string,
-): Promise<void> {
+/** http is acceptable only for a local or private-network development provider. */
+function isDevHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (h === "localhost" || h.endsWith(".localhost") || h === "::1") return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+}
+
+function checkedEndpoint(value: unknown, name: string, allowHttp: boolean): string {
+  if (typeof value !== "string") throw new Error(`discovery document has no ${name}`);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`discovery document has an invalid ${name}`);
+  }
+  if (url.protocol !== "https:" && !(allowHttp && url.protocol === "http:")) {
+    throw new Error(`discovery ${name} must use https`);
+  }
+  return value;
+}
+
+const discoveryCache = new Map<string, Promise<Endpoints>>();
+
+/** Test hook: forget discovered endpoints. */
+export function resetDiscoveryCache(): void {
+  discoveryCache.clear();
+}
+
+async function discover(issuer: string): Promise<Endpoints> {
+  let issuerUrl: URL;
+  try {
+    issuerUrl = new URL(issuer);
+  } catch {
+    throw new Error("OIDC issuer is not a valid URL");
+  }
+  const allowHttp = issuerUrl.protocol === "http:" && isDevHost(issuerUrl.hostname);
+  if (issuerUrl.protocol !== "https:" && !allowHttp) throw new Error("OIDC issuer must use https");
+  const resp = await fetch(`${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`);
+  if (!resp.ok) throw new Error(`OIDC discovery failed (${resp.status})`);
+  const doc = (await resp.json()) as Record<string, unknown>;
+  // OIDC Discovery 4.3: the document must name exactly the issuer it was fetched for
+  if (doc.issuer !== issuer)
+    throw new Error("discovery issuer does not match the configured issuer");
+  const endSession = doc.end_session_endpoint;
+  return {
+    authorization: checkedEndpoint(doc.authorization_endpoint, "authorization_endpoint", allowHttp),
+    token: checkedEndpoint(doc.token_endpoint, "token_endpoint", allowHttp),
+    endSession:
+      endSession === undefined
+        ? undefined
+        : checkedEndpoint(endSession, "end_session_endpoint", allowHttp),
+  };
+}
+
+/** Endpoints of the provider, fetched once per issuer and cached in memory. */
+function endpoints(cfg: OidcConfig): Promise<Endpoints> {
+  if (cfg.issuer === undefined) {
+    return Promise.resolve({
+      authorization: `${cfg.domain}/oauth2/authorize`,
+      token: `${cfg.domain}/oauth2/token`,
+      endSession: undefined,
+    });
+  }
+  let found = discoveryCache.get(cfg.issuer);
+  if (!found) {
+    found = discover(cfg.issuer);
+    discoveryCache.set(cfg.issuer, found);
+    // a failure must not be remembered: the provider may be back on the next attempt
+    found.catch(() => discoveryCache.delete(cfg.issuer as string));
+  }
+  return found;
+}
+
+export async function startLogin(cfg: OidcConfig, identityProvider?: string): Promise<void> {
+  const { authorization } = await endpoints(cfg);
   const verifier = randomString(48);
   const state = randomString(16);
   const nonce = randomString(16);
@@ -161,18 +271,38 @@ export async function startLogin(
   sessionStorage.setItem(STATE, state);
   sessionStorage.setItem(NONCE, nonce);
   window.location.assign(
-    authorizeUrl(cfg, await pkceChallenge(verifier), state, identityProvider, nonce),
+    authorizeUrl(cfg, await pkceChallenge(verifier), state, identityProvider, nonce, authorization),
   );
+}
+
+type TokenResponse = { id_token?: string; refresh_token?: string; expires_in?: number };
+
+/** Session from a token response; the ID token is the bearer token the API verifies. */
+function sessionFrom(tokens: TokenResponse, fallbackRefresh?: string): Session {
+  const token = tokens.id_token;
+  if (!token) throw new Error("token response has no ID token");
+  const session: Session = { token, ...decodeIdToken(token) };
+  const refreshToken = tokens.refresh_token ?? fallbackRefresh;
+  if (refreshToken) {
+    const exp = Number(idTokenClaims(token).exp);
+    const expiresAt = Number.isFinite(exp)
+      ? exp * 1000
+      : typeof tokens.expires_in === "number"
+        ? Date.now() + tokens.expires_in * 1000
+        : undefined;
+    if (expiresAt !== undefined) {
+      session.refreshToken = refreshToken;
+      session.expiresAt = expiresAt;
+    }
+  }
+  return session;
 }
 
 /**
  * Exchanges the authorization code for tokens; rejects a mismatched state (CSRF) and an ID
  * token whose nonce is not the one this browser sent.
  */
-export async function completeLogin(
-  cfg: Extract<AuthConfig, { mode: "oidc" }>,
-  search: URLSearchParams,
-): Promise<Session> {
+export async function completeLogin(cfg: OidcConfig, search: URLSearchParams): Promise<Session> {
   const verifier = sessionStorage.getItem(VERIFIER);
   const expected = sessionStorage.getItem(STATE);
   const nonce = sessionStorage.getItem(NONCE);
@@ -183,7 +313,7 @@ export async function completeLogin(
   if (!code || !verifier || !expected || search.get("state") !== expected) {
     throw new Error("sign-in response is invalid or expired");
   }
-  const resp = await fetch(`${cfg.domain}/oauth2/token`, {
+  const resp = await fetch((await endpoints(cfg)).token, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -195,17 +325,54 @@ export async function completeLogin(
     }),
   });
   if (!resp.ok) throw new Error(`token exchange failed (${resp.status})`);
-  const { id_token: token } = (await resp.json()) as { id_token: string };
-  if (!nonce || idTokenNonce(token) !== nonce) {
+  const tokens = (await resp.json()) as TokenResponse;
+  if (!tokens.id_token || !nonce || idTokenNonce(tokens.id_token) !== nonce) {
     throw new Error("sign-in response is invalid or expired");
   }
-  return { token, ...decodeIdToken(token) };
+  return sessionFrom(tokens);
 }
 
-export function logoutUrl(cfg: Extract<AuthConfig, { mode: "oidc" }>): string {
+/** Swaps a refresh token for a fresh ID token at the provider's `token_endpoint`. */
+export async function refreshOidcSession(cfg: OidcConfig, refreshToken: string): Promise<Session> {
+  const resp = await fetch((await endpoints(cfg)).token, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: cfg.clientId,
+      refresh_token: refreshToken,
+    }),
+  });
+  if (!resp.ok) throw new Error(`token refresh failed (${resp.status})`);
+  return sessionFrom((await resp.json()) as TokenResponse, refreshToken);
+}
+
+/** Cognito hosted-login logout URL (legacy `domain` config only). */
+export function logoutUrl(cfg: CognitoOidcConfig): string {
   const params = new URLSearchParams({
     client_id: cfg.clientId,
     logout_uri: cfg.logoutUri ?? new URL("/login", cfg.redirectUri).toString(),
   });
   return `${cfg.domain}/logout?${params}`;
+}
+
+/**
+ * Where to send the browser to end the provider's session, or undefined when the provider
+ * has no `end_session_endpoint` (or cannot be reached): then signing out stays local.
+ */
+export async function logoutTarget(cfg: OidcConfig, idToken?: string): Promise<string | undefined> {
+  if (cfg.issuer === undefined) return logoutUrl(cfg);
+  let endSession: string | undefined;
+  try {
+    endSession = (await endpoints(cfg)).endSession;
+  } catch {
+    return undefined;
+  }
+  if (!endSession) return undefined;
+  const params = new URLSearchParams({
+    client_id: cfg.clientId,
+    post_logout_redirect_uri: cfg.logoutUri ?? new URL("/login", cfg.redirectUri).toString(),
+  });
+  if (idToken) params.set("id_token_hint", idToken);
+  return `${endSession}${endSession.includes("?") ? "&" : "?"}${params}`;
 }
