@@ -113,6 +113,25 @@ describe("NewRunDialog idempotency (I-2)", () => {
   });
 });
 
+describe("NewRunDialog navigation", () => {
+  it("opens the live run view of variant A after starting both variants", async () => {
+    post.mockResolvedValueOnce(ok("run-a")).mockResolvedValueOnce(ok("run-b"));
+    renderDialog();
+    fireEvent.click(screen.getByRole("radio", { name: /both|oba/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^(start run|uruchom)/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    expect(navigate).toHaveBeenCalledWith({ to: "/runs/$runId", params: { runId: "run-a" } });
+  });
+
+  it("opens the live run view after starting one variant", async () => {
+    post.mockResolvedValueOnce(ok("run-b"));
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: /^(start run|uruchom)/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    expect(navigate).toHaveBeenCalledWith({ to: "/runs/$runId", params: { runId: "run-b" } });
+  });
+});
+
 describe("NewRunDialog model picker", () => {
   it("shows coming-soon models greyed out and never selects them", () => {
     renderDialog();

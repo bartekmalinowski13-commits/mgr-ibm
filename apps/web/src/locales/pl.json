@@ -292,6 +292,8 @@
     "cancelledHelp": "Ten przebieg został anulowany. Możesz uruchomić go ponownie z tymi samymi ustawieniami.",
     "rerun": "Uruchom ponownie",
     "rerunStarted": "Uruchomiono nowy przebieg z tymi samymi ustawieniami",
+    "autoCompare": "Oba warianty gotowe. Otwieram porównanie A/B.",
+    "autoBom": "Przebieg gotowy. Otwieram zestawienie BOM.",
     "findings_one": "{{count}} uwaga walidacji",
     "findings_few": "{{count}} uwagi walidacji",
     "findings_many": "{{count}} uwag walidacji",

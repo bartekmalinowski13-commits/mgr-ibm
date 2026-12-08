@@ -282,6 +282,8 @@
     "cancelledHelp": "This run was cancelled. You can run it again with the same settings.",
     "rerun": "Run again",
     "rerunStarted": "New run started with the same settings",
+    "autoCompare": "Both variants are done. Opening the A/B comparison.",
+    "autoBom": "Run finished. Opening the BOM.",
     "findings_one": "{{count}} validation finding",
     "findings_other": "{{count}} validation findings",
     "statusColumn": "Status",

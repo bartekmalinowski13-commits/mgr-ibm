@@ -4,6 +4,14 @@
 
 _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MASTER_PROMPT.md` §5)._
 
+## 2026-12-08 - the run view leads the user on
+
+- Starting a run (one variant or "both and compare") opens its live run view; before, "both"
+  stayed on the project page with only a toast.
+- A run the user watched finish moves on by itself: "both" -> the A/B comparison once both
+  variants completed, one variant -> its BOM. Failed, cancelled or over-budget runs stay on the
+  run view; a run opened when already finished never redirects (`apps/web/src/lib/autoAdvance.ts`).
+
 ## 2026-11-29 - GPT family on the pilot
 
 - Azure granted EU Data Zone quota. Deployments (Data Zone Standard EUR, 100k TPM, resource
