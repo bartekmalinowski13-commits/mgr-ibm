@@ -286,11 +286,90 @@ describe("generic OIDC provider (discovery + PKCE)", () => {
           issuer: local,
           authorization_endpoint: `${local}/auth`,
           token_endpoint: `${local}/token`,
+          end_session_endpoint: `${local}/logout`,
         }),
       ),
     );
     await startLogin({ ...gen, issuer: local });
     expect(assign).toHaveBeenCalledTimes(1);
+  });
+
+  it("an http dev issuer needs every endpoint on the issuer's own origin", async () => {
+    const local = "http://localhost:8080/realms/dev";
+    const ok = {
+      issuer: local,
+      authorization_endpoint: `${local}/auth`,
+      token_endpoint: `${local}/token`,
+    };
+    for (const bad of [
+      { token_endpoint: "http://evil.example/token" },
+      { authorization_endpoint: "http://localhost:9999/auth" },
+      { end_session_endpoint: "https://evil.example/logout" },
+    ]) {
+      resetDiscoveryCache();
+      spy.mockResolvedValueOnce(json({ ...ok, ...bad }));
+      await expect(startLogin({ ...gen, issuer: local })).rejects.toThrow(/origin/);
+    }
+    expect(assign).not.toHaveBeenCalled();
+    for (const host of ["10.1.2.3", "192.168.0.5", "172.20.0.1"]) {
+      resetDiscoveryCache();
+      const iss = `http://${host}:8080`;
+      spy.mockResolvedValueOnce(
+        json({ issuer: iss, authorization_endpoint: `${iss}/a`, token_endpoint: `${iss}/t` }),
+      );
+      await startLogin({ ...gen, issuer: iss });
+    }
+    expect(assign).toHaveBeenCalledTimes(3);
+  });
+
+  it("a late failure of an old discovery does not evict a newer cached entry", async () => {
+    let failOld: (e: Error) => void = () => {};
+    spy.mockReturnValueOnce(new Promise<Response>((_, rej) => (failOld = rej)));
+    const old = startLogin(gen).catch(() => undefined);
+    resetDiscoveryCache();
+    spy.mockResolvedValueOnce(json(doc()));
+    await startLogin(gen);
+    failOld(new Error("late"));
+    await old;
+    await startLogin(gen); // served from the newer cache entry
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("accepts the issuer only when the document names it exactly (trailing slash)", async () => {
+    const slash = `${issuer}/`;
+    spy.mockResolvedValueOnce(json(doc({ issuer: slash })));
+    await startLogin({ ...gen, issuer: slash });
+    expect(spy.mock.calls[0]?.[0]).toBe(`${issuer}/.well-known/openid-configuration`);
+    resetDiscoveryCache();
+    spy.mockResolvedValueOnce(json(doc())); // document without the slash
+    await expect(startLogin({ ...gen, issuer: slash })).rejects.toThrow(/issuer/);
+    resetDiscoveryCache();
+    spy.mockResolvedValueOnce(json(doc({ issuer: slash })));
+    await expect(startLogin(gen)).rejects.toThrow(/issuer/);
+  });
+
+  it("a callback cannot be replayed: the stored attempt is gone after first use", async () => {
+    sessionStorage.setItem("bomagent.pkce.verifier", "v");
+    sessionStorage.setItem("bomagent.pkce.state", "st");
+    sessionStorage.setItem("bomagent.pkce.nonce", "n");
+    spy.mockResolvedValueOnce(json(doc()));
+    spy.mockResolvedValueOnce(json({ id_token: idToken({ sub: "u", nonce: "n" }) }));
+    const params = new URLSearchParams({ code: "c", state: "st" });
+    await completeLogin(gen, params);
+    expect(sessionStorage.getItem("bomagent.pkce.state")).toBeNull();
+    const calls = spy.mock.calls.length;
+    await expect(completeLogin(gen, params)).rejects.toThrow(/invalid/);
+    expect(spy).toHaveBeenCalledTimes(calls);
+  });
+
+  it("an error= callback never reaches the token endpoint", async () => {
+    sessionStorage.setItem("bomagent.pkce.verifier", "v");
+    sessionStorage.setItem("bomagent.pkce.state", "st");
+    sessionStorage.setItem("bomagent.pkce.nonce", "n");
+    await expect(
+      completeLogin(gen, new URLSearchParams({ error: "access_denied", state: "st" })),
+    ).rejects.toThrow(/invalid/);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it("does not remember a failed discovery", async () => {

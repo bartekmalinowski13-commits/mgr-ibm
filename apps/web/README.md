@@ -32,6 +32,28 @@ pnpm --filter @bomagent/web dev          # http://127.0.0.1:5173, proxies /v1 to
 ```
 The compose stack (`just up-core`) also serves the API on :8000 and works the same way.
 
+## Sign-in with your identity provider
+
+The SPA reads its auth configuration from the server's `/config.json`. For any OpenID Connect
+provider (Microsoft Entra ID, AD FS, Keycloak, Authentik) the server emits:
+
+```json
+{"auth": {"mode": "oidc", "issuer": "https://idp.example/realms/acme", "clientId": "...",
+          "redirectUri": "https://app.example/auth/callback", "scopes": "openid email profile"}}
+```
+
+- The SPA is a public client: authorization code flow with PKCE (S256), `state` and `nonce`; no
+  client secret. Register the client at the provider as a public/SPA client.
+- Endpoints come from `<issuer>/.well-known/openid-configuration`; its `issuer` must equal the
+  configured one exactly and endpoints must be https (http only for a localhost/private-network
+  development issuer, and then on the issuer's own origin).
+- Register `redirectUri` (`https://<host>/auth/callback`) as an allowed redirect URI, and the
+  `/login` URL as an allowed post-logout redirect URI if the provider has an end-session endpoint.
+- `scopes` is optional (default `openid email profile`). Entra ID (and some others) return a
+  refresh token only with the `offline_access` scope; without it the session ends when the ID
+  token expires.
+- The legacy Amazon Cognito config (`domain` instead of `issuer`) keeps working.
+
 ## Test
 ```bash
 pnpm --filter @bomagent/web typecheck test lint

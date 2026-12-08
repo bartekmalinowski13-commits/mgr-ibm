@@ -196,7 +196,11 @@ function isDevHost(hostname: string): boolean {
   return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
-function checkedEndpoint(value: unknown, name: string, allowHttp: boolean): string {
+/**
+ * `devOrigin` is set only for an http development issuer: then every endpoint must live on
+ * the issuer's own origin, so a discovery document cannot redirect the code elsewhere.
+ */
+function checkedEndpoint(value: unknown, name: string, devOrigin?: string): string {
   if (typeof value !== "string") throw new Error(`discovery document has no ${name}`);
   let url: URL;
   try {
@@ -204,7 +208,9 @@ function checkedEndpoint(value: unknown, name: string, allowHttp: boolean): stri
   } catch {
     throw new Error(`discovery document has an invalid ${name}`);
   }
-  if (url.protocol !== "https:" && !(allowHttp && url.protocol === "http:")) {
+  if (devOrigin !== undefined) {
+    if (url.origin !== devOrigin) throw new Error(`discovery ${name} must be on the issuer origin`);
+  } else if (url.protocol !== "https:") {
     throw new Error(`discovery ${name} must use https`);
   }
   return value;
@@ -232,14 +238,15 @@ async function discover(issuer: string): Promise<Endpoints> {
   // OIDC Discovery 4.3: the document must name exactly the issuer it was fetched for
   if (doc.issuer !== issuer)
     throw new Error("discovery issuer does not match the configured issuer");
+  const devOrigin = allowHttp ? issuerUrl.origin : undefined;
   const endSession = doc.end_session_endpoint;
   return {
-    authorization: checkedEndpoint(doc.authorization_endpoint, "authorization_endpoint", allowHttp),
-    token: checkedEndpoint(doc.token_endpoint, "token_endpoint", allowHttp),
+    authorization: checkedEndpoint(doc.authorization_endpoint, "authorization_endpoint", devOrigin),
+    token: checkedEndpoint(doc.token_endpoint, "token_endpoint", devOrigin),
     endSession:
       endSession === undefined
         ? undefined
-        : checkedEndpoint(endSession, "end_session_endpoint", allowHttp),
+        : checkedEndpoint(endSession, "end_session_endpoint", devOrigin),
   };
 }
 
@@ -257,7 +264,12 @@ function endpoints(cfg: OidcConfig): Promise<Endpoints> {
     found = discover(cfg.issuer);
     discoveryCache.set(cfg.issuer, found);
     // a failure must not be remembered: the provider may be back on the next attempt
-    found.catch(() => discoveryCache.delete(cfg.issuer as string));
+    const issuer = cfg.issuer;
+    const created = found;
+    // evict only the entry this call created, never a newer one
+    created.catch(() => {
+      if (discoveryCache.get(issuer) === created) discoveryCache.delete(issuer);
+    });
   }
   return found;
 }
