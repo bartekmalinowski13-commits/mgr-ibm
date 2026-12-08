@@ -4,6 +4,15 @@
 
 _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MASTER_PROMPT.md` §5)._
 
+## 2026-12-08 - Start offers sample projects
+
+- Start shows the organisation's `[Sample]` projects (ECG, EEG, pulse oximeter, ECG patch,
+  thermometer) as tiles instead of device templates. A tile opens the new-run dialog with its
+  project and its device requirements (`apps/web/src/screens/samples.tsx`) filled in; picking a
+  sample project in the dialog fills them in too. "Your project" leads to uploading files.
+- `Project.sample_key` (API) names the sample's catalogue key, so the web app does not match
+  samples by name.
+
 ## 2026-12-08 - the item panel speaks the user's language
 
 - Rule findings carry `params` (`bomagent_bom.model.Finding`); the web app renders every

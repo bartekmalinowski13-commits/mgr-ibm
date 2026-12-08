@@ -1655,6 +1655,8 @@ export interface components {
             is_sample: boolean;
             /** Name */
             name: string;
+            /** Sample Key */
+            sample_key?: string | null;
         };
         /** ProjectCreate */
         ProjectCreate: {

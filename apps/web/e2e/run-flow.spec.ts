@@ -14,7 +14,7 @@ const FILES = [
   "power.kicad_sch",
 ];
 
-test("new run from a template -> live progress -> BOM -> provenance -> correction -> export", async ({
+test("new run from a sample tile -> live progress -> BOM -> provenance -> correction -> export", async ({
   page,
 }) => {
   const id = unique();
@@ -33,10 +33,14 @@ test("new run from a template -> live progress -> BOM -> provenance -> correctio
   await expectAccessible(page);
 
   await page.getByRole("link", { name: "Start" }).click();
-  await page.getByRole("button", { name: /Holter EKG/ }).click();
+  // a sample tile brings its project and its device requirements; switching to the user's own
+  // project keeps the requirements
+  await page.getByRole("button", { name: /EKG, 3 odprowadzenia/ }).click();
   const dialog = page.getByRole("dialog", { name: "Nowy przebieg" });
+  await expect(dialog.getByLabel("Projekt")).toHaveValue(/.+/);
   await expect(dialog.getByLabel("Część aplikacyjna")).toHaveValue("BF");
   await dialog.getByLabel("Projekt").selectOption({ label: "EKG front-end" });
+  await expect(dialog.getByLabel("Część aplikacyjna")).toHaveValue("BF");
   await dialog.getByText("B – hybryda").click();
   await expectAccessible(page);
   await dialog.getByRole("button", { name: "Uruchom przebieg" }).click();

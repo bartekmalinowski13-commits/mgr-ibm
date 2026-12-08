@@ -139,6 +139,8 @@ async def test_new_organisation_gets_all_samples_labelled_and_parsed(env) -> Non
     projects = await env.projects(owner)
     assert sorted(p["name"] for p in projects) == sorted(x.project_name for x in SAMPLES)
     assert all(p["is_sample"] for p in projects)
+    # the web app's Start screen finds each sample by its catalogue key, not by its name
+    assert sorted(p["sample_key"] for p in projects) == sorted(x.key for x in SAMPLES)
 
     await env.drain_ingest()
     for project in projects:

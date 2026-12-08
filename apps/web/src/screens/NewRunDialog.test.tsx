@@ -11,7 +11,8 @@ vi.mock("../lib/api", async (orig) => ({
   api: { POST: (...args: unknown[]) => post(...args) },
 }));
 const DEFAULT_PROJECTS = [{ id: "p1", name: "ECG", is_sample: false }];
-let projectItems: { id: string; name: string; is_sample: boolean }[] = DEFAULT_PROJECTS;
+type Item = { id: string; name: string; is_sample: boolean; sample_key?: string | null };
+let projectItems: Item[] = DEFAULT_PROJECTS;
 vi.mock("../lib/queries", () => ({
   useProjects: () => ({ data: { items: projectItems } }),
   useModels: () => ({
@@ -147,38 +148,40 @@ describe("NewRunDialog model picker", () => {
   });
 });
 
-describe("NewRunDialog device templates", () => {
-  const samples = [
-    { id: "mine", name: "Pulsoksymetr – moja wersja", is_sample: false },
-    { id: "s-ecg", name: "[Sample] ECG front-end", is_sample: true },
-    { id: "s-ox", name: "[Sample] Pulse oximeter", is_sample: true },
+describe("NewRunDialog sample projects", () => {
+  const items: Item[] = [
+    { id: "mine", name: "Pulsoksymetr – moja wersja", is_sample: false, sample_key: null },
+    { id: "s-ecg", name: "[Sample] ECG front-end", is_sample: true, sample_key: "ecg-frontend" },
+    { id: "s-ox", name: "[Sample] Pulse oximeter", is_sample: true, sample_key: "pulse-oximeter" },
   ];
-  const projectSelect = () => screen.getByLabelText(/^(project|projekt)/i) as HTMLSelectElement;
+  const label = (re: RegExp) => screen.getByLabelText(re) as HTMLInputElement | HTMLSelectElement;
+  const project = () => label(/^(project|projekt)/i);
 
-  it("picks the sample project of the template, so the run has design files", () => {
-    projectItems = samples;
-    renderDialog(vi.fn(), { template: "pulseox" });
-    expect(projectSelect().value).toBe("s-ox");
-    expect(screen.getByText(/\[Sample\] Pulse oximeter/, { selector: "p *, p" })).toBeTruthy();
+  it("starts from a sample with its files and its device requirements filled in", () => {
+    projectItems = items;
+    renderDialog(vi.fn(), { projectId: "s-ox", sample: "pulse-oximeter" });
+    expect(project().value).toBe("s-ox");
+    expect(label(/applied part|część aplikacyjna/i).value).toBe("BF");
+    expect(label(/power|zasilanie/i).value).toBe("usb");
+    expect(label(/device|urządzeni/i).value).toMatch(/^(Pulsoksymetr|Pulse oximeter)$/);
+    expect(screen.getByRole("note").textContent).toMatch(/przykład|sample/i);
   });
 
-  it("keeps a project the user came with over the template's sample", () => {
-    projectItems = samples;
-    renderDialog(vi.fn(), { template: "ecg", projectId: "mine" });
-    expect(projectSelect().value).toBe("mine");
+  it("fills the requirements when the user picks a sample project in the dialog", () => {
+    projectItems = items;
+    renderDialog(vi.fn(), {});
+    fireEvent.change(project(), { target: { value: "s-ecg" } });
+    expect(label(/applied part|część aplikacyjna/i).value).toBe("BF");
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+    expect(label(/device|urządzeni/i).value).toMatch(/^(EKG, 3 odprowadzenia|ECG, 3 leads)$/);
   });
 
-  it("says that a template without a sample design needs the user's files", () => {
-    projectItems = samples;
-    renderDialog(vi.fn(), { template: "infusion" });
-    expect(projectSelect().value).toBe("");
-    expect(screen.getByRole("note").textContent).toMatch(/plik|files/i);
-  });
-
-  it("asks for files when the organisation deleted the template's sample", () => {
-    projectItems = [samples[0] as (typeof samples)[number]];
-    renderDialog(vi.fn(), { template: "eeg" });
-    expect(projectSelect().value).toBe("");
-    expect(screen.getByRole("note").textContent).toMatch(/plik|files/i);
+  it("leaves the requirements alone for the user's own project", () => {
+    projectItems = items;
+    renderDialog(vi.fn(), {});
+    fireEvent.change(label(/applied part|część aplikacyjna/i), { target: { value: "CF" } });
+    fireEvent.change(project(), { target: { value: "mine" } });
+    expect(label(/applied part|część aplikacyjna/i).value).toBe("CF");
+    expect(screen.queryByRole("note")).toBeNull();
   });
 });

@@ -123,10 +123,6 @@
   },
   "start": {
     "greeting": "Hi, {{name}}.",
-    "newRunTitle": "New BOM run",
-    "newRunLead": "Start from a blank project or a device template – the template fills in the requirements (applied part, power).",
-    "blank": "Blank project",
-    "blankHint": "Your own KiCad files",
     "stats": {
       "activeRuns": "Active runs",
       "activeRunsEmpty": "Nothing is running. Start a run for a project.",
@@ -134,24 +130,6 @@
       "projectsEmpty": "No projects yet. Create the first one and upload its files.",
       "completed": "Finished BOMs",
       "completedEmpty": "BOMs ready for review will show up here."
-    },
-    "templates": {
-      "ecg": {
-        "title": "Holter ECG, 3 channels",
-        "hint": "BF part, battery"
-      },
-      "pulseox": {
-        "title": "Finger pulse oximeter",
-        "hint": "BF part, USB"
-      },
-      "eeg": {
-        "title": "EEG amplifier, 8 channels",
-        "hint": "CF part, battery"
-      },
-      "infusion": {
-        "title": "Infusion pump",
-        "hint": "CF part, mains"
-      }
     },
     "lead": {
       "review_one": "The BOM of run <b>#{{id}}</b> is ready.",
@@ -161,8 +139,6 @@
       "empty": "You have no runs yet. Start the first one and the notes to review will show up here."
     },
     "reviewNotes": "Review notes",
-    "templatesTitle": "Start from an example device",
-    "templatesHint": "or create a project and upload files",
     "budgetValue": "{{percent}}% of {{limit}}",
     "recent": {
       "title": "Recent runs",
@@ -178,7 +154,35 @@
     "kpis": "Key figures",
     "kpiCost": "LLM cost this month, limit {{limit}}",
     "kpiProjects": "Projects in the organisation",
-    "kpiRuns": "Runs in total"
+    "kpiRuns": "Runs in total",
+    "samplesTitle": "Sample projects",
+    "samplesLead": "The files are ready and the device requirements fill themselves in. Click and start a run.",
+    "samplesNone": "The samples were removed from this organisation. The owner can restore them.",
+    "samplesNoneOwner": "The samples were removed from this organisation. Restore them with the button above.",
+    "own": "Your project",
+    "ownHint": "Upload KiCad, EDIF or PDF files",
+    "samples": {
+      "ecg-frontend": {
+        "title": "ECG, 3 leads",
+        "hint": "KiCad 8 · BF part, battery, defibrillation"
+      },
+      "eeg-2ch": {
+        "title": "EEG, 2 channels",
+        "hint": "KiCad 9 · CF part, battery"
+      },
+      "pulse-oximeter": {
+        "title": "Pulse oximeter",
+        "hint": "KiCad 6 · BF part, USB"
+      },
+      "ecg-patch": {
+        "title": "ECG patch",
+        "hint": "EDIF netlist · BF part, battery, defibrillation"
+      },
+      "thermometer": {
+        "title": "Digital thermometer",
+        "hint": "PDF BOM table · BF part, battery"
+      }
+    }
   },
   "projects": {
     "title": "Projects",
@@ -231,8 +235,6 @@
     "closed": "closed",
     "openWeight": "open weights",
     "comingSoon": "coming soon",
-    "templateSample": "This example has design files: project {{name}} is selected. The template only sets the device requirements (applied part, power).",
-    "templateNoSample": "This example only sets the device requirements and has no design files. Pick your project or create one and upload a schematic.",
     "device": "Device name",
     "appliedPart": "Applied part",
     "appliedParts": {
@@ -251,7 +253,8 @@
     "defib": "Defibrillation-proof",
     "submit": "Start run",
     "started": "Started run",
-    "partlyStarted": "Variant {{variants}} has already started; trying again starts only the rest."
+    "partlyStarted": "Variant {{variants}} has already started; trying again starts only the rest.",
+    "sampleNote": "Sample project: the device requirements are filled in; you can change them."
   },
   "run": {
     "title": "Run",

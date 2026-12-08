@@ -17,7 +17,7 @@ import { useIntentKeys } from "../lib/idempotency";
 import type { NewRunPreset } from "../lib/layout";
 import { useModels, useProjects } from "../lib/queries";
 import { useToast } from "../lib/toast";
-import { TEMPLATES } from "./templates";
+import { isSampleKey, SAMPLE_DEVICES } from "./samples";
 
 type Choice = "A" | "B" | "both";
 
@@ -60,17 +60,16 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
   const queryClient = useQueryClient();
   const projects = useProjects();
   const models = useModels();
-  const template = preset.template ? TEMPLATES[preset.template] : undefined;
-  /** what the user picked; until then the preset's project or the template's sample */
-  const [picked, setProjectId] = useState<string>();
+  const start = preset.sample ? SAMPLE_DEVICES[preset.sample] : undefined;
+  const [projectId, setProjectId] = useState(preset.projectId ?? "");
   const [variant, setVariant] = useState<Choice>("B");
   const [modelId, setModelId] = useState("");
   const [device, setDevice] = useState(
-    preset.template ? t(`start.templates.${preset.template}.title`) : "",
+    preset.sample ? t(`start.samples.${preset.sample}.title`) : "",
   );
-  const [appliedPart, setAppliedPart] = useState<string>(template?.appliedPart ?? "none");
-  const [power, setPower] = useState<string>(template?.power ?? "battery");
-  const [defib, setDefib] = useState(template?.defib ?? false);
+  const [appliedPart, setAppliedPart] = useState<string>(start?.appliedPart ?? "none");
+  const [power, setPower] = useState<string>(start?.power ?? "battery");
+  const [defib, setDefib] = useState(start?.defib ?? false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -79,10 +78,20 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
   const created = useRef(new Map<"A" | "B", { payload: string; run: Schemas["Run"] }>());
   const model = modelId || models.data?.find((m) => m.available)?.id || "";
   const list = projects.data?.items ?? [];
-  const sample = template?.sample
-    ? list.find((p) => p.is_sample && p.name.endsWith(template.sample as string))
-    : undefined;
-  const projectId = picked ?? preset.projectId ?? sample?.id ?? "";
+  const sampleKey = list.find((p) => p.id === projectId)?.sample_key;
+  const sample = isSampleKey(sampleKey) ? sampleKey : undefined;
+
+  /** A sample project brings its device: picking one fills in the requirements it describes. */
+  const pickProject = (id: string) => {
+    setProjectId(id);
+    const key = list.find((p) => p.id === id)?.sample_key;
+    if (!isSampleKey(key)) return;
+    const d = SAMPLE_DEVICES[key];
+    setDevice(t(`start.samples.${key}.title`));
+    setAppliedPart(d.appliedPart);
+    setPower(d.power);
+    setDefib(d.defib);
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -157,7 +166,7 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
                   id={id}
                   required
                   value={projectId}
-                  onChange={(e) => setProjectId(e.target.value)}
+                  onChange={(e) => pickProject(e.target.value)}
                 >
                   <option value="">{t("newRun.pickProject")}</option>
                   {list.map((p) => (
@@ -181,22 +190,9 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
             }
           </Field>
 
-          {preset.template && !preset.projectId ? (
+          {sample ? (
             <p role="note" className="pb-2 text-sm text-muted sm:pl-[204px]">
-              {sample ? (
-                t("newRun.templateSample", { name: sample.name })
-              ) : (
-                <>
-                  {t("newRun.templateNoSample")}{" "}
-                  <Link
-                    to="/projects"
-                    onClick={onClose}
-                    className="font-medium text-ink underline underline-offset-4"
-                  >
-                    {t("projects.new")}
-                  </Link>
-                </>
-              )}
+              {t("newRun.sampleNote")}
             </p>
           ) : null}
 
