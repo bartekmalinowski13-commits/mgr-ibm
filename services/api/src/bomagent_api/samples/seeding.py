@@ -123,6 +123,15 @@ async def _add_one(
             ).first()
             if created is None:
                 return None
+            # a sample is one frozen version (ADR-0021): v1 takes the files, then freezes
+            rev = uuid.uuid4()
+            await conn.execute(
+                text(
+                    "INSERT INTO projects.revisions (id, tenant_id, project_id, seq, label,"
+                    " created_by) VALUES (:r, app.current_tenant_id(), :p, 1, 'v1', :u)"
+                ),
+                {"r": rev, "p": pid, "u": ctx.actor_id},
+            )
             total = 0
             for name, data in load_files(sample):
                 fid = uuid.uuid4()
@@ -131,13 +140,14 @@ async def _add_one(
                 written.append(key)
                 await conn.execute(
                     text(
-                        "INSERT INTO projects.files (id, tenant_id, project_id, name,"
-                        " object_key, sha256, size_bytes, created_by) VALUES (:i,"
-                        " app.current_tenant_id(), :p, :n, :k, :h, :s, :u)"
+                        "INSERT INTO projects.files (id, tenant_id, project_id, revision_id,"
+                        " name, object_key, sha256, size_bytes, created_by) VALUES (:i,"
+                        " app.current_tenant_id(), :p, :r, :n, :k, :h, :s, :u)"
                     ),
                     {
                         "i": fid,
                         "p": pid,
+                        "r": rev,
                         "n": name,
                         "k": key,
                         "h": hashlib.sha256(data).hexdigest(),
@@ -146,6 +156,13 @@ async def _add_one(
                     },
                 )
                 total += len(data)
+            await conn.execute(
+                text(
+                    "UPDATE projects.revisions SET status = 'frozen', frozen_at = now()"
+                    " WHERE id = :r"
+                ),
+                {"r": rev},
+            )
             await emit_audit(
                 conn,
                 AuditEvent(
@@ -166,7 +183,11 @@ async def _add_one(
                 await enqueue(
                     conn,
                     "ingest",
-                    Message.create("file.uploaded", ctx, {"project_id": str(pid)}),
+                    Message.create(
+                        "file.uploaded",
+                        ctx,
+                        {"project_id": str(pid), "revision_id": str(rev)},
+                    ),
                 )
             ]
     except BaseException:

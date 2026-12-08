@@ -82,8 +82,9 @@ async def test_stuck_runs_are_reaped(app_engine, platform_engine, make_tenant):
         for rid, age in ((stuck, "2 hours"), (fresh, "1 minute")):
             await conn.execute(
                 text(
-                    "INSERT INTO runs.runs (id, tenant_id, project_id, variant, runtime,"
-                    " model_id, created_by, status, started_at) VALUES (:r, :t, :p, 'B',"
+                    "INSERT INTO runs.runs (pre_revisions, id, tenant_id, project_id, variant,"
+                    " runtime,"
+                    " model_id, created_by, status, started_at) VALUES (true, :r, :t, :p, 'B',"
                     " 'langgraph_b', 'fake-closed', 'u', 'running',"
                     " now() - CAST(:age AS interval))"
                 ),
@@ -138,8 +139,9 @@ async def test_a_running_run_with_a_recent_checkpoint_is_not_reaped(
         for rid in (busy, idle):
             await conn.execute(
                 text(
-                    "INSERT INTO runs.runs (id, tenant_id, project_id, variant, runtime,"
-                    " model_id, created_by, status, started_at) VALUES (:r, :t, :p, 'A',"
+                    "INSERT INTO runs.runs (pre_revisions, id, tenant_id, project_id, variant,"
+                    " runtime,"
+                    " model_id, created_by, status, started_at) VALUES (true, :r, :t, :p, 'A',"
                     " 'langgraph_a', 'fake-closed', 'u', 'running', now() - interval '2 hours')"
                 ),
                 {"r": rid, "t": tenant.tenant_id, "p": pid},
@@ -185,8 +187,9 @@ async def test_a_hard_killed_run_is_left_to_its_redelivery_before_it_is_reaped(
         for rid, age_s in ((killed, 3900), (long_dead, RUNNING_REAP_GRACE_S + 60)):
             await conn.execute(
                 text(
-                    "INSERT INTO runs.runs (id, tenant_id, project_id, variant, runtime,"
-                    " model_id, created_by, status, started_at) VALUES (:r, :t, :p, 'A',"
+                    "INSERT INTO runs.runs (pre_revisions, id, tenant_id, project_id, variant,"
+                    " runtime,"
+                    " model_id, created_by, status, started_at) VALUES (true, :r, :t, :p, 'A',"
                     " 'langgraph_a', 'fake-closed', 'u', 'running',"
                     " now() - make_interval(secs => :age))"
                 ),
@@ -213,8 +216,9 @@ async def test_stale_queued_runs_are_reaped(app_engine, platform_engine, make_te
         )
         await conn.execute(
             text(
-                "INSERT INTO runs.runs (id, tenant_id, project_id, variant, runtime, model_id,"
-                " created_by, created_at) VALUES (:r, :t, :p, 'B', 'langgraph_b',"
+                "INSERT INTO runs.runs (pre_revisions, id, tenant_id, project_id, variant,"
+                " runtime, model_id,"
+                " created_by, created_at) VALUES (true, :r, :t, :p, 'B', 'langgraph_b',"
                 " 'fake-closed', 'u', now() - interval '3 days')"
             ),
             {"r": rid, "t": tenant.tenant_id, "p": pid},
@@ -247,20 +251,30 @@ async def test_files_and_documents_left_by_a_dead_letter_are_failed(
             ),
             {"i": pid, "t": tenant.tenant_id},
         )
+        rev = uuid.uuid4()
+        await conn.execute(
+            text(
+                "INSERT INTO projects.revisions (id, tenant_id, project_id, seq, label,"
+                " created_by) VALUES (:r, :t, :p, 1, 'v1', 'u')"
+            ),
+            {"r": rev, "t": tenant.tenant_id, "p": pid},
+        )
         for fid, name, age in (
             (stale, "a.kicad_sch", "10 hours"),
             (fresh, "b.kicad_sch", "1 minute"),
         ):
             await conn.execute(
                 text(
-                    "INSERT INTO projects.files (id, tenant_id, project_id, name, object_key,"
-                    " sha256, size_bytes, created_by, created_at) VALUES (:f, :t, :p, :n, :k,"
+                    "INSERT INTO projects.files (id, tenant_id, project_id, revision_id, name,"
+                    " object_key, sha256, size_bytes, created_by, created_at) VALUES (:f, :t,"
+                    " :p, :v, :n, :k,"
                     " repeat('a', 64), 1, 'u', now() - CAST(:age AS interval))"
                 ),
                 {
                     "f": fid,
                     "t": tenant.tenant_id,
                     "p": pid,
+                    "v": rev,
                     "n": name,
                     "k": f"x/{name}",
                     "age": age,

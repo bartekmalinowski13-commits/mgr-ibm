@@ -112,7 +112,11 @@ async def test_concurrent_uploads_of_one_name_leave_one_row_and_one_object(clien
     assert len(store.objects) == 1
 
 
-async def test_file_used_by_an_active_run_cannot_be_replaced(client, app_engine, store):
+async def test_replacing_a_file_used_by_an_active_run_keeps_the_runs_copy(
+    client, app_engine, store
+):
+    """The run froze the version it reads (ADR-0021): a replacement goes into a new draft
+    version, and the object the run reads stays in storage."""
     owner = await _owner(client)
     pid = await _project(client, owner)
     assert (await _upload(client, owner, pid, "a.kicad_sch", b"one")).status_code == 201
@@ -121,15 +125,12 @@ async def test_file_used_by_an_active_run_cannot_be_replaced(client, app_engine,
         await conn.execute(text("UPDATE projects.files SET status = 'parsed'"))
     run = await client.post("/v1/runs", headers=owner, json={"project_id": pid, "variant": "B"})
     assert run.status_code == 202
-    blocked = await _upload(client, owner, pid, "a.kicad_sch", b"two")
-    assert blocked.status_code == 409
-    assert blocked.json()["type"].endswith("file-in-use")
-    assert len(store.objects) == 1
-    # a new name is still fine, and the file is free again once the run finished
-    assert (await _upload(client, owner, pid, "b.kicad_sch", b"new")).status_code == 201
-    async with tenant_transaction(app_engine, org) as conn:
-        await conn.execute(text("UPDATE runs.runs SET status = 'failed'"))
-    assert (await _upload(client, owner, pid, "a.kicad_sch", b"two")).status_code == 201
+    (read,) = run.json()["input_files"]
+    replaced = await _upload(client, owner, pid, "a.kicad_sch", b"two")
+    assert replaced.status_code == 201, replaced.text
+    assert replaced.json()["revision_id"] != run.json()["revision_id"]
+    assert len(store.objects) == 2  # the run's copy and the new one
+    assert read["sha256"] != replaced.json()["sha256"]
 
 
 async def test_idempotency_key_is_bound_to_method_and_path(app_engine, make_tenant):

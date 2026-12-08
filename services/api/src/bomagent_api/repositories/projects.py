@@ -22,6 +22,7 @@ _PROJECT_COLS = (
 )
 _FILE_COLS = (
     files.c.id,
+    files.c.revision_id,
     files.c.name,
     files.c.size_bytes,
     files.c.sha256,
@@ -92,21 +93,11 @@ async def delete_project(conn: AsyncConnection, project_id: uuid.UUID) -> None:
 
 
 async def object_keys(conn: AsyncConnection, project_id: uuid.UUID) -> list[str]:
-    return list(
-        (
-            await conn.execute(select(files.c.object_key).where(files.c.project_id == project_id))
-        ).scalars()
-    )
-
-
-async def parsed_object_keys(conn: AsyncConnection, project_id: uuid.UUID) -> list[str]:
-    """Object keys of the files the ingest worker has accepted, in name order."""
+    """Every stored object of the project, once (revisions share objects)."""
     return list(
         (
             await conn.execute(
-                select(files.c.object_key)
-                .where(files.c.project_id == project_id, files.c.status == "parsed")
-                .order_by(files.c.name)
+                select(files.c.object_key).where(files.c.project_id == project_id).distinct()
             )
         ).scalars()
     )
@@ -153,19 +144,19 @@ async def delete_queued_outbox_of_file(conn: AsyncConnection, file_id: uuid.UUID
 
 
 # ----------------------------------------------------------------------------- files
-async def list_files(conn: AsyncConnection, project_id: uuid.UUID) -> list[dict[str, Any]]:
+async def list_files(conn: AsyncConnection, revision_id: uuid.UUID) -> list[dict[str, Any]]:
     rows = await conn.execute(
-        select(*_FILE_COLS).where(files.c.project_id == project_id).order_by(files.c.name)
+        select(*_FILE_COLS).where(files.c.revision_id == revision_id).order_by(files.c.name)
     )
     return [dict(r._mapping) for r in rows]
 
 
 async def get_file_by_name(
-    conn: AsyncConnection, project_id: uuid.UUID, name: str
+    conn: AsyncConnection, revision_id: uuid.UUID, name: str
 ) -> dict[str, Any]:
     row = (
         await conn.execute(
-            select(*_FILE_COLS).where(files.c.project_id == project_id, files.c.name == name)
+            select(*_FILE_COLS).where(files.c.revision_id == revision_id, files.c.name == name)
         )
     ).one()
     return dict(row._mapping)
@@ -174,18 +165,24 @@ async def get_file_by_name(
 async def lock_file(conn: AsyncConnection, project_id: uuid.UUID, file_id: uuid.UUID) -> Any | None:
     return (
         await conn.execute(
-            select(files.c.name, files.c.object_key, files.c.sha256, files.c.size_bytes)
+            select(
+                files.c.revision_id,
+                files.c.name,
+                files.c.object_key,
+                files.c.sha256,
+                files.c.size_bytes,
+            )
             .where(files.c.id == file_id, files.c.project_id == project_id)
             .with_for_update()
         )
     ).first()
 
 
-async def lock_file_by_name(conn: AsyncConnection, project_id: uuid.UUID, name: str) -> Any | None:
+async def lock_file_by_name(conn: AsyncConnection, revision_id: uuid.UUID, name: str) -> Any | None:
     return (
         await conn.execute(
-            select(files.c.object_key, files.c.sha256, files.c.size_bytes)
-            .where(files.c.project_id == project_id, files.c.name == name)
+            select(files.c.id, files.c.object_key, files.c.sha256, files.c.size_bytes)
+            .where(files.c.revision_id == revision_id, files.c.name == name)
             .with_for_update()
         )
     ).first()
@@ -195,12 +192,12 @@ async def delete_file(conn: AsyncConnection, file_id: uuid.UUID) -> None:
     await conn.execute(delete(files).where(files.c.id == file_id))
 
 
-async def file_totals(conn: AsyncConnection, project_id: uuid.UUID) -> tuple[int, int]:
-    """Number of files and total bytes of a project."""
+async def file_totals(conn: AsyncConnection, revision_id: uuid.UUID) -> tuple[int, int]:
+    """Number of files and total bytes of one revision (what a worker holds in memory)."""
     count, total = (
         await conn.execute(
             select(func.count(), func.coalesce(func.sum(files.c.size_bytes), 0)).where(
-                files.c.project_id == project_id
+                files.c.revision_id == revision_id
             )
         )
     ).one()
@@ -212,17 +209,20 @@ async def upsert_file(
     *,
     file_id: uuid.UUID,
     project_id: uuid.UUID,
+    revision_id: uuid.UUID,
     name: str,
     object_key: str,
     sha256: str,
     size_bytes: int,
     created_by: str,
 ) -> None:
-    """Insert, or replace the file of the same name (back to ``uploaded`` with no summary)."""
+    """Insert, or replace the file of the same name in the revision (back to ``uploaded``
+    with no summary)."""
     stmt = pg_insert(files).values(
         id=file_id,
         tenant_id=func.app.current_tenant_id(),
         project_id=project_id,
+        revision_id=revision_id,
         name=name,
         object_key=object_key,
         sha256=sha256,
@@ -232,7 +232,7 @@ async def upsert_file(
     excluded = stmt.excluded
     await conn.execute(
         stmt.on_conflict_do_update(
-            index_elements=[files.c.tenant_id, files.c.project_id, files.c.name],
+            index_elements=[files.c.tenant_id, files.c.revision_id, files.c.name],
             set_={
                 "object_key": excluded.object_key,
                 "sha256": excluded.sha256,

@@ -14,9 +14,11 @@ from bomagent_api import idempotency
 from bomagent_api.pagination import clamp, encode_cursor, page_filter
 from bomagent_api.plans import check_new_project, check_storage, plan_of
 from bomagent_api.repositories import projects as repo
+from bomagent_api.repositories import revisions as revisions_repo
 from bomagent_api.repositories import runs as runs_repo
 from bomagent_api.repositories.tables import projects as projects_table
 from bomagent_api.schemas import FileInfo, Page, Project, ProjectCreate, ProjectUpdate
+from bomagent_api.services import revisions
 from bomagent_api.services.outbox import deliver_now
 from bomagent_common.audit import AuditEvent, emit_audit
 from bomagent_common.db import tenant_transaction
@@ -73,16 +75,16 @@ async def refuse_if_run_active(
 
 async def check_project_size(
     conn: AsyncConnection,
-    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
     new_bytes: int,
     previous: Any,
     *,
     max_files: int,
     max_bytes: int,
 ) -> None:
-    """Workers hold a whole project in memory to parse it: bound files and bytes per project
+    """Workers hold a whole revision in memory to parse it: bound files and bytes per revision
     (the limits are the ones the workers enforce, ``bomagent_cad.sandbox``)."""
-    count, total = await repo.file_totals(conn, project_id)
+    count, total = await repo.file_totals(conn, revision_id)
     if previous is None:
         count += 1
     total = total - (previous.size_bytes if previous is not None else 0) + new_bytes
@@ -143,6 +145,7 @@ async def create_project(
             description=body.description,
             created_by=ctx.actor_id,
         )
+        await revisions.create_first(conn, ctx, pid)  # draft v1 takes the first uploads
         project = Project(**await get_project(conn, pid))
         await emit_audit(
             conn,
@@ -236,9 +239,13 @@ async def delete_project(
 
 # ------------------------------------------------------------------------------ files
 async def list_files(engine: AsyncEngine, project_id: uuid.UUID) -> list[FileInfo]:
+    """The files of the project's latest revision (the project-level view)."""
     async with tenant_transaction(engine) as conn:
         await get_project(conn, project_id)
-        return [FileInfo(**r) for r in await repo.list_files(conn, project_id)]
+        latest = await revisions_repo.latest(conn, project_id)
+        if latest is None:
+            return []
+        return [FileInfo(**r) for r in await repo.list_files(conn, latest["id"])]
 
 
 async def delete_file(
@@ -247,27 +254,36 @@ async def delete_file(
     ctx: TenantContext,
     project_id: uuid.UUID,
     file_id: uuid.UUID,
+    revision_id: uuid.UUID | None = None,
 ) -> None:
-    """Removes the file and its stored object. Refused while a run of the project is queued or
-    running (``file-in-use``): the run holds the object keys. Sample projects are read-only."""
+    """Removes the file from its draft revision (409 ``revision-frozen`` when the revision was
+    used by a run). The stored object is removed only when no other revision refers to it.
+    Sample projects are read-only."""
     async with tenant_transaction(engine) as conn:
         refuse_sample_upload(await get_project(conn, project_id))
         row = await repo.lock_file(conn, project_id, file_id)
-        if row is None:
+        if row is None or (revision_id is not None and row.revision_id != revision_id):
             raise ProblemError(404, "Not Found", "file not found", slug="not-found")
-        await refuse_if_run_active(conn, project_id, "deleting a file")
+        await revisions.lock_writable(conn, project_id, row.revision_id)
         await repo.delete_file(conn, file_id)
         await repo.delete_queued_outbox_of_file(conn, file_id)
+        shared = await revisions_repo.object_in_use(conn, row.object_key)
         await emit_audit(
             conn,
             AuditEvent(
                 action="file.deleted",
                 object_type="file",
                 object_id=str(file_id),
-                before={"name": row.name, "sha256": row.sha256, "size": row.size_bytes},
+                before={
+                    "name": row.name,
+                    "sha256": row.sha256,
+                    "size": row.size_bytes,
+                    "revision_id": str(row.revision_id),
+                },
             ),
         )
-    await delete_objects(store, ctx.tenant_id, [row.object_key], file_id=str(file_id))
+    if not shared:
+        await delete_objects(store, ctx.tenant_id, [row.object_key], file_id=str(file_id))
 
 
 async def upload_file(
@@ -283,9 +299,14 @@ async def upload_file(
     sha256: str,
     max_project_files: int,
     max_project_bytes: int,
+    revision_id: uuid.UUID | None = None,
 ) -> FileInfo:
-    """Stores the file under the tenant prefix and queues it for the sandboxed
-    ingest-worker (parsing never happens in the API process - ADR-0009)."""
+    """Stores the file under the tenant prefix and queues its revision for the sandboxed
+    ingest-worker (parsing never happens in the API process - ADR-0009).
+
+    With ``revision_id`` the file goes into that revision, which must be a draft
+    (``revision-frozen`` otherwise). Without it (the project-level upload) it goes into the
+    project's draft, which is created as a copy of the latest revision when all are frozen."""
     name = safe_filename(filename)
     fid = uuid.uuid4()
     key = tenant_key(ctx.tenant_id, "projects", str(project_id), str(fid), name)
@@ -295,13 +316,25 @@ async def upload_file(
             # the tenant lock (taken by check_storage) serialises uploads of an organisation,
             # so two uploads of one name never both see "no previous file"
             await plan_of(conn, lock=True)
-            previous = await repo.lock_file_by_name(conn, project_id, name)
-            if previous is not None:
-                await refuse_if_run_active(conn, project_id)
-            await check_storage(conn, size, previous.size_bytes if previous else 0)
+            if revision_id is None:
+                rid = await revisions.draft_for_upload(conn, ctx, project_id)
+            else:
+                rid = revision_id
+            await revisions.lock_writable(conn, project_id, rid)
+            previous = await repo.lock_file_by_name(conn, rid, name)
+            # replacing frees the old bytes only when no other version keeps the object
+            freed = (
+                previous.size_bytes
+                if previous is not None
+                and not await revisions_repo.object_in_use(
+                    conn, previous.object_key, other_than=previous.id
+                )
+                else 0
+            )
+            await check_storage(conn, size, freed)
             await check_project_size(
                 conn,
-                project_id,
+                rid,
                 size,
                 previous,
                 max_files=max_project_files,
@@ -313,13 +346,20 @@ async def upload_file(
                 conn,
                 file_id=fid,
                 project_id=project_id,
+                revision_id=rid,
                 name=name,
                 object_key=key,
                 sha256=sha256,
                 size_bytes=size,
                 created_by=ctx.actor_id,
             )
-            info = FileInfo(**await repo.get_file_by_name(conn, project_id, name))
+            info = FileInfo(**await repo.get_file_by_name(conn, rid, name))
+            # a replaced object may still belong to an earlier (frozen) revision
+            orphaned = (
+                previous is not None
+                and previous.object_key != key
+                and not await revisions_repo.object_in_use(conn, previous.object_key)
+            )
             await emit_audit(
                 conn,
                 AuditEvent(
@@ -331,7 +371,12 @@ async def upload_file(
                         if previous
                         else None
                     ),
-                    after={"name": name, "sha256": info.sha256, "size": size},
+                    after={
+                        "name": name,
+                        "sha256": info.sha256,
+                        "size": size,
+                        "revision_id": str(rid),
+                    },
                 ),
             )
             await record_usage(conn, files_uploaded=1, bytes_uploaded=size)
@@ -339,7 +384,13 @@ async def upload_file(
                 conn,
                 "ingest",
                 Message.create(
-                    "file.uploaded", ctx, {"project_id": str(project_id), "file_id": str(info.id)}
+                    "file.uploaded",
+                    ctx,
+                    {
+                        "project_id": str(project_id),
+                        "revision_id": str(rid),
+                        "file_id": str(info.id),
+                    },
                 ),
             )
     except BaseException:
@@ -348,7 +399,7 @@ async def upload_file(
         with contextlib.suppress(Exception):
             await store.delete(key)
         raise
-    if previous is not None and previous.object_key != key:
-        await store.delete(previous.object_key)  # replaced: keep no orphaned copies
+    if orphaned and previous is not None:
+        await store.delete(previous.object_key)  # replaced and unused: no orphaned copies
     await deliver_now(engine, queues, ctx.tenant_id, outbox_id)
     return info
