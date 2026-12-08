@@ -41,10 +41,17 @@ function headers(): Record<string, string> {
 }
 
 /** Multipart upload (openapi-fetch serialises JSON bodies only). */
-export async function uploadFile(projectId: string, file: File): Promise<Schemas["FileInfo"]> {
+export async function uploadFile(
+  projectId: string,
+  file: File,
+  revisionId?: string,
+): Promise<Schemas["FileInfo"]> {
   const body = new FormData();
   body.append("file", file, file.name);
-  const resp = await fetch(`/v1/projects/${projectId}/files`, {
+  const path = revisionId
+    ? `/v1/projects/${projectId}/revisions/${revisionId}/files`
+    : `/v1/projects/${projectId}/files`;
+  const resp = await fetch(path, {
     method: "POST",
     headers: headers(),
     body,

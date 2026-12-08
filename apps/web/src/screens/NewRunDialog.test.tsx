@@ -13,8 +13,18 @@ vi.mock("../lib/api", async (orig) => ({
 const DEFAULT_PROJECTS = [{ id: "p1", name: "ECG", is_sample: false }];
 type Item = { id: string; name: string; is_sample: boolean; sample_key?: string | null };
 let projectItems: Item[] = DEFAULT_PROJECTS;
+const rev = (id: string, label: string, ready: boolean) => ({
+  id,
+  label,
+  ready,
+  status: "frozen",
+  files: 2,
+});
+// newest first, as the API lists them
+let revisionItems = [rev("r3", "v3", false), rev("r2", "rev B", true), rev("r1", "v1", true)];
 vi.mock("../lib/queries", () => ({
   useProjects: () => ({ data: { items: projectItems } }),
+  useRevisions: () => ({ data: { items: revisionItems } }),
   useModels: () => ({
     data: [
       { id: "soon", display_name: "Claude Sonnet EU", license_class: "closed", available: false },
@@ -41,6 +51,7 @@ const fail = () => ({
 });
 const keyOf = (call: unknown[]) =>
   (call[1] as { headers: Record<string, string> }).headers["Idempotency-Key"];
+const bodyOf = (call: unknown[]) => (call[1] as { body: { revision_id?: string } }).body;
 const variantOf = (call: unknown[]) => (call[1] as { body: { variant: string } }).body.variant;
 
 function renderDialog(onClose = vi.fn(), preset: NewRunPreset = { projectId: "p1" }) {
@@ -54,6 +65,7 @@ function renderDialog(onClose = vi.fn(), preset: NewRunPreset = { projectId: "p1
 
 beforeEach(() => {
   projectItems = DEFAULT_PROJECTS;
+  revisionItems = [rev("r3", "v3", false), rev("r2", "rev B", true), rev("r1", "v1", true)];
   post.mockReset();
   navigate.mockReset();
 });
@@ -183,5 +195,44 @@ describe("NewRunDialog sample projects", () => {
     fireEvent.change(project(), { target: { value: "mine" } });
     expect(label(/applied part|część aplikacyjna/i).value).toBe("CF");
     expect(screen.queryByRole("note")).toBeNull();
+  });
+});
+
+describe("NewRunDialog version picker", () => {
+  const picker = () => screen.getByLabelText(/^(version|wersja)/i) as HTMLSelectElement;
+
+  it("defaults to the latest ready version and shows a not-ready one disabled", () => {
+    renderDialog();
+    expect(picker().value).toBe("r2");
+    const notReady = screen.getByRole("option", { name: /(version|wersja) 3/i });
+    expect((notReady as HTMLOptionElement).disabled).toBe(true);
+    expect(notReady.textContent).toMatch(/not ready|niegotowa/i);
+    expect(screen.getByRole("option", { name: "rev B" })).toBeTruthy();
+  });
+
+  it("sends the default revision_id", async () => {
+    post.mockResolvedValueOnce(ok("run-a"));
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: /^(start run|uruchom)/i }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(bodyOf(post.mock.calls[0] as unknown[]).revision_id).toBe("r2");
+  });
+
+  it("sends the chosen revision_id, the same one for both variants", async () => {
+    post.mockResolvedValueOnce(ok("run-a")).mockResolvedValueOnce(ok("run-b"));
+    renderDialog();
+    fireEvent.change(picker(), { target: { value: "r1" } });
+    fireEvent.click(screen.getByRole("radio", { name: /both|oba/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^(start run|uruchom)/i }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(bodyOf(post.mock.calls[0] as unknown[]).revision_id).toBe("r1");
+    expect(bodyOf(post.mock.calls[1] as unknown[]).revision_id).toBe("r1");
+  });
+
+  it("cannot start when no version is ready", () => {
+    revisionItems = [rev("r1", "v1", false)];
+    renderDialog();
+    const submit = screen.getByRole("button", { name: /^(start run|uruchom)/i });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
   });
 });

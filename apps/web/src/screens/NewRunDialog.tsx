@@ -15,7 +15,8 @@ import { useTranslation } from "react-i18next";
 import { api, call, problemMessage, type Schemas } from "../lib/api";
 import { useIntentKeys } from "../lib/idempotency";
 import type { NewRunPreset } from "../lib/layout";
-import { useModels, useProjects } from "../lib/queries";
+import { useModels, useProjects, useRevisions } from "../lib/queries";
+import { revisionName } from "../lib/revisions";
 import { useToast } from "../lib/toast";
 import { isSampleKey, SAMPLE_DEVICES } from "./samples";
 
@@ -76,6 +77,13 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
   const keys = useIntentKeys();
   /** Runs this dialog already started, per variant, with the request that started them. */
   const created = useRef(new Map<"A" | "B", { payload: string; run: Schemas["Run"] }>());
+  const [pickedRevision, setPickedRevision] = useState("");
+  const revisions = useRevisions(projectId);
+  const versions = projectId ? (revisions.data?.items ?? []) : [];
+  // newest first: the default is the latest version that is ready to run
+  const latestReady = versions.find((v) => v.ready);
+  const revisionId =
+    versions.find((v) => v.id === pickedRevision && v.ready)?.id ?? latestReady?.id ?? "";
   const model = modelId || models.data?.find((m) => m.available)?.id || "";
   const list = projects.data?.items ?? [];
   const sampleKey = list.find((p) => p.id === projectId)?.sample_key;
@@ -84,6 +92,7 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
   /** A sample project brings its device: picking one fills in the requirements it describes. */
   const pickProject = (id: string) => {
     setProjectId(id);
+    setPickedRevision("");
     const key = list.find((p) => p.id === id)?.sample_key;
     if (!isSampleKey(key)) return;
     const d = SAMPLE_DEVICES[key];
@@ -112,7 +121,14 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
     try {
       const runs = [];
       for (const v of variants) {
-        const body = { project_id: projectId, variant: v, model_id: model, requirements };
+        // both variants of "compare" read the same version
+        const body = {
+          project_id: projectId,
+          variant: v,
+          model_id: model,
+          requirements,
+          ...(revisionId ? { revision_id: revisionId } : {}),
+        };
         const payload = JSON.stringify(body);
         // "Both": a variant that already started for this exact form is not started again
         const already = created.current.get(v);
@@ -194,6 +210,25 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
             <p role="note" className="pb-2 text-sm text-muted sm:pl-[204px]">
               {t("newRun.sampleNote")}
             </p>
+          ) : null}
+
+          {projectId && versions.length ? (
+            <Field label={t("newRun.version")} hint={t("newRun.versionHint")}>
+              {(id) => (
+                <Select
+                  id={id}
+                  value={revisionId}
+                  onChange={(e) => setPickedRevision(e.target.value)}
+                >
+                  {versions.map((v) => (
+                    <option key={v.id} value={v.id} disabled={!v.ready}>
+                      {revisionName(v.label, t)}
+                      {v.ready ? "" : ` · ${t("newRun.notReady")}`}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
           ) : null}
 
           <fieldset className="grid gap-2 py-2 sm:grid-cols-[180px_1fr] sm:gap-6">
@@ -298,7 +333,10 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
             <Button variant="secondary" onClick={onClose}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={busy || !projectId || !model}>
+            <Button
+              type="submit"
+              disabled={busy || !projectId || !model || (versions.length > 0 && !revisionId)}
+            >
               {t("newRun.submit")}
             </Button>
           </DialogFooter>
