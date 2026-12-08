@@ -162,6 +162,19 @@ async def get_file_by_name(
     return dict(row._mapping)
 
 
+async def file_revision(
+    conn: AsyncConnection, project_id: uuid.UUID, file_id: uuid.UUID
+) -> uuid.UUID | None:
+    """The revision of a file, read without a lock (the caller locks the revision first)."""
+    return (
+        await conn.execute(
+            select(files.c.revision_id).where(
+                files.c.id == file_id, files.c.project_id == project_id
+            )
+        )
+    ).scalar()
+
+
 async def lock_file(conn: AsyncConnection, project_id: uuid.UUID, file_id: uuid.UUID) -> Any | None:
     return (
         await conn.execute(

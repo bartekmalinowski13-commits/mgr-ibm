@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { api, call, type Schemas, uploadFile } from "./api";
 import { runtimeInfo } from "./oidc";
 import { useSession } from "./session";
@@ -103,10 +104,12 @@ export function useRevisions(projectId: string) {
   });
 }
 
-/** Files of one version. Polls while any file is still being checked. */
+/** Files of one version. Polls while any file is still being checked; when the last one is
+ *  checked the versions are refreshed too (their `ready` flag drives "Start run"). */
 export function useRevisionFiles(projectId: string, revisionId: string | undefined) {
   const { orgId } = useSession();
-  return useQuery({
+  const queryClient = useQueryClient();
+  const query = useQuery({
     queryKey: ["files", orgId, projectId, revisionId],
     queryFn: () =>
       call(
@@ -117,6 +120,15 @@ export function useRevisionFiles(projectId: string, revisionId: string | undefin
     enabled: !!orgId && !!revisionId,
     refetchInterval: (q) => (q.state.data?.some((f) => f.status === "uploaded") ? 1500 : false),
   });
+  const pending = query.data?.some((f) => f.status === "uploaded") ?? false;
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (wasPending.current && !pending) {
+      void queryClient.invalidateQueries({ queryKey: ["revisions", orgId, projectId] });
+    }
+    wasPending.current = pending;
+  }, [pending, queryClient, orgId, projectId]);
+  return query;
 }
 
 /** Refresh what a change of versions or of their files affects. */

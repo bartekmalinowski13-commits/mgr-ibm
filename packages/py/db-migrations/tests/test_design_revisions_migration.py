@@ -164,6 +164,9 @@ def test_the_database_enforces_revision_rules(scratch: tuple[str, str]) -> None:
         "UPDATE projects.revisions SET status = 'draft', frozen_at = NULL WHERE id = :r",
         r=frozen,
     )
+    assert refused("DELETE FROM projects.files WHERE revision_id = :r", r=frozen)
+    # a file of another project's revision (same tenant) is refused
+    assert refused(file_sql, t=ids["tenant"], p=ids["used"], r=draft, n="x.sch", h=SHA)
     # the ingest verdict may still be written, and labels may be renamed
     assert not refused(
         "UPDATE projects.files SET status = 'parsed' WHERE revision_id = :r", r=frozen

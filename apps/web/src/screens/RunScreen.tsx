@@ -229,6 +229,9 @@ export function RunScreen() {
       );
       keys.done(`rerun:${runId}`);
       await queryClient.invalidateQueries({ queryKey: ["runs"] });
+      // a run freezes the version it reads (ADR-0021): refresh versions and their files
+      await queryClient.invalidateQueries({ queryKey: ["revisions"] });
+      await queryClient.invalidateQueries({ queryKey: ["files"] });
       toast(t("run.rerunStarted"));
       await navigate({ to: "/runs/$runId", params: { runId: next.id } });
     } catch (err) {

@@ -148,6 +148,9 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
       keys.done();
       created.current.clear();
       await queryClient.invalidateQueries({ queryKey: ["runs"] });
+      // a run freezes the version it reads (ADR-0021): refresh versions and their files
+      await queryClient.invalidateQueries({ queryKey: ["revisions"] });
+      await queryClient.invalidateQueries({ queryKey: ["files"] });
       toast(t("newRun.started"));
       onClose();
       // the live run view; for "both" it shows variant B next to A (sibling run)

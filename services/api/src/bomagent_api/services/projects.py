@@ -261,10 +261,15 @@ async def delete_file(
     Sample projects are read-only."""
     async with tenant_transaction(engine) as conn:
         refuse_sample_upload(await get_project(conn, project_id))
+        missing = ProblemError(404, "Not Found", "file not found", slug="not-found")
+        owner = await repo.file_revision(conn, project_id, file_id)
+        if owner is None or (revision_id is not None and owner != revision_id):
+            raise missing
+        # revision before file, as uploads lock them: no deadlock with a replacing upload
+        await revisions.lock_writable(conn, project_id, owner)
         row = await repo.lock_file(conn, project_id, file_id)
-        if row is None or (revision_id is not None and row.revision_id != revision_id):
-            raise ProblemError(404, "Not Found", "file not found", slug="not-found")
-        await revisions.lock_writable(conn, project_id, row.revision_id)
+        if row is None or row.revision_id != owner:
+            raise missing
         await repo.delete_file(conn, file_id)
         await repo.delete_queued_outbox_of_file(conn, file_id)
         shared = await revisions_repo.object_in_use(conn, row.object_key)

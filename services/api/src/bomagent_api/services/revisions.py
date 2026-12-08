@@ -102,7 +102,13 @@ async def _create_next(
         )
     latest = await repo.latest(conn, project_id)
     seq = (latest["seq"] if latest else 0) + 1
-    chosen = label or f"v{seq}"
+    if label is None:
+        # the default "v<seq>", or the next free number when a renamed version took it
+        n = seq
+        while await repo.label_taken(conn, project_id, f"v{n}", other_than=None):
+            n += 1
+        label = f"v{n}"
+    chosen = label
     if await repo.label_taken(conn, project_id, chosen, other_than=None):
         raise ProblemError(409, "Conflict", f"label {chosen} is taken", slug="label-taken")
     rid = uuid.uuid4()

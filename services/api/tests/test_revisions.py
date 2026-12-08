@@ -326,3 +326,42 @@ async def test_revisions_are_invisible_to_other_organisations(env):
     bob_pid = await env.project(bob)
     stolen = await env.run(bob, bob_pid, revision_id=v1["id"])
     assert stolen.status_code == 404
+
+
+async def test_a_late_ingest_failure_never_unreadies_a_frozen_revision(env):
+    """A redelivered or late ingest message for a frozen revision must not overwrite the verdict
+    the run relied on (the revision would never be runnable again)."""
+    from bomagent_common.messaging import Message
+    from bomagent_common.tenancy import TenantContext, tenant_scope
+    from bomagent_ingest.handler import IngestWorker
+    from bomagent_ingest.scanner import ScanRejectedError
+
+    class Broken:
+        async def scan(self, name: str, data: bytes):
+            raise ScanRejectedError("scanner down")
+
+    h = await env.org("acme")
+    pid = await env.project(h)
+    run = await env.run(h, pid)
+    assert run.status_code == 202
+    v1 = run.json()["revision_id"]
+    ctx = TenantContext(tenant_id=uuid.UUID(h["X-Org-Id"]), actor_id="u")
+    with tenant_scope(ctx):
+        late = Message.create("file.uploaded", ctx, {"project_id": pid, "revision_id": v1})
+        await IngestWorker(env.engine, env.store, scanner=Broken()).handle(late)
+    (frozen,) = await env.revisions(h, pid)
+    assert (frozen["status"], frozen["ready"]) == ("frozen", True)
+    assert (await env.run(h, pid, revision_id=v1)).status_code == 202
+
+
+async def test_a_renamed_label_never_blocks_the_next_version(env):
+    h = await env.org("acme")
+    pid = await env.project(h)
+    (v1,) = await env.revisions(h, pid)
+    url = f"/v1/projects/{pid}/revisions/{v1['id']}"
+    assert (await env.client.patch(url, headers=h, json={"label": "v2"})).status_code == 200
+    assert (await env.run(h, pid)).status_code == 202
+    resp = await env.upload(h, f"/v1/projects/{pid}/files", "extra.kicad_sch", b"x")
+    assert resp.status_code == 201, resp.text
+    labels = sorted(r["label"] for r in await env.revisions(h, pid))
+    assert labels == ["v2", "v3"]
