@@ -1,0 +1,166 @@
+"""Startup security posture line (T-02): derived from what the app built, never a secret."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from structlog.testing import capture_logs
+
+from bomagent_agents.fake_responder import heuristic_responder
+from bomagent_allinone.app import Settings, create_app
+from bomagent_allinone.posture import log_security_posture, security_posture
+from bomagent_common.messaging import InMemoryQueue
+from bomagent_common.storage import InMemoryObjectStore
+from bomagent_llm.chat import FakeChat, GatewayChat
+from bomagent_llm.embeddings import GatewayEmbeddings, HashingEmbeddings
+
+SECRET = "s3cr3t-pw-do-not-leak"
+
+
+class ClamdScanner:  # stands in for bomagent_ingest.scanner.ClamdScanner (matched by name)
+    pass
+
+
+class EicarScanner:
+    pass
+
+
+class PostgresQueue:
+    pass
+
+
+class S3ObjectStore:
+    pass
+
+
+class OddStore:
+    pass
+
+
+def _state(**kw: Any) -> SimpleNamespace:
+    base: dict[str, Any] = {
+        "store": InMemoryObjectStore(),
+        "queues": {"runs": InMemoryQueue("runs")},
+        "chat": FakeChat(heuristic_responder),
+        "embedder": HashingEmbeddings(),
+        "scanner": EicarScanner(),
+    }
+    return SimpleNamespace(**(base | kw))
+
+
+def _settings(**kw: Any) -> Settings:
+    base: dict[str, Any] = {"environment": "local", "auth_mode": "local"}
+    return Settings(**(base | kw))
+
+
+def test_posture_reports_demo_settings_in_local():
+    p = security_posture(_settings(), _state())
+    assert p == {
+        "environment": "local",
+        "auth_mode": "local",
+        "object_store": "memory",
+        "queue": "memory",
+        "llm": "fake",
+        "embeddings": "hashing",
+        "malware_scanner": "eicar-only",
+        "audit_anchors": "none",
+        "client_ip_header": False,
+        "mfa_enforced": False,
+    }
+
+
+def test_posture_reports_hardened_settings():
+    state = _state(
+        store=S3ObjectStore(),
+        chat=GatewayChat("https://gw.example.eu", "k"),
+        embedder=GatewayEmbeddings("https://gw.example.eu", "k", "m"),
+        scanner=ClamdScanner(),
+    )
+    s = _settings(
+        environment="prod",
+        client_ip_header="X-Forwarded-For",
+        mfa_enforced=True,
+        audit_anchor_dir="/anchors",
+        audit_anchor_bucket="b",
+    )
+    p = security_posture(s, state)
+    assert (p["object_store"], p["llm"], p["embeddings"], p["malware_scanner"]) == (
+        "s3",
+        "gateway",
+        "gateway",
+        "clamd",
+    )
+    assert (p["audit_anchors"], p["client_ip_header"], p["mfa_enforced"]) == ("s3", True, True)
+    assert (
+        security_posture(s.model_copy(update={"audit_anchor_bucket": None}), state)["audit_anchors"]
+        == "file"
+    )
+
+
+def test_unknown_classes_yield_their_lowercase_name():
+    p = security_posture(_settings(), _state(store=OddStore(), scanner=OddStore()))
+    assert p["object_store"] == "oddstore"
+    assert p["malware_scanner"] == "oddstore"
+
+
+def test_posture_flags_weak_settings_as_warning_outside_local():
+    weak = security_posture(_settings(environment="test"), _state())
+    with capture_logs() as logs:
+        log_security_posture(weak)
+    assert [(e["event"], e["log_level"]) for e in logs] == [("security_posture", "warning")]
+
+    strong = security_posture(
+        _settings(
+            environment="prod",
+            client_ip_header="X-Forwarded-For",
+            audit_anchor_dir="/anchors",
+        ),
+        _state(
+            store=S3ObjectStore(),
+            queues={"runs": PostgresQueue()},
+            chat=GatewayChat("https://gw.example.eu", "k"),
+            embedder=GatewayEmbeddings("https://gw.example.eu", "k", "m"),
+            scanner=ClamdScanner(),
+        ),
+    )
+    with capture_logs() as logs:
+        log_security_posture(strong)
+    assert [(e["event"], e["log_level"]) for e in logs] == [("security_posture", "info")]
+
+
+def test_posture_never_contains_secret_values():
+    s = _settings(
+        database_url=f"postgresql+psycopg://app:{SECRET}@db:5432/x",
+        llm_gateway_key=SECRET,
+        client_ip_header="X-Real-IP",
+    )
+    p = security_posture(s, _state())
+    with capture_logs() as logs:
+        log_security_posture(p)
+    assert SECRET not in repr(p)
+    assert SECRET not in repr(logs)
+    assert all(isinstance(v, str | bool) for v in p.values())
+
+
+@pytest.mark.integration
+async def test_readyz_includes_posture(app_engine, platform_engine):
+    app = create_app(
+        _settings(supabase_url="https://abcdefghijklmnop.supabase.co", start_workers=False),
+        engine=app_engine,
+        platform_engine=platform_engine,
+        store=InMemoryObjectStore(),
+    )
+    with capture_logs() as logs:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c,
+        ):
+            body = (await c.get("/readyz")).json()
+    assert body["posture"]["environment"] == "local"
+    assert body["posture"]["object_store"] == "memory"
+    assert body["posture"]["queue"] == "postgres"
+    assert body["llm"] == "fake"
+    assert [e for e in logs if e["event"] == "security_posture"]
