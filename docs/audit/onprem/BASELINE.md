@@ -1,0 +1,48 @@
+# Baseline before the on-prem night run
+
+Revision: `origin/main` at `7bc1b12` (2026-12-08), integration branch `audit/onprem-2026-12-09` cut from it.
+Run: 2026-12-08 22:12-22:18 CET on the owner's Mac (macOS 26, Apple silicon), Python 3.13.13 (uv), Node 25.9.0,
+pnpm 10.28.0. Database: a throwaway PostgreSQL **17.11** + pgvector 0.8.7 on `localhost:54329`
+(`BOMAGENT_TEST_DATABASE_URL`), because Docker images do not fit the free disk (~2 GB); CI uses pg16 via
+Testcontainers. Script: every check below, one log each (kept in the session scratchpad, not committed).
+
+| Check | Command | Result | Note |
+|---|---|---|---|
+| ruff lint | `uv run ruff check .` | green | |
+| ruff format | `uv run ruff format --check .` | green | |
+| mypy --strict | `uv run mypy -p ... (16 packages)` | **red on macOS**, green with `--platform linux` | 3 `unreachable` errors in `bomagent_cad/sandbox.py:109`, `_sandbox_child.py:29,43` (Linux-only branches); CI runs on Linux. Comparison uses `--platform linux`: "Success: no issues found in 175 source files" |
+| import-linter | `uv run lint-imports` | green | |
+| biome | `pnpm run lint` | green | |
+| package lint | `pnpm -r --if-present run lint` | green | |
+| tsc | `pnpm -r --if-present run typecheck` | green | |
+| pytest (unit + integration + isolation, with coverage) | `uv run pytest -m 'not smoke and not e2e' --cov` | **14 failed**, 1290 passed, 16 skipped, 7 deselected; total coverage 93 % | all 14 failures are environment-specific, see below |
+| isolation suite | `uv run pytest -m isolation` | green: 50 passed | DB-level suite, runs against the local pg17 |
+| vitest | `pnpm -r --if-present run test` | green: web 231, api-client 6, infra 36 | |
+| gitleaks (history) | `gitleaks git --redact .` | **2 findings**, both false positives | 440 commits; see below |
+
+## Pre-existing red, classified
+
+1. `services/ingest-worker/tests/test_scanner.py::test_clamd_unix_socket`: `OSError: AF_UNIX path too long`. macOS limits
+   socket paths to 104 bytes and the pytest temp path is longer. Environment, not code.
+2. `services/kb-indexer/tests/test_extract_sandbox.py::test_memory_limit_is_an_extraction_error`: "DID NOT RAISE".
+   macOS does not enforce `RLIMIT_AS`, so the memory limit of the extraction sandbox never trips. Environment, but
+   it also means the sandbox's memory bound is Linux-only (relevant for on-prem: the product must run on Linux hosts).
+3. 12 tests in `tests/tools/test_pilot_llm_key.py` and `tests/tools/test_pilot_llm_setup.py`: the scripts resolved
+   the **real** `flyctl` installed on this machine (`/opt/homebrew/bin/fly`) instead of the test shims (stderr shows
+   real flyctl messages such as "no access token available"). On CI no real `fly` exists, so the shims win. This is
+   an environment effect, but also a **test-hermeticity risk**: on a developer machine that is logged in to Fly, these
+   tests would call the real CLI. Recorded as finding ONP-D-08 in `02_AUDIT_EN.md`.
+
+## gitleaks findings (both false positives, pre-existing)
+
+| Rule | File:line | Commit | Why false positive |
+|---|---|---|---|
+| generic-api-key | `services/api/src/bomagent_api/services/projects.py:330` | `47fe80b6` (2026-12-08) | the match is a variable name next to `object_key` (an object-store key), not a credential |
+| generic-api-key | `services/api/tests/conftest.py:25` (file no longer exists) | `b63d54a6` (2026-11-10) | a test constant starting with `test` |
+
+Comparison rule for the night: **no new gitleaks finding** (fingerprints other than these two), no new failing test
+outside the 14 above, all other checks stay green.
+
+## Final verification (end of night)
+
+Filled in at the end of the run: same commands on the integration branch, table check | baseline | now.

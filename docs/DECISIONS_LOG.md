@@ -172,3 +172,19 @@ Assumptions made without consultation (the human was unavailable). Format: date 
   rows. "Rerun on the latest version" (ADR §5) is a follow-up: a rerun always uses the
   original version.
 - **Assumption:** the storage quota counts each stored object once, however many versions share it.
+
+## On-prem audit 2026-12-09 (night run, owner asleep)
+
+Source: `docs/audit/onprem/01_QUESTIONS_AND_ASSUMPTIONS.md` (questions Q1-Q20 with basis, confidence and impact).
+
+| Date | Question | Decision | Rationale | Needs acceptance |
+|---|---|---|---|---|
+| 2026-12-09 | Deployment model after the change of direction | On-premise at the customer is the primary model (ADR-0022, Proposed); AWS and Fly + Supabase stay as secondary hosted tiers, nothing deleted | brief of 2026-12-08; ADR-0017/0018 are still Proposed | yes |
+| 2026-12-09 | Tenancy in an on-prem install (Q1) | One install = one customer; tenancy code, forced RLS and the isolation suite stay unchanged; self-service org creation, onboarding per-IP limits and plan quotas become configuration switches | defence in depth at near-zero cost; hosted tiers and the thesis still need pooled tenancy | yes |
+| 2026-12-09 | Install platform (Q2) | Docker Compose on one Linux host first, Helm chart second, same images and configuration contract | mid-size manufacturers rarely run Kubernetes for departmental tools | yes |
+| 2026-12-09 | LLM serving on-prem (Q3) | One OpenAI-compatible endpoint: vLLM (GPU) or Ollama, optionally behind LiteLLM; `eu_guard` gains a `local-only` egress mode; only Apache-2.0/MIT weights recommended; local 1024-dim embeddings | air-gapped installs; licence clarity for redistribution | yes |
+| 2026-12-09 | Identity on-prem (Q4) | The customer's OIDC IdP (Entra ID, AD FS, Keycloak...) via the generic OIDC settings; optional bundled Keycloak profile; MFA at the IdP checked through `amr`/`acr`; break-glass admin via host CLI; SCIM later | ADR-0005 already depends only on OIDC | yes |
+| 2026-12-09 | Air-gapped distribution (Q5) | Signed offline bundle (OCI archives, SBOM, cosign signatures, checksums); offline licence file; telemetry off by default, no outbound call unless configured | CRA secure-by-default; customer security reviews | yes |
+| 2026-12-09 | Object storage and queue on-prem (Q16, Q17) | S3-compatible interface kept, plus a filesystem object store for single-host installs; PostgreSQL queue backend as the default; MinIO not bundled (AGPL) | fewest services for the customer to run | yes |
+| 2026-12-09 | Thesis vs on-prem (Q14) | The experiment runs through the CLI with a frozen experiment profile; on-prem tasks do not change variant code or experiment defaults; a test pins the experiment configuration | R10 repeatability | no |
+| 2026-12-09 | Night-run tooling | Tests use a throwaway local Postgres 17 + pgvector instead of Testcontainers (disk space on the owner's machine); CI keeps pg16 via Testcontainers | about 2 GB of free disk; pg17 vs pg16 differences are noted in `docs/audit/onprem/BASELINE.md` | no |
