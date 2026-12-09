@@ -4,6 +4,34 @@
 
 _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MASTER_PROMPT.md` §5)._
 
+## 2026-12-09 - on-prem night run (audit + first fixes, branch `audit/onprem-2026-12-09`)
+
+- Audit of the repository against the new direction (installs at European manufacturers, some
+  air-gapped): `docs/audit/onprem/` (report, Polish summary, tasks, checklist, progress, baseline).
+  Proposed ADRs 0022-0025 (on-prem as the primary model, customer OIDC, local LLM and egress
+  policy, air-gapped distribution); no existing ADR changed. Assumptions and `docs(spec)` drift
+  proposals wait for the owner in `docs/DECISIONS_LOG.md`.
+- Thesis protection: `packages/py/cli/tests/test_experiment_frozen.py` pins prompts, rule packs,
+  configs, catalogue entries, datasheets and designs of the frozen experiment.
+- Install path: secrets from files (`BOMAGENT_X_FILE`) and known default secrets refused outside
+  local/test; the all-in-one image defaults to `prod` and logs its security posture; file object
+  store (`BOMAGENT_OBJECT_STORE_DIR`); egress policy `eu` / `local-only`; internal CA bundle
+  (`BOMAGENT_CA_BUNDLE`, append by default); audit IP mode; generic OIDC sign-in in the SPA and
+  the all-in-one (with CSP and security headers); maintenance sweeps on one replica (advisory
+  lock); on-prem switches (organisation creation, API key lifetime cap, upload limit).
+- Customer IT: `deploy/onprem/` compose bundle (hardened, secrets from files, local models),
+  `bomagent-ops bundle` (redacted support bundle) and `bomagent-ops airgap-check --strict`,
+  runbooks in `docs/platform/runbooks/onprem/`, `SECURITY.md` with CRA reporting duties.
+- Product: export column selection and an "About" sheet stating AI assistance in XLSX;
+  `GET /v1/runs/{id}/evidence` (provenance of every BOM value, audited); keyboard navigation in
+  BOM review; German UI (machine-drafted, pending native review).
+- Tests and tooling: HTTP-level cross-tenant isolation suite over every route; committed OpenAPI
+  contract checked for freshness; hermetic `tests/tools` fly shims; reviewed gitleaks false
+  positives allowlisted.
+- Not done / not verified: nothing was deployed; `docker compose config` and the images were not
+  run (no Docker on the build machine); open follow-ups are listed in
+  `docs/audit/onprem/MORNING_SUMMARY_PL.md` and `PROGRESS.md`.
+
 ## 2026-12-08 - design versions (ADR-0021)
 
 - A project's design files now come in versions (`projects.revisions`, migration 0017): `v1`,

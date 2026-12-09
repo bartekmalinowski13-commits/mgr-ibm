@@ -46,3 +46,24 @@ outside the 14 above, all other checks stay green.
 ## Final verification (end of night)
 
 Filled in at the end of the run: same commands on the integration branch, table check | baseline | now.
+
+Run 2026-12-09 03:08-03:16 CET, same machine, same database, same script. Python checks on `5efe73a` (all tasks except
+T-28, which only touches `apps/web`); biome, tsc and vitest re-run on `3a512ea` after merging T-28.
+
+| Check | Baseline (`7bc1b12`) | Now (integration) |
+|---|---|---|
+| ruff lint / format | green / green | green / green |
+| mypy `--platform linux` | green, 175 files | green, 179 files |
+| import-linter | green (4 contracts) | green (4 contracts) |
+| biome | green (1 warning, 1 info) | green (same 1 warning, 1 info) |
+| package lint, tsc | green | green |
+| pytest (all, coverage) | 14 failed, 1290 passed, 16 skipped; 93 % | **2 failed**, 1675 passed, 19 skipped; 93 % (12963 statements) |
+| isolation suite | 50 passed | 157 passed, 3 skipped (HTTP-level suite added) |
+| vitest | web 231, api-client 6, infra 36 | web 265, api-client 6, infra 36 |
+| gitleaks (history) | 2 findings (false positives) | no leaks (501 commits; reviewed false positives in `.gitleaksignore`) |
+| thesis pin test | n/a (added tonight) | green; `expected-hashes.json` changed only inside Task 1 (`717a9e2`, `301a8dd`) |
+
+The 2 remaining failures are baseline items 1 and 2 (macOS socket path length, macOS does not enforce
+`RLIMIT_AS`). The 12 `tests/tools` failures of item 3 are fixed by T-19. No new failing test, coverage unchanged.
+`git diff origin/main --stat -- docs/adr docs/platform`: only additions (ADR 0022-0025 + index rows, an additive
+section 6 in `runbooks/local-models.md`, the scope note in `runbooks/README.md`, new `runbooks/onprem/*`).

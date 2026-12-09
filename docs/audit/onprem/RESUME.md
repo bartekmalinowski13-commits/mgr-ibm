@@ -20,9 +20,9 @@ Brief: the owner's prompt (Polish), kept outside the repo. Rules: `CLAUDE.md` + 
 | 1 Questions and assumptions | done | `01_QUESTIONS_AND_ASSUMPTIONS.md`, rows in `docs/DECISIONS_LOG.md` |
 | 2 Audit | done | `evidence/*.md`, `02_AUDIT_EN.md`, `02_AUDIT_PL_SUMMARY.md`, ADR drafts 0022-0025 |
 | 3 Tasks, checklist, plan | done | `03_TASKS.md`, `04_VERIFICATION_CHECKLIST.md`, `docs/plans/2026-12-09-onprem-night-run.md`, `ORCHESTRATOR_PROMPT.md` |
-| 4 Execution | in progress | `PROGRESS.md` (per-task status, merge commits, evidence) |
-| Final verification, push, draft PR | todo | `BASELINE.md` (comparison section) |
-| Morning summary (PL) | todo | `MORNING_SUMMARY_PL.md` |
+| 4 Execution | done (24/24 merged) | `PROGRESS.md` (per-task status, merge commits, evidence) |
+| Final verification, push, draft PR | done | `BASELINE.md` (comparison section) |
+| Morning summary (PL) | done | `MORNING_SUMMARY_PL.md` |
 
 ## Decisions taken at the start (owner was asked, did not object, said "install and go")
 
