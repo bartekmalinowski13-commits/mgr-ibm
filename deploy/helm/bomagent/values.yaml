@@ -1,0 +1,178 @@
+# BOM Agent Helm chart: one replica of each workload (web, worker), PostgreSQL outside the chart.
+# Nothing here is a secret: every secret comes from an EXISTING Kubernetes Secret (existingSecret)
+# and is mounted as files under /run/secrets (the BOMAGENT_*_FILE settings). The chart never
+# creates a Secret and carries no default password. See README.md.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Name of an existing Secret in the release namespace (required). It holds the keys listed in
+# secretKeys below (one file each). Create it with kubectl or your secret manager.
+existingSecret: ""
+
+# Key names inside existingSecret (same names as the files of deploy/onprem/secrets).
+secretKeys:
+  appDatabaseUrl: app_database_url
+  platformDatabaseUrl: platform_database_url
+  llmGatewayKey: llm_gateway_key
+  adminDatabaseUrl: admin_database_url
+  migratorDatabaseUrl: migrator_database_url
+  migratorPassword: migrator_password
+  appPassword: app_password
+  platformPassword: platform_password
+
+image:
+  # The all-in-one image built by CI (deploy/docker/allinone.Dockerfile). Retag your registry copy
+  # or set repository. Pin by digest at release (image.digest overrides tag).
+  repository: bomagent-allinone
+  tag: "0.1.0"
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Application settings (non-secret). Required values are marked; the chart fails to render
+# without them instead of guessing (same rule as the compose bundle).
+config:
+  oidc:
+    issuer: "" # required
+    clientId: "" # required
+    redirectUri: "" # required
+    jwksUrl: "" # required
+    audience: "" # required
+  llmGatewayUrl: "" # required: local model endpoint (Ollama/vLLM/own gateway)
+  embeddingModel: "" # required
+  auditIpMode: "" # required: full, truncated or off
+  egressAllowedHosts: "" # comma separated host allowlist for BOMAGENT_EGRESS_ALLOWED_HOSTS
+  cspConnectSrc: ""
+  clientIpHeader: X-Real-IP # set by your ingress controller, never by the client
+  allowOrganizationCreation: false
+  apiKeyMaxDays: 365
+  researchMode: false
+  # Empty: the chart deploys its own ClamAV (clamav.enabled) and uses its Service.
+  clamdAddr: ""
+  filesBucket: bomagent-files
+  # Local model(s) switched on in the catalogue (local-only egress refuses hosted models).
+  catalogEnable:
+    - ollama-qwen3-8b
+  # Customer CA for a private IdP/model certificate: an existing ConfigMap with the PEM file.
+  caBundle:
+    existingConfigMap: ""
+    key: ca.pem
+    mode: append # or replace (trust only this CA)
+
+web:
+  replicas: 1
+  port: 8000
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "2", memory: 2Gi }
+  nodeSelector: {}
+  tolerations: []
+  service:
+    type: ClusterIP
+    port: 8000
+
+worker:
+  replicas: 1
+  resources: # parses customer design files in the resource-limited sandbox
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { cpu: "4", memory: 6Gi }
+  nodeSelector: {}
+  tolerations: []
+
+# Runs before every install/upgrade (Helm hook): creates the database roles and applies migrations.
+migrate:
+  database: bomagent
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 500m, memory: 512Mi }
+
+clamav:
+  enabled: true # malware scanning of uploads is required: the worker fails closed without it
+  image:
+    repository: clamav/clamav
+    tag: "1.4.3" # pin by digest at release
+    pullPolicy: IfNotPresent
+  port: 3310
+  # true in an air gap: freshclam cannot reach the internet (copy the signatures in)
+  noFreshclamd: false
+  # Non-root user of the upstream image (clamav, uid 100). UNVERIFIED on a cluster: set
+  # readOnlyRootFilesystem to false if the image needs to write outside the mounted volumes.
+  runAsUser: 100
+  runAsGroup: 101
+  readOnlyRootFilesystem: true
+  resources:
+    requests: { cpu: 200m, memory: 1Gi }
+    limits: { cpu: "2", memory: 4Gi }
+  nodeSelector: {}
+  tolerations: []
+
+persistence:
+  # Customer design files (tenant prefixed). Back up with the database. web and worker share it:
+  # ReadWriteOnce works because the chart schedules the worker on the web pod's node; use
+  # ReadWriteMany (and set podAffinity off) when the storage class supports it.
+  objects:
+    size: 20Gi
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    existingClaim: ""
+    coLocateWorker: true
+  # Daily audit-chain anchors: keep a copy off the cluster.
+  anchors:
+    size: 1Gi
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    existingClaim: ""
+
+# Pods run as the unprivileged application user of the image (10001) with a read-only root
+# filesystem; /tmp is an emptyDir. Do not weaken these without a security review.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  privileged: false
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  capabilities:
+    drop: ["ALL"]
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+# Default deny for every pod of the release. Egress is allowed only to: the cluster DNS, the
+# chart's own ClamAV, and the destinations you list (database, model endpoints, identity provider).
+# Each entry is {cidr: "10.0.0.0/24", port: 5432} or {podSelector/namespaceSelector: {...}, port: N}.
+# An empty list means no destination: a cluster-internal database in the same namespace needs
+# a podSelector entry; an external one a cidr.
+networkPolicy:
+  enabled: true
+  dns:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector:
+      matchLabels:
+        k8s-app: kube-dns
+  # Who may reach the web Service port (your ingress controller). Default: any pod of the cluster;
+  # narrow it to your ingress controller's namespace.
+  ingress:
+    from:
+      - namespaceSelector: {}
+  egress:
+    database: [] # PostgreSQL (5432)
+    llm: [] # local model endpoint(s) / gateway
+    idp: [] # identity provider (JWKS): 443
+    clamd: [] # only when config.clamdAddr points to a scanner outside the chart: its port
+    clamavUpdates: [] # ClamAV signature mirror/CDN (443); leave empty in an air gap (noFreshclamd)

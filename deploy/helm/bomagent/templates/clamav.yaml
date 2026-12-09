@@ -1,0 +1,103 @@
+{{- if .Values.clamav.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "bomagent.fullname" . }}-clamav
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clamav
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "bomagent.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: clamav
+  template:
+    metadata:
+      labels:
+        {{- include "bomagent.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: clamav
+    spec:
+      serviceAccountName: {{ include "bomagent.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.clamav.runAsUser }}
+        runAsGroup: {{ .Values.clamav.runAsGroup }}
+        fsGroup: {{ .Values.clamav.runAsGroup }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: clamav
+          image: "{{ .Values.clamav.image.repository }}:{{ .Values.clamav.image.tag }}"
+          imagePullPolicy: {{ .Values.clamav.image.pullPolicy }}
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: {{ .Values.clamav.readOnlyRootFilesystem }}
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: CLAMAV_NO_FRESHCLAMD
+              value: {{ .Values.clamav.noFreshclamd | quote }}
+          ports:
+            - name: clamd
+              containerPort: {{ .Values.clamav.port }}
+          volumeMounts:
+            - { name: db, mountPath: /var/lib/clamav }
+            - { name: run, mountPath: /run/clamav }
+            - { name: log, mountPath: /var/log/clamav }
+            - { name: tmp, mountPath: /tmp }
+          startupProbe:
+            exec: { command: ["clamdcheck.sh"] }
+            periodSeconds: 10
+            failureThreshold: 30
+          livenessProbe:
+            exec: { command: ["clamdcheck.sh"] }
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          readinessProbe:
+            exec: { command: ["clamdcheck.sh"] }
+            periodSeconds: 30
+            timeoutSeconds: 10
+          resources:
+            {{- toYaml .Values.clamav.resources | nindent 12 }}
+      volumes:
+        - name: db
+          emptyDir: {}
+        - name: run
+          emptyDir: { medium: Memory, sizeLimit: 16Mi }
+        - name: log
+          emptyDir: { sizeLimit: 64Mi }
+        - name: tmp
+          emptyDir: { sizeLimit: 256Mi }
+      {{- with .Values.clamav.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.clamav.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "bomagent.fullname" . }}-clamav
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clamav
+spec:
+  type: ClusterIP
+  ports:
+    - name: clamd
+      port: {{ .Values.clamav.port }}
+      targetPort: clamd
+  selector:
+    {{- include "bomagent.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: clamav
+{{- end }}

@@ -1,0 +1,10 @@
+BOM Agent {{ .Chart.AppVersion }} installed as "{{ .Release.Name }}" (one replica of web and worker).
+
+Web service: {{ include "bomagent.fullname" . }}-web:{{ .Values.web.service.port }} (ClusterIP). Expose it with your own
+ingress controller (TLS there) and let it set {{ .Values.config.clientIpHeader }}.
+
+Secrets are read from the existing Secret "{{ .Values.existingSecret }}". The chart did not create one.
+{{- if .Values.networkPolicy.enabled }}
+Egress is denied except DNS, the chart's ClamAV and the destinations in networkPolicy.egress
+(database, llm, idp). Pods cannot start working until those are set for your cluster.
+{{- end }}

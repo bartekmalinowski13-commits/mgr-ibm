@@ -1,0 +1,109 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "bomagent.fullname" . }}-web
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  replicas: {{ .Values.web.replicas }}
+  strategy:
+    type: Recreate # the object store and anchor volumes are ReadWriteOnce by default
+  selector:
+    matchLabels:
+      {{- include "bomagent.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      labels:
+        {{- include "bomagent.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: web
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "bomagent.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: web
+          image: {{ include "bomagent.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.web.port }}
+          env:
+            {{- include "bomagent.appEnv" . | nindent 12 }}
+            - name: BOMAGENT_ROLE
+              value: web
+            - name: BOMAGENT_PORT
+              value: {{ .Values.web.port | quote }}
+            - name: BOMAGENT_AUDIT_ANCHOR_DIR
+              value: /var/lib/bomagent/anchors
+          volumeMounts:
+            {{- include "bomagent.commonMounts" . | nindent 12 }}
+            - { name: objects, mountPath: /var/lib/bomagent/objects }
+            - { name: anchors, mountPath: /var/lib/bomagent/anchors }
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 6
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+      volumes:
+        {{- include "bomagent.commonVolumes" . | nindent 8 }}
+        - name: objects
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-objects" (include "bomagent.fullname" .)) .Values.persistence.objects.existingClaim }}
+        - name: anchors
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-anchors" (include "bomagent.fullname" .)) .Values.persistence.anchors.existingClaim }}
+        {{- include "bomagent.secretVolume" (dict "root" . "keys" (list "appDatabaseUrl" "platformDatabaseUrl" "llmGatewayKey")) | nindent 8 }}
+      {{- with .Values.web.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.web.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "bomagent.fullname" . }}-web
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  type: {{ .Values.web.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.web.service.port }}
+      targetPort: http
+  selector:
+    {{- include "bomagent.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: web
