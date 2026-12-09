@@ -350,27 +350,33 @@ name = "bomagent-cli"
 version = "0.1.0"
 source = { editable = "packages/py/cli" }
 dependencies = [
+    { name = "alembic" },
     { name = "bomagent-agents" },
     { name = "bomagent-bom-core" },
     { name = "bomagent-cad-parsers" },
+    { name = "bomagent-db-migrations" },
     { name = "bomagent-eval" },
     { name = "bomagent-kb" },
     { name = "bomagent-llm" },
     { name = "bomagent-platform-common" },
     { name = "bomagent-rules" },
+    { name = "sqlalchemy" },
     { name = "typer" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "alembic", specifier = ">=1.14" },
     { name = "bomagent-agents", editable = "packages/py/agents" },
     { name = "bomagent-bom-core", editable = "packages/py/bom-core" },
     { name = "bomagent-cad-parsers", editable = "packages/py/cad-parsers" },
+    { name = "bomagent-db-migrations", editable = "packages/py/db-migrations" },
     { name = "bomagent-eval", editable = "packages/py/eval" },
     { name = "bomagent-kb", editable = "packages/py/kb" },
     { name = "bomagent-llm", editable = "packages/py/llm" },
     { name = "bomagent-platform-common", editable = "packages/py/platform-common" },
     { name = "bomagent-rules", editable = "packages/py/rules" },
+    { name = "sqlalchemy", specifier = ">=2.0.36" },
     { name = "typer", specifier = ">=0.15" },
 ]
 
