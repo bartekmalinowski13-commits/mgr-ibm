@@ -105,6 +105,13 @@ def test_every_app_service_is_hardened() -> None:
         assert {"max-size", "max-file"} <= set(logging.get("options", {})), name
 
 
+def test_log_rotation_options_are_pinned() -> None:
+    assert COMPOSE["x-logging"] == {
+        "driver": "json-file",
+        "options": {"max-size": "10m", "max-file": "5"},
+    }
+
+
 def test_secrets_come_from_files() -> None:
     declared = set(COMPOSE["secrets"])
     for secret in COMPOSE["secrets"].values():

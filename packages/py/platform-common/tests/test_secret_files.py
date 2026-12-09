@@ -154,3 +154,20 @@ def test_error_message_never_contains_the_secret(monkeypatch):
         message = str(info.value) + repr(info.value)
         assert "sk-local-only" not in message
         assert "changeme" not in message
+
+
+def test_loaded_secret_file_values_are_registered_for_scrubbing(tmp_path, monkeypatch):
+    from pydantic_settings import BaseSettings
+
+    from bomagent_common.logging import scrub_text
+    from bomagent_common.secret_files import SecretFileSettingsSource
+
+    class _S(BaseSettings):
+        model_config = {"env_prefix": "BOMAGENT_"}
+        db_password: str = ""
+
+    f = tmp_path / "pw"
+    f.write_text("very-long-file-secret\n")
+    monkeypatch.setenv("BOMAGENT_DB_PASSWORD_FILE", str(f))
+    SecretFileSettingsSource(_S)()
+    assert "very-long-file-secret" not in scrub_text("oops very-long-file-secret")
