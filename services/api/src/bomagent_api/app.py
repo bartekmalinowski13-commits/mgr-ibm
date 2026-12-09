@@ -410,6 +410,19 @@ def enforce_egress_policy(settings: Settings, catalog: Catalog, *, own_store: bo
         )
 
 
+def check_auth_config(settings: Settings) -> None:
+    """Fail fast when the sign-in settings cannot work (also run by ``bomagent-ops check``)."""
+    local = settings.environment in {"local", "test"}
+    if settings.auth_mode == "local" and not local:
+        raise RuntimeError("the local mock IdP is allowed only in local/test environments")
+    if (
+        settings.auth_mode == "oidc"
+        and not local
+        and not (settings.oidc_issuer and settings.oidc_jwks_url)
+    ):
+        raise RuntimeError("BOMAGENT_OIDC_ISSUER and BOMAGENT_OIDC_JWKS_URL are required")
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -423,14 +436,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings()
     local = settings.environment in {"local", "test"}
-    if settings.auth_mode == "local" and not local:
-        raise RuntimeError("the local mock IdP is allowed only in local/test environments")
-    if (
-        settings.auth_mode == "oidc"
-        and not local
-        and not (settings.oidc_issuer and settings.oidc_jwks_url)
-    ):
-        raise RuntimeError("BOMAGENT_OIDC_ISSUER and BOMAGENT_OIDC_JWKS_URL are required")
+    check_auth_config(settings)
     catalog = load_catalog()
     enforce_egress_policy(settings, catalog, own_store=store is None)  # before anything connects
     engine, platform_engine = _engines(settings, engine, platform_engine)

@@ -38,6 +38,29 @@ sqs), S3 without an endpoint and without `BOMAGENT_OBJECT_STORE_DIR`, an audit-a
 without an endpoint; `BOMAGENT_AWS_ENDPOINT_URL` (private) overrides them. `--strict` exits 1
 when any row is `public`. Only `scheme://host[:port]` is printed, never credentials or paths.
 
+### Install validator (`bomagent-ops check`)
+Checks an install from inside the container without starting the app; one line per check,
+`OK|FAIL|SKIP  <check>  <reason>`, exit 1 on any `FAIL` (`SKIP` is not a failure). `/readyz` is
+unchanged (unauthenticated, no component detail). Reasons are exception types and fixed words;
+every secret the environment holds (`*_FILE` contents, URL passwords) is also masked.
+- `settings`: the all-in-one `Settings` class loads with the current environment, `*_FILE`
+  secrets included, which also runs its validators (well-known default secrets outside
+  local/test, OIDC issuer, https rules). The class is imported by name (the CLI sits below the
+  services in the import layers); if the services are not installed the check and everything
+  that needs it is `SKIP`.
+- `auth-config` / `egress-policy`: the functions `create_app` runs at start-up
+  (`bomagent_api.app.check_auth_config`, `egress_problems`).
+- `llm-endpoints`: under `local-only`, the gateway host and every enabled catalogue model must be
+  inside the network (`eu_guard.check_local_only`; DNS is not resolved, no request is sent);
+  `SKIP` under `eu`.
+- `database`: connects with the app role (`BOMAGENT_DATABASE_URL` or its parts); `migrations`:
+  revision equals the alembic head. The app role cannot read `public.alembic_version`, so
+  without `BOMAGENT_MIGRATOR_DATABASE_URL` this is `SKIP`.
+- `object-store`: filesystem store (`BOMAGENT_OBJECT_STORE_DIR`) gets a probe object written,
+  read and deleted; S3 and the in-memory store are `SKIP`.
+- `clamd`: `PING` must return `PONG` (`BOMAGENT_MALWARE_SCAN_CLAMD_ADDR`, `tcp://host[:port]` or
+  `unix:///path`, 5 s timeout); `SKIP` when not configured.
+
 Testing: `uv run pytest packages/py/cli`.
 
 ## Experiment (`bomagent experiment run CONFIG.yaml`)

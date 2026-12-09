@@ -18,6 +18,10 @@ does not contain the CLI). Use the same values as your `.env`.
    BOMAGENT_QUEUE_BACKEND=postgres BOMAGENT_OIDC_ISSUER=<issuer> BOMAGENT_LLM_GATEWAY_URL=<model url>
    uv run bomagent-ops airgap-check --strict` - a table `name destination status` (`private`/`public`/`unset`), exit 1 when any
    row is `public`.
+5a. Validate the install: `uv run bomagent-ops check` with the same environment as the application (a `*_FILE` secret works
+   too; set `BOMAGENT_MIGRATOR_DATABASE_URL` to verify the migration revision). One line per check
+   (`OK|FAIL|SKIP  <check>  <reason>`: settings, auth-config, egress-policy, llm-endpoints, database, migrations, object-store,
+   clamd), exit 1 on any `FAIL`; no secret appears and no request goes to a model.
 6. Support bundle: `uv run bomagent-ops bundle --out support.zip --url https://<host>` (add `--force` to overwrite; the platform
    database URL comes from `BOMAGENT_PLATFORM_DATABASE_URL`). It contains `versions.json`, `settings.json` (deny by default:
    only an allowlist of non-secret values; URLs reduced to `scheme://host[:port]`; everything else `<redacted>`),
@@ -33,5 +37,5 @@ does not contain the CLI). Use the same values as your `.env`.
 The bundle zip lists the four files and no `<redacted>` where you expect a mode or a port; `airgap-check --strict` exits 0.
 
 Verified by: `packages/py/cli/tests/test_ops_bundle.py` (bundle content, redaction, no leak of the connection string, no tenant
-data) and `packages/py/cli/tests/test_ops.py` (air-gap classification and exit code). Running them against a live install:
+data) and `packages/py/cli/tests/test_ops.py` (air-gap classification and exit code) and `packages/py/cli/tests/test_ops_check.py` (every `check` result, no secret in the output). Running them against a live install:
 not yet verified.

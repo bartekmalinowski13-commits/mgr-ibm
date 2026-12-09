@@ -10,29 +10,39 @@ bomagent-ops env                  BOMAGENT_* settings of this shell, secrets hid
 bomagent-ops queries [NAME]       read-only SQL for stuck outbox / dead queue messages
 bomagent-ops bundle --out ZIP     diagnostic bundle for a support ticket (no customer data)
 bomagent-ops airgap-check         every outbound destination: private / public / unset
+bomagent-ops check                validate an install: settings, database, store, clamd, egress
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import importlib
 import json
 import os
 import platform
 import re
+import socket
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
+from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import typer
+from pydantic import ValidationError
 from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.exc import ProgrammingError
 
 import bomagent_migrations
 from bomagent_common.config import ServiceSettings
-from bomagent_llm.eu_guard import is_private_endpoint
+from bomagent_common.storage import make_object_store
+from bomagent_llm.catalog import load_catalog
+from bomagent_llm.eu_guard import check_local_only, is_private_endpoint
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help="BOM Agent operator helpers")
 
@@ -443,6 +453,292 @@ def airgap_check(
     public = [label for label, status, _ in rows if status == "public"]
     if strict and public:
         typer.echo(f"public destinations: {', '.join(public)}", err=True)
+        raise typer.Exit(1)
+
+
+# ---------------------------------------------------------------- install validator (ONP-18)
+
+Status = Literal["OK", "FAIL", "SKIP"]
+_CLAMD_DEFAULT_PORT = 3310
+_CLAMD_ENV = "BOMAGENT_MALWARE_SCAN_CLAMD_ADDR"  # = bomagent_ingest.scanner.ENV_CLAMD_ADDR
+_MIGRATOR_ENV = "BOMAGENT_MIGRATOR_DATABASE_URL"
+_MIN_SECRET_LENGTH = 4  # shorter values would mangle ordinary words in a reason
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    status: Status
+    name: str
+    reason: str
+
+
+def _ok(name: str, reason: str) -> CheckResult:
+    return CheckResult("OK", name, reason)
+
+
+def _fail(name: str, reason: str) -> CheckResult:
+    return CheckResult("FAIL", name, reason)
+
+
+def _skip(name: str, reason: str) -> CheckResult:
+    return CheckResult("SKIP", name, reason)
+
+
+def _secret_values() -> set[str]:
+    """Values of secret-like ``BOMAGENT_*``/``AWS_*`` variables (and of their ``*_FILE`` files,
+    and the password part of URLs): whatever a reason line must never contain."""
+    found: set[str] = set()
+    for name, value in os.environ.items():
+        if not name.startswith(("BOMAGENT_", "AWS_")):
+            continue
+        candidates = []
+        if name.endswith("_FILE"):
+            with contextlib.suppress(OSError, UnicodeDecodeError):
+                candidates.append(Path(value).read_text(encoding="utf-8").strip())
+        elif any(marker in name for marker in _BUNDLE_SECRET_MARKERS):
+            candidates.append(value.strip())
+        for candidate in [*candidates, value]:
+            if "://" in candidate:
+                try:
+                    password = urlsplit(candidate).password
+                except ValueError:
+                    password = None
+                if password:
+                    found.add(password)
+        found.update(c for c in candidates if "://" not in c)
+    return {v for v in found if len(v) >= _MIN_SECRET_LENGTH}
+
+
+def _hide_secrets(text_: str) -> str:
+    """Defence in depth: a reason is built from exception types and fixed words, but any
+    secret the environment holds is masked before it reaches the terminal."""
+    for secret in sorted(_secret_values(), key=len, reverse=True):
+        text_ = text_.replace(secret, "<hidden>")
+    return text_
+
+
+def _load_settings_class() -> type[Any] | None:
+    """The settings class of the all-in-one image (else the API's), imported by name: the
+    CLI sits below the services in the import layers (they are optional here, and the check
+    is then reported as skipped rather than guessed)."""
+    for module in ("bomagent_allinone.app", "bomagent_api.app"):
+        try:
+            return importlib.import_module(module).Settings  # type: ignore[no-any-return]
+        except ImportError:
+            continue
+    return None
+
+
+def _app_module() -> Any | None:
+    try:
+        return importlib.import_module("bomagent_api.app")
+    except ImportError:
+        return None
+
+
+def _check_settings() -> tuple[CheckResult, Any | None]:
+    cls = _load_settings_class()
+    if cls is None:
+        return _skip("settings", "service settings are not installed in this environment"), None
+    try:
+        settings = cls()
+    except ValidationError as exc:
+        reasons = []
+        for err in exc.errors(include_input=False, include_url=False):
+            where = ".".join(str(part) for part in err["loc"])
+            reasons.append(f"{where}: {err['msg']}" if where else str(err["msg"]))
+        return _fail("settings", "; ".join(reasons) or "invalid settings"), None
+    except Exception as exc:
+        return _fail("settings", f"cannot load ({type(exc).__name__})"), None
+    return _ok("settings", f"loaded (environment {settings.environment})"), settings
+
+
+def _check_auth(settings: Any) -> CheckResult:
+    module = _app_module()
+    if module is None:
+        return _skip("auth-config", "API package not installed")
+    try:
+        module.check_auth_config(settings)
+    except RuntimeError as exc:
+        return _fail("auth-config", str(exc))
+    return _ok("auth-config", f"auth mode {settings.auth_mode}")
+
+
+def _check_egress(settings: Any) -> CheckResult:
+    module = _app_module()
+    if module is None:
+        return _skip("egress-policy", "API package not installed")
+    try:
+        problems = module.egress_problems(settings, load_catalog())
+    except Exception as exc:
+        return _fail("egress-policy", f"cannot evaluate ({type(exc).__name__})")
+    if problems:
+        return _fail("egress-policy", "; ".join(problems))
+    return _ok("egress-policy", f"policy {settings.egress_policy}")
+
+
+def _check_llm_endpoints(settings: Any) -> CheckResult:
+    if settings.egress_policy != "local-only":
+        return _skip("llm-endpoints", f"egress policy is {settings.egress_policy}")
+    catalog = load_catalog()
+    gateway = getattr(settings, "llm_gateway_url", None)
+    problems = check_local_only(catalog.models, {"llm_gateway_url": gateway}, settings.egress_hosts)
+    if problems:
+        return _fail("llm-endpoints", "; ".join(problems))
+    enabled = sum(1 for m in catalog.models if m.enabled)
+    where = "gateway private" if gateway else "no gateway configured"
+    return _ok("llm-endpoints", f"{where}; {enabled} enabled model(s), all local")
+
+
+def _check_database(settings: Any) -> list[CheckResult]:
+    url = settings.database_url
+    if not url:
+        return [
+            _fail("database", "BOMAGENT_DATABASE_URL (or host and password) is not set"),
+            _skip("migrations", "database not checked"),
+        ]
+    try:
+        engine = create_engine(url, connect_args={"connect_timeout": _NETWORK_TIMEOUT_S})
+        try:
+            with engine.connect() as conn:
+                role = conn.execute(text("SELECT current_user")).scalar()
+                current = _alembic_current(conn) if not _env_value(_MIGRATOR_ENV) else None
+        finally:
+            engine.dispose()
+    except Exception as exc:  # the message may contain the connection string
+        return [
+            _fail("database", f"cannot connect with the app role ({type(exc).__name__})"),
+            _skip("migrations", "database not reachable"),
+        ]
+    results = [_ok("database", f"reachable as role {role}")]
+    if migrator := _env_value(_MIGRATOR_ENV):
+        try:
+            engine = create_engine(migrator, connect_args={"connect_timeout": _NETWORK_TIMEOUT_S})
+            try:
+                with engine.connect() as conn:
+                    current = _alembic_current(conn)
+            finally:
+                engine.dispose()
+        except Exception as exc:
+            results.append(_fail("migrations", f"cannot read the revision ({type(exc).__name__})"))
+            return results
+    results.append(_check_head(current))
+    return results
+
+
+def _check_head(current: str | None) -> CheckResult:
+    head = _alembic_head()
+    if current == "unreadable":
+        return _skip(
+            "migrations",
+            f"the app role cannot read the revision; set {_MIGRATOR_ENV} to verify head {head}",
+        )
+    if current is None:
+        return _fail("migrations", f"no migration applied; head is {head}")
+    if current != head:
+        return _fail("migrations", f"database is at {current}, head is {head}")
+    return _ok("migrations", f"at head {head}")
+
+
+async def _probe_store(store: Any, key: str) -> None:
+    await store.put(key, b"bomagent-ops check", "text/plain")
+    try:
+        if await store.get(key) != b"bomagent-ops check":
+            raise OSError("probe object read back differently")
+    finally:
+        await store.delete(key)
+
+
+def _check_object_store(settings: Any) -> CheckResult:
+    if not settings.object_store_dir:
+        if (
+            settings.s3_endpoint_url
+            or settings.aws_endpoint_url
+            or settings.environment
+            not in (
+                "local",
+                "test",
+            )
+        ):
+            return _skip("object-store", "S3 store: not probed (nothing is written to a bucket)")
+        return _skip("object-store", "in-memory store (local/test)")
+    try:
+        store = make_object_store(settings, settings.files_bucket, enforce_tenant=False)
+        asyncio.run(_probe_store(store, f"ops-check/{uuid.uuid4().hex}.probe"))
+    except OSError as exc:
+        return _fail("object-store", f"cannot write ({type(exc).__name__}: {exc.strerror})")
+    except Exception as exc:
+        return _fail("object-store", f"cannot write ({type(exc).__name__})")
+    return _ok("object-store", "wrote, read and deleted a probe file")
+
+
+def _clamd_ping(address: str, timeout_s: float = _NETWORK_TIMEOUT_S) -> str:
+    """The reply to ``PING`` (``PONG``); raises ``ValueError`` for an unusable address."""
+    if address.startswith("unix://") and address.removeprefix("unix://"):
+        sock = socket.socket(socket.AF_UNIX)
+        sock.settimeout(timeout_s)
+        sock.connect(address.removeprefix("unix://"))
+    elif address.startswith("tcp://") and address.removeprefix("tcp://").partition(":")[0]:
+        host, _, port = address.removeprefix("tcp://").partition(":")
+        sock = socket.create_connection((host, int(port or _CLAMD_DEFAULT_PORT)), timeout_s)
+    else:
+        raise ValueError("address must be tcp://host[:port] or unix:///path")
+    with sock:
+        sock.sendall(b"zPING\0")
+        reply = b""
+        while not reply.endswith(b"\0") and len(reply) < 64:
+            chunk = sock.recv(64)
+            if not chunk:
+                break
+            reply += chunk
+    return reply.rstrip(b"\0").decode("ascii", "replace").strip()
+
+
+def _check_clamd() -> CheckResult:
+    address = _env_value(_CLAMD_ENV)
+    if not address:
+        return _skip("clamd", "not configured (only the EICAR test signature is detected)")
+    try:
+        reply = _clamd_ping(address)
+    except ValueError as exc:
+        return _fail("clamd", f"{_CLAMD_ENV}: {exc}")
+    except (OSError, TimeoutError) as exc:
+        return _fail("clamd", f"no answer from clamd ({type(exc).__name__})")
+    if reply != "PONG":
+        return _fail("clamd", "clamd answered PING with something other than PONG")
+    return _ok("clamd", "answered PING with PONG")
+
+
+def run_checks() -> list[CheckResult]:
+    settings_result, settings = _check_settings()
+    results = [settings_result]
+    if settings is None:
+        for name in ("auth-config", "egress-policy", "llm-endpoints", "database", "migrations"):
+            results.append(_skip(name, "settings did not load"))
+        results.append(_skip("object-store", "settings did not load"))
+    else:
+        results += [_check_auth(settings), _check_egress(settings), _check_llm_endpoints(settings)]
+        results += _check_database(settings)
+        results.append(_check_object_store(settings))
+    results.append(_check_clamd())
+    return results
+
+
+@app.command()
+def check() -> None:
+    """Validate an install from inside the container, without starting the app.
+
+    One line per check, ``OK|FAIL|SKIP  <check>  <reason>``; exit 1 on any FAIL. Checks the
+    settings (``*_FILE`` secrets included) and the start-up rules the app enforces (sign-in
+    configuration, egress policy, known default secrets), the database with the app role and
+    its migration revision, a probe file in the filesystem object store, clamd ``PING`` and,
+    under ``local-only``, that the model endpoints stay inside the network. No request is sent
+    to a model and ``/readyz`` is not involved. Reasons never contain a secret.
+    """
+    results = run_checks()
+    for result in results:
+        typer.echo(f"{result.status:<4}  {result.name:<14}  {_hide_secrets(result.reason)}")
+    if any(r.status == "FAIL" for r in results):
         raise typer.Exit(1)
 
 
