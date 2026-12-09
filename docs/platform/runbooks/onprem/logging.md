@@ -25,20 +25,27 @@ To keep logs longer, ship them (below); do not raise the limits without checking
 ## What is removed from logs
 - Keys that carry content (`prompt`, `content`, `text`, `body`, ...) are replaced by `[redacted]`; keys that look like
   credentials (`password`, `token`, `api_key`, `*_secret`, ...) by `***`.
-- Exception text is rendered without the values of local variables and is scrubbed: credentials inside URLs
-  (`scheme://user:pass@host` becomes `scheme://***@host`), `password=...`/`token=...`/`api_key=...` assignments,
-  `Bearer <token>`, and every secret loaded from a `BOMAGENT_*_FILE` file.
-- The same scrubbing applies to messages written by libraries.
+- Every string in a log record (the message, the exception text and all fields, also inside nested lists and
+  dictionaries) is scrubbed, including messages written by libraries. Exception text is rendered without the values of
+  local variables.
+- Scrubbed: credentials inside URLs (`scheme://user:pass@host` becomes `scheme://***@host`, also when the password
+  contains `@`); `name=value`, `name: value` and `"name": "value"` where the name contains `token`, `secret`,
+  `password`, `passwd`, `pwd`, `key`, `sig`, `signature`, `credential` or `auth` (query strings and headers such as
+  `?access_token=`, `X-Api-Key:`, `client_secret=`); `Authorization: Basic|Bearer|Digest ...`; and the exact values of
+  secrets loaded from `BOMAGENT_*_FILE` files, of `BOMAGENT_*` environment variables with such names, and the password
+  part of URL settings (only values of 8 or more characters; mode, policy, host and path settings are not registered).
 
-Scrubbing is a safety net, not a licence to log secrets. A secret that is not loaded through `*_FILE` and has no
+The logging handler is added to the root logger without removing handlers installed by others.
+
+Scrubbing is a safety net, not a licence to log secrets. A secret that is not registered (see above) and has no
 recognisable shape (for example a bare password in a sentence) cannot be found. If you spot one in a log, rotate it
 (see `tls-and-secrets.md`) and tell us.
 
 ## Shipping to a collector
 Pick one; all keep the local rotation.
 1. Docker log driver on the host: set `"log-driver": "fluentd"`, `"syslog"` or `"gelf"` in `/etc/docker/daemon.json`
-   (or per service in a compose override) and restart Docker. Check that the driver keeps `docker compose logs`
-   working (`local` mode does for the drivers above; verify on your Docker version).
+   (or per service in a compose override) and restart Docker. Check on your Docker version whether `docker compose logs`
+   still works with that driver (not verified here).
 2. An agent on the host reading `/var/lib/docker/containers/*/*-json.log` (Promtail, Filebeat, Fluent Bit, the OTel
    Collector `filelog` receiver). Parse each line as JSON; the container name identifies the service.
 3. Forward from the collector only what policy allows: lines contain tenant identifiers and request paths but no
