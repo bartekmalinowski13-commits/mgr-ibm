@@ -24,6 +24,7 @@ from typing import Any
 import uvicorn
 from fastapi import FastAPI
 
+from bomagent_common.ca_bundle import apply_ca_bundle
 from bomagent_common.logging import get_logger
 
 log = get_logger(__name__)
@@ -137,4 +138,5 @@ def server_config(factory: Callable[[], Any]) -> uvicorn.Config:
 
 def serve(factory: Callable[[], Any]) -> None:
     """Run ``factory()``'s app until SIGTERM, then shut down gracefully (see module doc)."""
+    apply_ca_bundle()  # BOMAGENT_CA_BUNDLE, before any outbound TLS client is built
     GracefulServer(server_config(factory)).run()
