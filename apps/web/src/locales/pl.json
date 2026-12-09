@@ -592,7 +592,11 @@
     "revision-frozen": "Ta wersja została już użyta w przebiegu i nie można jej zmieniać. Wgraj nową wersję.",
     "draft-exists": "Istnieje już wersja robocza (szkic). Dodaj pliki do niej.",
     "label-taken": "Inna wersja tego projektu ma już taką nazwę.",
-    "revision-not-ready": "Ta wersja nie jest gotowa: potrzebuje co najmniej jednego sprawdzonego pliku konstrukcyjnego i żadnego, który jest jeszcze sprawdzany."
+    "revision-not-ready": "Ta wersja nie jest gotowa: potrzebuje co najmniej jednego sprawdzonego pliku konstrukcyjnego i żadnego, który jest jeszcze sprawdzany.",
+    "api-key-expiry-too-long": "Ten termin ważności jest dłuższy, niż pozwala ta instalacja. Wybierz krótszy.",
+    "download-links-unsupported": "Ta instalacja nie tworzy linków do pobrania. Poproś administratora o eksport danych na serwerze.",
+    "invalid-export-columns": "Nieprawidłowe kolumny eksportu. Wybierz z listy, każdą tylko raz.",
+    "organization-creation-disabled": "Organizacje zakłada administrator tej instalacji."
   },
   "compare": {
     "title": "Porównanie wariantów",

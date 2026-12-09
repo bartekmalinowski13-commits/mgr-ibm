@@ -576,7 +576,11 @@
     "revision-frozen": "This version was already used by a run and cannot change. Upload a new version.",
     "draft-exists": "There is already a draft version. Add the files there.",
     "label-taken": "Another version of this project already has this label.",
-    "revision-not-ready": "This version is not ready: it needs at least one checked design file and none still being checked."
+    "revision-not-ready": "This version is not ready: it needs at least one checked design file and none still being checked.",
+    "api-key-expiry-too-long": "This expiry is longer than your installation allows. Choose a shorter one.",
+    "download-links-unsupported": "This installation cannot create download links. Ask your administrator to export the data on the server.",
+    "invalid-export-columns": "The export columns are not valid. Choose from the listed columns, each one once.",
+    "organization-creation-disabled": "Organisations are created by the administrator of this installation."
   },
   "compare": {
     "title": "Variant comparison",
