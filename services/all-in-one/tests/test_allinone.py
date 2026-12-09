@@ -164,13 +164,13 @@ def test_needs_both_database_roles():
 
 
 def test_csp_allows_the_supabase_origin_only_for_connections():
-    csp = spa_csp(SUPABASE_URL + "/")
+    csp = spa_csp([SUPABASE_URL + "/"])
     assert "default-src 'self'" in csp
     assert f"connect-src 'self' {SUPABASE_URL}" in csp
     assert "frame-ancestors 'none'" in csp
     assert "script-src 'self';" in csp
     assert "unsafe-eval" not in csp
-    assert spa_csp(None).count("connect-src 'self';") == 1
+    assert spa_csp([]).count("connect-src 'self';") == 1
 
 
 @pytest.mark.integration
@@ -317,7 +317,7 @@ async def test_spa_is_served_with_fallback(app_engine, platform_engine, static_d
     assert index.status_code == 200
     assert "BOM Agent" in index.text
     assert index.headers["cache-control"] == "no-cache"
-    assert index.headers["content-security-policy"] == spa_csp(SUPABASE_URL)
+    assert index.headers["content-security-policy"] == spa_csp([SUPABASE_URL])
     assert index.headers["x-frame-options"] == "DENY"
     assert deep.status_code == 200
     assert deep.text == index.text
