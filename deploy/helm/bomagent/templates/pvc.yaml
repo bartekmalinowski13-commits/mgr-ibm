@@ -1,0 +1,39 @@
+{{- if and .Values.clamav.enabled .Values.clamav.persistence.enabled (not .Values.clamav.persistence.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "bomagent.fullname" . }}-clamav-db
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- if .Values.clamav.persistence.storageClass }}
+  storageClassName: {{ .Values.clamav.persistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.clamav.persistence.size | quote }}
+{{- end }}
+{{- range $name := list "objects" "anchors" }}
+{{- $p := index $.Values.persistence $name }}
+{{- if not $p.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "bomagent.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "bomagent.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep # customer data: never deleted by helm uninstall
+spec:
+  accessModes: [{{ $p.accessMode | quote }}]
+  {{- if $p.storageClass }}
+  storageClassName: {{ $p.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $p.size | quote }}
+{{- end }}
+{{- end }}

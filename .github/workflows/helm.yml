@@ -1,0 +1,55 @@
+# Helm chart CI: lints the Helm chart (deploy/helm/bomagent). Runs when the chart or this
+# workflow changes. The chart is rendered with placeholder values (no secrets) and the output is
+# checked by kube-linter. Actions are pinned by commit SHA.
+name: helm
+
+on:
+  pull_request:
+    paths:
+      - "deploy/helm/**"
+      - ".github/workflows/helm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  helm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CHART: deploy/helm/bomagent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.19.0
+      - name: helm lint
+        run: helm lint "$CHART" --strict --values "$CHART/ci/lint-values.yaml"
+      - name: helm template
+        run: |
+          helm template rel "$CHART" --namespace bomagent --values "$CHART/ci/lint-values.yaml" > "$RUNNER_TEMP/rendered.yaml"
+          # the chart must fail without the required values (no guessed defaults)
+          if helm template rel "$CHART" >/dev/null 2>&1; then
+            echo "::error::the chart rendered without existingSecret and the required settings"
+            exit 1
+          fi
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with: { enable-cache: true }
+      - name: render test
+        # the generic pytest job does not need helm; this step renders the chart and checks the objects
+        run: |
+          uv sync --all-packages --frozen
+          BOMAGENT_HELM_TESTS=1 uv run --frozen pytest tests/deploy/test_helm_values.py::test_rendered_chart_is_hardened -q
+      - name: kube-linter
+        uses: stackrox/kube-linter-action@87802a2f4e01abebb3ee3c67a3002fea71f6eae5 # v1.0.7
+        with:
+          directory: ${{ runner.temp }}/rendered.yaml
+          config: ${{ env.CHART }}/ci/kube-linter.yaml
+          version: 0.8.3

@@ -1,0 +1,68 @@
+# Runs before every install/upgrade: creates the three database roles and the database
+# (bootstrap, as the administrator), then applies the migrations as the migrator role. Idempotent.
+# The commands read plain environment variables (no *_FILE support), so the shell reads the
+# secret files into the environment of this one process only (same as the compose bundle).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "bomagent.fullname" . }}-migrate
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    ignore-check.kube-linter.io/no-liveness-probe: "one-shot job: it ends instead of serving"
+    ignore-check.kube-linter.io/no-readiness-probe: "one-shot job: it ends instead of serving"
+spec:
+  backoffLimit: {{ .Values.migrate.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrate.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "bomagent.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "bomagent.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "bomagent.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              BOMAGENT_ADMIN_DATABASE_URL="$(cat /run/secrets/{{ .Values.secretKeys.adminDatabaseUrl }})"
+              BOMAGENT_MIGRATOR_PASSWORD="$(cat /run/secrets/{{ .Values.secretKeys.migratorPassword }})"
+              BOMAGENT_APP_PASSWORD="$(cat /run/secrets/{{ .Values.secretKeys.appPassword }})"
+              BOMAGENT_PLATFORM_PASSWORD="$(cat /run/secrets/{{ .Values.secretKeys.platformPassword }})"
+              BOMAGENT_MIGRATOR_DATABASE_URL="$(cat /run/secrets/{{ .Values.secretKeys.migratorDatabaseUrl }})"
+              export BOMAGENT_ADMIN_DATABASE_URL BOMAGENT_MIGRATOR_PASSWORD BOMAGENT_APP_PASSWORD
+              export BOMAGENT_PLATFORM_PASSWORD BOMAGENT_MIGRATOR_DATABASE_URL
+              python -m bomagent_allinone bootstrap
+              python -m bomagent_allinone migrate
+          env:
+            - name: BOMAGENT_ENVIRONMENT
+              value: prod
+            - name: BOMAGENT_DATABASE_NAME
+              value: {{ .Values.migrate.database | quote }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        {{- include "bomagent.secretVolume" (dict "root" . "keys" (list "adminDatabaseUrl" "migratorDatabaseUrl" "migratorPassword" "appPassword" "platformPassword")) | nindent 8 }}

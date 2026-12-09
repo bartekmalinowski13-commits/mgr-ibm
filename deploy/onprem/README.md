@@ -6,6 +6,8 @@ an identity provider. No cloud account is needed. This is a reference installati
 reviews and adapts it. Architecture and decisions: `docs/platform/ARCHITECTURE.md`, ADR-0024
 (local-only egress).
 
+Running on Kubernetes instead of one host: Helm chart `deploy/helm/bomagent/README.md` (single replica).
+
 Runbooks for your IT (install, upgrade, backup and restore, TLS and secrets, diagnostics, air gap, sizing): `docs/platform/runbooks/onprem/README.md`.
 
 ## What runs
