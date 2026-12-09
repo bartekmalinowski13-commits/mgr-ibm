@@ -27,8 +27,8 @@ lane C = independent tasks.
 | 17 | T-19 | B | `chore/T-19-hermetic-tool-tests` | merged | `cc062c6` | on integration: tests/tools 115 passed (12 failing at baseline; restore-drill integration needs docker, deselected); `gitleaks git` no leaks; the pilot scripts now append /opt/homebrew/bin to PATH instead of prepending it; 2 post-baseline test values also marked inline (`1b205a8`) so a squash merge stays clean; orchestrator review |
 | 18 | T-25 | A | `feat/T-25-export-columns-about` | merged | `ed17da0` | on integration: bom-core + pin + OpenAPI 155 passed, isolation 154 passed (3 skipped), TS client equal to generator output (`check-generated`); review approved, default CSV/XLSX checked against the old code; hardening fix `6cc6bb2` (duplicate column ids -> 422, bounded 422 detail) |
 | 19 | T-26 | A | `feat/T-26-run-evidence-export` | in progress | | |
-| 20 | T-27 | C | `feat/T-27-bom-keyboard` | in progress | | |
-| 21 | T-28 | - | | pending | | |
+| 20 | T-27 | C | `feat/T-27-bom-keyboard` | merged | `b25b7cd` | BomTable tests 12 passed (RED 5 failed first); web vitest 255 passed and tsc clean on integration after the slug fix `39d779f`; orchestrator review (keys ignored while typing and with Ctrl/Meta/Alt, aria-selected cursor, Escape handling); no Playwright/axe run |
+| 21 | T-28 | C | `feat/T-28-german-locale` | in progress | | |
 | 22 | T-22 | B | `chore/T-22-security-cra` | merged | `8a60a0a` | docs only; orchestrator review: the hosted-service response targets (5/15 working days) had been replaced - restored in `74262a0`, the shorter on-prem targets stay proposals (needs owner); CRA dates and deadlines (Art. 14: 24 h / 72 h / 14 days or 1 month; from 11 Sep 2026; full from 11 Dec 2027) consistent with Regulation (EU) 2024/2847, marked (verify) for legal check; states truthfully: no image signing, no CycloneDX SBOM yet |
 | 23 | T-23 | B | `chore/T-23-onprem-runbooks` | in progress | | |
 | 24 | T-24 | - | | pending | | |
@@ -54,3 +54,4 @@ lane C = independent tasks.
 - 02:54 T-06 and T-15 merged (both corrected by the orchestrator before merging); T-10 back to the implementer; T-19 (lane B) and T-25 (lane A) dispatched.
 - 03:00 T-19 and T-10 merged; T-25 in review; T-27 (lane C) and T-22 (lane B) dispatched.
 - 03:02 T-22 and T-25 merged; T-26 (lane A) and T-23 (lane B) dispatched; T-27 still running (lane C).
+- 03:03 T-27 merged. Found while checking it: the web test that every API problem type has a PL/EN message failed on integration (4 slugs added tonight by T-06, T-09, T-25); fixed on `fix/web-problem-slugs` and merged (`39d779f`), web vitest 255/255. T-28 dispatched (lane C).
