@@ -34,12 +34,19 @@ jobs:
         run: helm lint "$CHART" --strict --values "$CHART/ci/lint-values.yaml"
       - name: helm template
         run: |
-          helm template rel "$CHART" --values "$CHART/ci/lint-values.yaml" > "$RUNNER_TEMP/rendered.yaml"
+          helm template rel "$CHART" --namespace bomagent --values "$CHART/ci/lint-values.yaml" > "$RUNNER_TEMP/rendered.yaml"
           # the chart must fail without the required values (no guessed defaults)
           if helm template rel "$CHART" >/dev/null 2>&1; then
             echo "::error::the chart rendered without existingSecret and the required settings"
             exit 1
           fi
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with: { enable-cache: true }
+      - name: render test
+        # the generic pytest job does not need helm; this step renders the chart and checks the objects
+        run: |
+          uv sync --all-packages --frozen
+          BOMAGENT_HELM_TESTS=1 uv run --frozen pytest tests/deploy/test_helm_values.py::test_rendered_chart_is_hardened -q
       - name: kube-linter
         uses: stackrox/kube-linter-action@87802a2f4e01abebb3ee3c67a3002fea71f6eae5 # v1.0.7
         with:

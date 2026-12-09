@@ -26,7 +26,11 @@ metadata:
 data:
   catalog-override.yaml: |
     disable_hosted: true
+    {{- if .Values.config.catalogEnable }}
     enable:
     {{- range .Values.config.catalogEnable }}
       - {{ . }}
+    {{- end }}
+    {{- else }}
+    enable: []
     {{- end }}

@@ -52,6 +52,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "bomagent.clamdAddr" -}}
 {{- if .Values.config.clamdAddr -}}
 {{- .Values.config.clamdAddr -}}
+{{- else if not .Values.clamav.enabled -}}
+{{- required "config.clamdAddr is required when clamav.enabled is false (malware scanning is required)" .Values.config.clamdAddr -}}
 {{- else -}}
 {{- printf "tcp://%s-clamav:%d" (include "bomagent.fullname" .) (int .Values.clamav.port) -}}
 {{- end -}}

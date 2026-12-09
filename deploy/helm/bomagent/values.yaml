@@ -103,6 +103,14 @@ clamav:
   runAsUser: 100
   runAsGroup: 101
   readOnlyRootFilesystem: true
+  # Signature directory. Default emptyDir, seeded from the image by an init container on every
+  # pod start (signatures are then as old as the image unless freshclam may update them: see
+  # networkPolicy.egress.clamavUpdates). A PVC keeps updated signatures across restarts.
+  persistence:
+    enabled: false
+    size: 2Gi
+    storageClass: ""
+    existingClaim: ""
   resources:
     requests: { cpu: 200m, memory: 1Gi }
     limits: { cpu: "2", memory: 4Gi }
@@ -165,11 +173,13 @@ networkPolicy:
     podSelector:
       matchLabels:
         k8s-app: kube-dns
-  # Who may reach the web Service port (your ingress controller). Default: any pod of the cluster;
-  # narrow it to your ingress controller's namespace.
+  # Who may reach the web Service port: the namespace of your ingress controller. Default is the
+  # ingress-nginx namespace; change it to yours (entries are NetworkPolicy peers).
   ingress:
     from:
-      - namespaceSelector: {}
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: ingress-nginx
   egress:
     database: [] # PostgreSQL (5432)
     llm: [] # local model endpoint(s) / gateway

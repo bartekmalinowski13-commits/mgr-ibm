@@ -1,3 +1,7 @@
-# kube-linter configuration for the chart (CI): all default checks stay on, no exclusions.
+# kube-linter configuration for the chart (CI). Default checks stay on except the ones that
+# conflict with the deliberate single-replica / Recreate design (one replica, ReadWriteOnce volumes).
 checks:
   doNotAutoAddDefaults: false
+  exclude:
+    - minimum-three-replicas # one replica of each workload by design; HA is out of scope
+    - no-rolling-update-strategy # Recreate on purpose: ReadWriteOnce volumes cannot be shared by two pods

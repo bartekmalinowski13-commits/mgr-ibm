@@ -109,3 +109,27 @@ The chart was written without `helm`, a cluster or Docker on the authoring host:
 kube-linter results are established only by the CI run. ClamAV with a read-only root filesystem
 and uid 100 is untested; set `clamav.readOnlyRootFilesystem: false` if it does not start.
 The worker is assumed to serve `/healthz` on port 8000 (as the compose health check does).
+
+## ClamAV signatures
+
+The ClamAV pod starts with an init container that copies the signatures baked into the image into
+the signature volume when that volume is empty (Docker Compose gets this from the named volume;
+Kubernetes does not), so scanning works at once. By default the chart's NetworkPolicy keeps
+freshclam's egress closed, so signatures are as old as the image. To refresh them:
+
+- allow the signature CDN or your mirror: `networkPolicy.egress.clamavUpdates: [{cidr: ..., port: 443}]`;
+- keep them across restarts with `clamav.persistence.enabled: true` (or `existingClaim`);
+- air gap: set `clamav.noFreshclamd: true`, enable the PVC, and copy `.cvd` files into it
+  (`kubectl cp`), or rebuild/retag the image with newer signatures.
+
+If you run your own scanner set `clamav.enabled: false` and `config.clamdAddr` (the chart refuses to
+render without it) plus `networkPolicy.egress.clamd`.
+
+## Notes
+
+- `networkPolicy.ingress.from` defaults to the `ingress-nginx` namespace; change it to your controller's.
+- The ServiceAccount is a Helm hook (needed before the migrate Job), so `helm uninstall` leaves it:
+  `kubectl delete sa <release>-bomagent` afterwards.
+- With ReadWriteOnce storage the worker is pinned to the web pod's node; if the web pod moves, the
+  worker follows after it is rescheduled.
+- `BOMAGENT_HELM_TESTS=1 uv run pytest tests/deploy/test_helm_values.py` also renders the chart (needs `helm`).

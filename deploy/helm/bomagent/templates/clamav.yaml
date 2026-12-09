@@ -29,6 +29,31 @@ spec:
         fsGroup: {{ .Values.clamav.runAsGroup }}
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        # An empty volume hides the signature database baked into the image (compose seeds a new
+        # named volume from the image; Kubernetes does not): copy it in when the volume is empty.
+        - name: seed-signatures
+          image: "{{ .Values.clamav.image.repository }}:{{ .Values.clamav.image.tag }}"
+          imagePullPolicy: {{ .Values.clamav.image.pullPolicy }}
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: {{ .Values.clamav.readOnlyRootFilesystem }}
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              if [ -z "$(ls -A /mnt/db)" ]; then
+                cp -a /var/lib/clamav/. /mnt/db/
+              fi
+          volumeMounts:
+            - { name: db, mountPath: /mnt/db }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
       containers:
         - name: clamav
           image: "{{ .Values.clamav.image.repository }}:{{ .Values.clamav.image.tag }}"
@@ -68,7 +93,12 @@ spec:
             {{- toYaml .Values.clamav.resources | nindent 12 }}
       volumes:
         - name: db
+          {{- if .Values.clamav.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-clamav-db" (include "bomagent.fullname" .)) .Values.clamav.persistence.existingClaim }}
+          {{- else }}
           emptyDir: {}
+          {{- end }}
         - name: run
           emptyDir: { medium: Memory, sizeLimit: 16Mi }
         - name: log

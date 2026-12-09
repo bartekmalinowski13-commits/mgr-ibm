@@ -8,6 +8,7 @@ is also rendered and the rendered objects are checked; CI (workflow ``helm``) ad
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -28,9 +29,12 @@ APP_WORKLOADS = ("web.yaml", "worker.yaml", "migrate-job.yaml")
 
 
 def _text(name: str) -> str:
-    """A template plus the shared helpers it includes (env, mounts)."""
-    helpers = (TEMPLATES / "_helpers.tpl").read_text(encoding="utf-8")
-    return (TEMPLATES / name).read_text(encoding="utf-8") + helpers
+    """One template file alone: assertions must hold in that file, not via shared helpers."""
+    return (TEMPLATES / name).read_text(encoding="utf-8")
+
+
+def _helpers() -> str:
+    return (TEMPLATES / "_helpers.tpl").read_text(encoding="utf-8")
 
 
 def _walk(node: Any, path: str = "") -> list[tuple[str, Any]]:
@@ -89,7 +93,8 @@ def test_templates_pass_secrets_as_files_only() -> None:
                 and "API_KEY_MAX" not in name
             ):
                 assert name.endswith("_FILE"), f"{path.name}: {name}"
-    assert "/run/secrets" in _text("web.yaml")
+    assert "mountPath: /run/secrets" in _text("web.yaml")
+    assert "mountPath: /run/secrets" in _text("worker.yaml")
     assert "secretKeyRef" not in "".join(p.read_text(encoding="utf-8") for p in TEMPLATES.iterdir())
     for path in TEMPLATES.glob("*.yaml"):
         assert not re.search(r"^kind:\s*Secret\s*$", path.read_text(encoding="utf-8"), re.M), path
@@ -113,7 +118,8 @@ def test_app_templates_use_the_hardened_contexts(name: str) -> None:
     assert "podSecurityContext" in text
     assert "containerSecurityContext" in text
     assert "automountServiceAccountToken: false" in text
-    assert "mountPath: /tmp" in text  # read-only root: a writable /tmp
+    assert "mountPath: /tmp" in text or 'include "bomagent.commonMounts"' in text
+    assert "mountPath: /tmp" in text or "mountPath: /tmp" in _helpers()  # read-only root: /tmp
     assert "resources:" in text
     assert "privileged: true" not in text
     assert "hostNetwork" not in text
@@ -176,7 +182,9 @@ def test_network_policy_is_default_deny_with_an_egress_allowlist() -> None:
 def test_object_store_and_anchors_use_volumes() -> None:
     assert VALUES["persistence"]["objects"]["size"]
     assert VALUES["persistence"]["anchors"]["size"]
-    assert "BOMAGENT_OBJECT_STORE_DIR" in _text("web.yaml")
+    assert "BOMAGENT_OBJECT_STORE_DIR" in _helpers()
+    assert "mountPath: /var/lib/bomagent/objects" in _text("web.yaml")
+    assert "mountPath: /var/lib/bomagent/objects" in _text("worker.yaml")
     assert "BOMAGENT_AUDIT_ANCHOR_DIR" in _text("web.yaml")
 
 
@@ -205,10 +213,56 @@ def test_ci_workflow_pins_actions_and_lints_the_chart() -> None:
     assert "kube-linter" in text
 
 
+def test_clamav_seeds_the_signature_volume_from_the_image() -> None:
+    """An empty volume hides the signatures baked into the image: an init container seeds it."""
+    text = _text("clamav.yaml")
+    assert "initContainers:" in text
+    assert "cp -a /var/lib/clamav/. /mnt/db/" in text
+    assert '[ -z "$(ls -A /mnt/db)" ]' in text  # only when the volume is empty
+    assert text.count("readOnlyRootFilesystem: {{ .Values.clamav.readOnlyRootFilesystem }}") == 2
+    assert text.count('drop: ["ALL"]') == 2  # both containers
+    assert VALUES["clamav"]["persistence"]["enabled"] is False
+    assert VALUES["clamav"]["persistence"]["size"]
+    assert "claimName" in text  # optional PVC for the signature directory
+    readme = (CHART / "README.md").read_text(encoding="utf-8")
+    assert "clamavUpdates" in readme
+    assert "air gap" in readme.lower()
+
+
+def test_clamd_address_is_required_without_the_chart_scanner() -> None:
+    helpers = _helpers()
+    assert "config.clamdAddr is required when clamav.enabled is false" in helpers
+
+
+def test_web_ingress_default_is_not_any_namespace() -> None:
+    source = VALUES["networkPolicy"]["ingress"]["from"]
+    assert source != [{"namespaceSelector": {}}]
+    assert all(item["namespaceSelector"].get("matchLabels") for item in source)
+
+
+def test_empty_catalogue_enable_renders_an_empty_list() -> None:
+    assert "enable: []" in _text("configmap.yaml")
+
+
+def test_kube_linter_exclusions_have_reasons() -> None:
+    config = yaml.safe_load((CHART / "ci" / "kube-linter.yaml").read_text(encoding="utf-8"))
+    assert "minimum-three-replicas" in config["checks"]["exclude"]
+    text = (CHART / "ci" / "kube-linter.yaml").read_text(encoding="utf-8")
+    for check in config["checks"]["exclude"]:
+        line = next(x for x in text.splitlines() if x.strip().startswith(f"- {check}"))
+        assert "#" in line, f"{check}: give a reason"
+    workflow = (ROOT / ".github" / "workflows" / "helm.yml").read_text(encoding="utf-8")
+    assert "--namespace bomagent" in workflow
+    assert "BOMAGENT_HELM_TESTS" in workflow
+    assert "test_rendered_chart_is_hardened" in workflow
+
+
 @pytest.mark.skipif(
-    shutil.which("helm") is None, reason="helm is not installed; CI renders the chart"
+    os.environ.get("BOMAGENT_HELM_TESTS") != "1",
+    reason="set BOMAGENT_HELM_TESTS=1 (needs helm on PATH) to render the chart; helm.yml does",
 )
 def test_rendered_chart_is_hardened() -> None:
+    assert shutil.which("helm"), "BOMAGENT_HELM_TESTS=1 needs helm on PATH"
     args = [
         "helm", "template", "rel", str(CHART),
         "--set", "existingSecret=bomagent-secrets",
