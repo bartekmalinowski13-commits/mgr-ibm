@@ -40,6 +40,7 @@ from sqlalchemy.exc import ProgrammingError
 
 import bomagent_migrations
 from bomagent_common.config import ServiceSettings
+from bomagent_common.queue_stats import QUEUE_DEPTH_SQL
 from bomagent_common.storage import make_object_store
 from bomagent_llm.catalog import load_catalog
 from bomagent_llm.eu_guard import check_local_only, is_private_endpoint
@@ -251,14 +252,6 @@ def _alembic_head() -> str | None:
     return ScriptDirectory.from_config(cfg).get_current_head()
 
 
-_DB_QUEUES_SQL = (
-    "SELECT queue, count(*) AS messages,"
-    " count(*) FILTER (WHERE dead_at IS NOT NULL) AS dead,"
-    " floor(extract(epoch FROM now() - min(enqueued_at)))::bigint AS oldest_age_s"
-    " FROM app.queue_messages GROUP BY queue ORDER BY queue"
-)
-
-
 def _alembic_current(conn: Connection) -> str | None:
     """The revision in the database, or ``unreadable``: the platform role has no SELECT on
     ``public.alembic_version`` (owned by the migrator), so this is expected with a least-privilege
@@ -296,7 +289,7 @@ def _database() -> dict[str, Any]:
                         "dead": row.dead,
                         "oldest_age_s": row.oldest_age_s,
                     }
-                    for row in conn.execute(text(_DB_QUEUES_SQL))
+                    for row in conn.execute(text(QUEUE_DEPTH_SQL))
                 ]
         finally:
             engine.dispose()

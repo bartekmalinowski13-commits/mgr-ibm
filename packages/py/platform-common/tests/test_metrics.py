@@ -132,8 +132,9 @@ def test_otlp_metric_exporter_is_wired_when_an_endpoint_is_configured():
 
     assert kinds("test", "http://c:4318") == {
         "InMemoryMetricReader",
+        "PrometheusReader",
         "PeriodicExportingMetricReader",
     }
-    assert kinds("prod", "http://c:4318") == {"PeriodicExportingMetricReader"}  # no extra copy
-    assert kinds("prod", None) == set()
-    assert kinds("test", None) == {"InMemoryMetricReader"}
+    assert kinds("prod", "http://c:4318") == {"PeriodicExportingMetricReader", "PrometheusReader"}
+    assert kinds("prod", None) == {"PrometheusReader"}  # pull-only: /metrics is a route switch
+    assert kinds("test", None) == {"InMemoryMetricReader", "PrometheusReader"}

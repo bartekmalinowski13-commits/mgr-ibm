@@ -95,6 +95,7 @@ def test_posture_reports_demo_settings_in_local():
         "client_ip_header": False,
         "mfa_enforced": False,
         "egress_policy": "eu",
+        "metrics": "off",
     }
 
 
@@ -232,3 +233,22 @@ def test_the_posture_docstring_does_not_claim_readyz():
     import bomagent_allinone.posture as module
 
     assert "readyz" not in (module.__doc__ or "")
+
+
+def test_metrics_without_a_token_is_weak_in_prod_only():
+    state = _hardened_state()
+    off = security_posture(_hardened_settings(), state)
+    assert off["metrics"] == "off"
+    assert not is_weak(off)
+    open_ = security_posture(
+        _hardened_settings().model_copy(update={"metrics_enabled": True}), state
+    )
+    assert open_["metrics"] == "open"
+    assert is_weak(open_)
+    tokened = security_posture(
+        _hardened_settings().model_copy(update={"metrics_enabled": True, "metrics_token": "x"}),
+        state,
+    )
+    assert tokened["metrics"] == "token"
+    assert not is_weak(tokened)
+    assert "x" not in str(tokened.values()).replace("prod", "")  # a label, never the token
