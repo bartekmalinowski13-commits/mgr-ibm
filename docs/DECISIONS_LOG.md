@@ -188,3 +188,30 @@ Source: `docs/audit/onprem/01_QUESTIONS_AND_ASSUMPTIONS.md` (questions Q1-Q20 wi
 | 2026-12-09 | Object storage and queue on-prem (Q16, Q17) | S3-compatible interface kept, plus a filesystem object store for single-host installs; PostgreSQL queue backend as the default; MinIO not bundled (AGPL) | fewest services for the customer to run | yes |
 | 2026-12-09 | Thesis vs on-prem (Q14) | The experiment runs through the CLI with a frozen experiment profile; on-prem tasks do not change variant code or experiment defaults; a test pins the experiment configuration | R10 repeatability | no |
 | 2026-12-09 | Night-run tooling | Tests use a throwaway local Postgres 17 + pgvector instead of Testcontainers (disk space on the owner's machine); CI keeps pg16 via Testcontainers | about 2 GB of free disk; pg17 vs pg16 differences are noted in `docs/audit/onprem/BASELINE.md` | no |
+
+### Night run 2026-12-09: documentation drift in `docs/platform/` (`docs(spec)` proposals, not edited)
+
+Evidence: `docs/audit/onprem/02_AUDIT_EN.md` (Doc drift paragraph), re-checked against the code on 2026-12-09.
+
+| Date | Drift | Proposal | Evidence | Status |
+|---|---|---|---|---|
+| 2026-12-09 | `AS_BUILT.md` row "Transactional e-mail (Amazon SES)" says `planned`, "no mail sender in code" | `docs(spec)`: change to `implemented` (SMTP and log mailers; SES stays unused), evidence `packages/py/platform-common/src/bomagent_common/mailer.py`, `services/api/src/bomagent_api/app.py` | `SmtpMailer` (smtplib) and `LogMailer` exist; the API builds the mailer with `mailer_from_settings` | pending owner acceptance |
+| 2026-12-09 | `AS_BUILT.md` queue row mentions only SQS + DLQ; no PostgreSQL queue row | `docs(spec)`: add a row "Queue on PostgreSQL" (`PostgresQueue`, `BOMAGENT_QUEUE_BACKEND=postgres`, table `app.queue_messages`), implemented | `messaging.py` class `PostgresQueue`; `config.py` `queue_backend: Literal["sqs", "postgres"]` | pending owner acceptance |
+| 2026-12-09 | `AS_BUILT.md` has no on-prem column or rows (bundle, filesystem object store, local-only egress, OIDC) | `docs(spec)`: add on-prem rows once ADR-0022..0025 are accepted | `deploy/onprem/`, ADR-0022..0025 (Proposed) | pending owner acceptance |
+| 2026-12-09 | `FORMATS.md` row "PDF - schematics" says "vector text (PyMuPDF)" | `docs(spec)`: replace PyMuPDF by pypdf (text layer); PyMuPDF was rejected for AGPL-3.0 | no PyMuPDF dependency anywhere; `packages/py/cad-parsers/pyproject.toml` and `packages/py/kb/pyproject.toml` use `pypdf`; `packages/py/kb/src/bomagent_kb/extract.py` documents the rejection | pending owner acceptance |
+| 2026-12-09 | ADR-0018 knows only two deployment tiers; `deploy/supabase/README.md` documents the old e-mail-verified claim default | `docs(spec)`: ADR-0018 follow-up for a third tier (on-prem, ADR-0022); refresh the Supabase README claim default | audit report, Doc drift paragraph (not re-verified in code tonight) | pending owner acceptance |
+
+### Night run 2026-12-09: decisions that change defaults or behaviour
+
+Source: `docs/audit/onprem/PROGRESS.md` (table and log). Defaults of `local`/`test`/`dev` and CI are unchanged except where stated.
+
+| Date | Decision | Reason | Status |
+|---|---|---|---|
+| 2026-12-09 | The security posture is logged once at start-up (`security_posture`, values only) and is NOT part of `/readyz` | `/readyz` is unauthenticated: it would tell an attacker which protections are off. Deviation from the plan | pending owner acceptance |
+| 2026-12-09 | The all-in-one image defaults to `BOMAGENT_ENVIRONMENT=prod`; the OIDC redirect URI is required outside `local`/`test` | Secure by default for customer installs; a missing redirect URI would otherwise be guessed | pending owner acceptance |
+| 2026-12-09 | `BOMAGENT_EGRESS_POLICY=local-only` refuses SQS queues, the S3 anchor bucket, Cognito and other AWS anchors, not only model endpoints | A "local-only" install must not reach AWS through a forgotten setting | pending owner acceptance |
+| 2026-12-09 | A configured CA bundle is appended to the public roots by default; `BOMAGENT_CA_BUNDLE_MODE=replace` for internal-only trust | Replacing the roots broke TLS to EU cloud providers (the first version did) | pending owner acceptance |
+| 2026-12-09 | The maximum API key lifetime is opt-in; with a cap set, a missing expiry defaults to the cap | A mandatory expiry would have broken the web Settings screen (422) | pending owner acceptance |
+| 2026-12-09 | The upload size limit is capped at the parsers' 64 MiB `MAX_FILE_BYTES`, with a start-up warning when the setting is higher | A larger limit would accept files the parsers then reject | pending owner acceptance |
+| 2026-12-09 | Hosted-service security response targets (5 and 15 working days) stay unchanged; the shorter on-prem targets are proposals only | A hosted-service commitment is the owner's decision | pending owner acceptance |
+| 2026-12-09 | The Fly + Supabase pilot (`dev`) may be refused at start-up if it still uses known default secrets (secure-by-default checks of ONP-02) | Not verified against the live pilot configuration tonight: the owner should check the pilot's secrets before the next deploy of the all-in-one image | pending owner check |
