@@ -12,6 +12,10 @@ All cloud operations are performed by a **human** (or a pipeline started by a hu
 >
 > **Starting out?** One AWS account, dev only: [`single-account-dev.md`](single-account-dev.md). Quick pilot on Supabase + Fly.io (ADR-0017): [`supabase-pilot.md`](supabase-pilot.md); social sign-in there: [`social-login.md`](social-login.md).
 
+> **On-prem at the customer (primary model, ADR-0022):** [on-prem runbooks for customer IT](onprem/README.md) (install, upgrade, backup and restore, TLS and secrets, diagnostics, air gap, sizing).
+>
+> **Scope of the runbooks below.** SaaS-only (hosted tiers on AWS, Fly.io or Supabase; they do not apply to an on-prem install): [`backup-restore-dr.md`](backup-restore-dr.md), [`capacity.md`](capacity.md), [`key-rotation.md`](key-rotation.md), [`rollback.md`](rollback.md), [`single-account-dev.md`](single-account-dev.md), [`supabase-pilot.md`](supabase-pilot.md), [`supabase-access-token-hook.md`](supabase-access-token-hook.md), [`social-login.md`](social-login.md), [`llm-gateway-pilot.md`](llm-gateway-pilot.md), and the sections of this file (`first-deployment`, `rotate-db-role-passwords`, `rotate-internal-secrets`, `incident: messages in the DLQ`). The other runbooks (incident response, security incident, offboarding, on-call, embedding re-index, local models, supply-chain pinning, k6 capacity) are deployment-neutral; read them together with the on-prem runbooks.
+
 ## first-deployment – first deployment of an environment
 1. **Accounts (AWS Organizations):** management, security, log-archive, shared-services, dev, staging, prod. Apply the SCPs from `infra/cdk/policies/` (first in test mode on the dev OU).
 2. **shared-services:** ECR repositories `bomagent-api`, `bomagent-ingest-worker`, `bomagent-agent-worker`, `bomagent-kb-indexer`, `bomagent-migrate`, `bomagent-llm-gateway` (scan on push, immutable tags, pull policy for the dev/staging/prod accounts) and an OIDC role for GitHub (`vars.AWS_IMAGES_ROLE_ARN`) with push rights only to these repositories.
