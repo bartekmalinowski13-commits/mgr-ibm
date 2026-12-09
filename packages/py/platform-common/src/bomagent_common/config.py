@@ -130,6 +130,11 @@ class ServiceSettings(BaseSettings):
     # must be a persistent volume; presigned links (org export download) are not available.
     object_store_dir: str | None = None
 
+    # Audit IP minimisation (GDPR, works councils): ``full`` stores the request address,
+    # ``truncated`` zeroes the host part (IPv4 /24, IPv6 /48), ``off`` stores none. Applied
+    # before the event is hashed; per-IP rate limiting keeps using the full address in memory.
+    audit_ip_mode: Literal["full", "truncated", "off"] = "full"
+
     @classmethod
     def settings_customise_sources(
         cls,

@@ -324,3 +324,30 @@ async def test_origin_middleware_exposes_the_address_to_handlers():
         spoof = await c.get("/who", headers={"X-Forwarded-For": "6.6.6.6"})
         assert spoof.json()["ip"] == "127.0.0.1"  # the ASGI peer, never the XFF value
     assert current_source_ip() is None  # nothing leaks out of the request
+
+
+async def test_audit_ip_mode_minimises_the_origin_but_not_the_limiter_address():
+    from bomagent_api.ip_limits import install_origin, raw_client_ip
+    from bomagent_common.request_origin import current_source_ip
+
+    app = FastAPI()
+    install_origin(app, header="Fly-Client-IP", audit_ip_mode="truncated")
+    seen: dict[str, str | None] = {}
+
+    @app.get("/who")
+    async def who(request: Request) -> dict[str, str | None]:
+        seen["limiter"] = raw_client_ip(request, "Fly-Client-IP")
+        return {"ip": current_source_ip()}
+
+    async with _client(app) as c:
+        resp = await c.get("/who", headers={"Fly-Client-IP": "203.0.113.9"})
+    assert resp.json() == {"ip": "203.0.113.0"}  # what audit would record
+    assert seen["limiter"] == "203.0.113.9"  # rate limiting still sees the full address
+
+    off = FastAPI()
+    install_origin(off, header="Fly-Client-IP", audit_ip_mode="off")
+    off.get("/who")(who)
+    async with _client(off) as c:
+        assert (await c.get("/who", headers={"Fly-Client-IP": "203.0.113.9"})).json() == {
+            "ip": None
+        }

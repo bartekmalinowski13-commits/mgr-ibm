@@ -27,7 +27,7 @@ from fastapi import FastAPI, Request, Response
 
 from bomagent_common.logging import get_logger
 from bomagent_common.problems import ProblemError, problem_response
-from bomagent_common.request_origin import parse_ip, source_ip_scope
+from bomagent_common.request_origin import AuditIpMode, parse_ip, source_ip_scope
 
 log = get_logger(__name__)
 
@@ -170,14 +170,16 @@ def client_ip(request: Request, header: str | None) -> str:
     return _bucket_key(address) or address
 
 
-def install_origin(app: FastAPI, *, header: str | None) -> None:
+def install_origin(
+    app: FastAPI, *, header: str | None, audit_ip_mode: AuditIpMode = "full"
+) -> None:
     """Make the caller's address visible to audit emission for the duration of a request."""
 
     @app.middleware("http")
     async def origin_guard(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        with source_ip_scope(raw_client_ip(request, header)):
+        with source_ip_scope(raw_client_ip(request, header), audit_ip_mode):
             return await call_next(request)
 
 
