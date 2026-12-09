@@ -1,0 +1,304 @@
+# BOM Agent on-prem bundle: one host, Docker Compose v2, no cloud account.
+# Read README.md first. Nothing here carries a default secret: every secret is a file under
+# ./secrets (created by generate-secrets.sh) mounted at /run/secrets and read through the
+# BOMAGENT_<SETTING>_FILE variables. Required values come from .env (copy .env.example);
+# a missing value stops `docker compose` instead of falling back to a default.
+name: bomagent-onprem
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+
+# the all-in-one image built by CI (deploy/docker/allinone.Dockerfile); retag your registry's
+# copy to this name or edit it. 0.1.0 is a placeholder for the release you were given.
+x-app: &app
+  <<: *hardening
+  image: bomagent-allinone:0.1.0 # pin by digest at release (image@sha256:...)
+  user: "10001:10001"
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: ["ALL"]
+  pids_limit: 512
+
+x-app-env: &app-env
+  BOMAGENT_ENVIRONMENT: prod
+  BOMAGENT_QUEUE_BACKEND: postgres
+  BOMAGENT_AUTH_MODE: oidc
+  BOMAGENT_OIDC_ISSUER: "${BOMAGENT_OIDC_ISSUER:?set the identity provider issuer in .env}"
+  BOMAGENT_OIDC_CLIENT_ID: "${BOMAGENT_OIDC_CLIENT_ID:?set the OIDC client id in .env}"
+  BOMAGENT_OIDC_REDIRECT_URI: "${BOMAGENT_OIDC_REDIRECT_URI:?set the OIDC redirect URI in .env}"
+  BOMAGENT_OIDC_AUDIENCE: "${BOMAGENT_OIDC_AUDIENCE:?set the token audience in .env}"
+  BOMAGENT_EGRESS_POLICY: local-only
+  BOMAGENT_EGRESS_ALLOWED_HOSTS: "${BOMAGENT_EGRESS_ALLOWED_HOSTS-}"
+  BOMAGENT_LLM_GATEWAY_URL: "${BOMAGENT_LLM_GATEWAY_URL:?set the local model endpoint in .env}"
+  BOMAGENT_LLM_GATEWAY_KEY_FILE: /run/secrets/llm_gateway_key
+  BOMAGENT_EMBEDDING_MODEL: "${BOMAGENT_EMBEDDING_MODEL:?set the embedding model in .env}"
+  BOMAGENT_DATABASE_URL_FILE: /run/secrets/app_database_url
+  BOMAGENT_PLATFORM_DATABASE_URL_FILE: /run/secrets/platform_database_url
+  BOMAGENT_OBJECT_STORE_DIR: /var/lib/bomagent/objects
+  BOMAGENT_FILES_BUCKET: bomagent-files
+  BOMAGENT_CLIENT_IP_HEADER: X-Real-IP # set by the proxy (Caddyfile), never by the client
+  BOMAGENT_AUDIT_IP_MODE: "${BOMAGENT_AUDIT_IP_MODE:?set full, truncated or off in .env}"
+  BOMAGENT_CSP_CONNECT_SRC: "${BOMAGENT_CSP_CONNECT_SRC-}"
+  BOMAGENT_MALWARE_SCAN_CLAMD_ADDR: "${BOMAGENT_MALWARE_SCAN_CLAMD_ADDR-}"
+  # BOMAGENT_CA_BUNDLE: /etc/bomagent/ca.pem   # customer CA for the IdP/model endpoints
+  #                                            # (added by a separate change; see README)
+
+services:
+  # ---------------------------------------------------------------- data
+  postgres:
+    <<: *hardening
+    image: pgvector/pgvector:0.8.7-pg16-trixie # pin by digest at release
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    networks: [db]
+    mem_limit: 4g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # Runs once per start: creates the three database roles and the database (bootstrap, as
+  # the administrator), then applies the migrations as the migrator role. Idempotent.
+  # The bootstrap/migrate commands read plain environment variables (no *_FILE support),
+  # so the shell reads the secret files into the environment of this one process only.
+  migrate:
+    <<: *app
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [db]
+    mem_limit: 512m
+    secrets:
+      [admin_database_url, migrator_database_url, migrator_password, app_password, platform_password]
+    environment:
+      BOMAGENT_ENVIRONMENT: prod
+      BOMAGENT_DATABASE_NAME: bomagent
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        BOMAGENT_ADMIN_DATABASE_URL="$$(cat /run/secrets/admin_database_url)"
+        BOMAGENT_MIGRATOR_PASSWORD="$$(cat /run/secrets/migrator_password)"
+        BOMAGENT_APP_PASSWORD="$$(cat /run/secrets/app_password)"
+        BOMAGENT_PLATFORM_PASSWORD="$$(cat /run/secrets/platform_password)"
+        BOMAGENT_MIGRATOR_DATABASE_URL="$$(cat /run/secrets/migrator_database_url)"
+        export BOMAGENT_ADMIN_DATABASE_URL BOMAGENT_MIGRATOR_PASSWORD BOMAGENT_APP_PASSWORD
+        export BOMAGENT_PLATFORM_PASSWORD BOMAGENT_MIGRATOR_DATABASE_URL
+        python -m bomagent_allinone bootstrap
+        python -m bomagent_allinone migrate
+    healthcheck: { disable: true }
+
+  # ---------------------------------------------------------------- application
+  web:
+    <<: *app
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    environment:
+      <<: *app-env
+      BOMAGENT_ROLE: web
+      BOMAGENT_AUDIT_ANCHOR_DIR: /var/lib/bomagent/anchors
+    secrets: [app_database_url, platform_database_url, llm_gateway_key]
+    volumes:
+      - objects:/var/lib/bomagent/objects
+      - anchors:/var/lib/bomagent/anchors
+    # edge: reaches the identity provider (JWKS) on your network; backend: proxy, models, clamd
+    networks: [edge, backend, db]
+    mem_limit: 2g
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  worker:
+    <<: *app
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    environment:
+      <<: *app-env
+      BOMAGENT_ROLE: worker
+    secrets: [app_database_url, platform_database_url, llm_gateway_key]
+    volumes: ["objects:/var/lib/bomagent/objects"]
+    networks: [backend, db] # both internal: no route to the LAN or the internet
+    mem_limit: 6g # parses customer design files in the resource-limited sandbox
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  # ---------------------------------------------------------------- TLS entry point
+  proxy:
+    <<: *hardening
+    image: caddy:2.8.4-alpine # pin by digest at release
+    restart: unless-stopped
+    depends_on:
+      web: { condition: service_healthy }
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    cap_add: ["NET_BIND_SERVICE"]
+    environment:
+      BOMAGENT_PUBLIC_HOSTNAME: "${BOMAGENT_PUBLIC_HOSTNAME:?set the public host name in .env}"
+      BOMAGENT_IDP_HOSTNAME: "${BOMAGENT_IDP_HOSTNAME-}"
+    ports: ["443:443", "80:80"] # the only published ports of the bundle
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/etc/caddy/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge, backend]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+
+  # ---------------------------------------------------------------- optional (profiles)
+  # Malware scanning of uploads: COMPOSE_PROFILES=clamd and
+  # BOMAGENT_MALWARE_SCAN_CLAMD_ADDR=tcp://clamav:3310. Without it only the EICAR test
+  # signature is blocked. Signatures update over the internet (freshclam); in an air gap
+  # point freshclam at a private mirror (README).
+  clamav:
+    <<: *hardening
+    image: clamav/clamav:1.4.3 # pin by digest at release
+    profiles: ["clamd"]
+    restart: unless-stopped
+    volumes: ["clamav_db:/var/lib/clamav"]
+    networks: [edge, backend]
+    mem_limit: 4g
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  # Local models served by Ollama: COMPOSE_PROFILES=ollama,
+  # BOMAGENT_LLM_GATEWAY_URL=http://ollama:11434. Models are loaded into the ollama volume
+  # while the host is online, or copied in (README).
+  ollama:
+    <<: *hardening
+    image: ollama/ollama:0.40.15 # pin by digest at release
+    profiles: ["ollama"]
+    restart: unless-stopped
+    volumes: ["ollama:/root/.ollama"]
+    networks: [backend]
+    mem_limit: 24g
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Local models on an NVIDIA GPU host (nvidia-container-toolkit installed):
+  # COMPOSE_PROFILES=vllm, BOMAGENT_LLM_GATEWAY_URL=http://vllm:8000/v1. The model weights go
+  # into the vllm_models volume at /models/served.
+  vllm:
+    <<: *hardening
+    image: vllm/vllm-openai:v0.11.0 # pin by digest at release
+    profiles: ["vllm"]
+    restart: unless-stopped
+    command: ["--model", "/models/served", "--served-model-name", "served"]
+    environment:
+      HF_HUB_OFFLINE: "1"
+    volumes: ["vllm_models:/models:ro"]
+    networks: [backend]
+    mem_limit: 48g
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+
+  # Optional identity provider for sites without one. Evaluation/small sites only: it keeps
+  # its data in a file database (volume); for production point it at your own database
+  # (Keycloak docs). Reach it through the proxy: see the commented block in Caddyfile.
+  # Keycloak has no *_FILE variables; its vault reads /run/secrets (UNVERIFIED here: no
+  # docker on the authoring host; test with `docker compose --profile keycloak up`).
+  keycloak:
+    <<: *hardening
+    image: quay.io/keycloak/keycloak:26.4.0 # pin by digest at release
+    profiles: ["keycloak"]
+    restart: unless-stopped
+    command: ["start"]
+    environment:
+      KC_DB: dev-file
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HOSTNAME: "${BOMAGENT_IDP_HOSTNAME-}"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: $${vault.keycloak_admin_password}
+      KC_VAULT: file
+      KC_VAULT_DIR: /run/secrets
+    secrets: [keycloak_admin_password]
+    volumes: ["keycloak_data:/opt/keycloak/data"]
+    networks: [backend]
+    mem_limit: 1g
+    healthcheck:
+      test:
+        ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && echo -e 'GET / HTTP/1.0\\r\\n\\r\\n' >&3"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+networks:
+  edge: {} # reaches your LAN (and the internet unless your firewall says otherwise)
+  backend: { internal: true } # no route out
+  db: { internal: true } # PostgreSQL only
+
+volumes:
+  pgdata: {}
+  objects: {} # customer design files (tenant prefixed); back this up with the database
+  anchors: {} # daily audit-chain anchors: keep a copy off this host (write-once if you can)
+  caddy_data: {}
+  caddy_config: {}
+  clamav_db: {}
+  ollama: {}
+  vllm_models: {}
+  keycloak_data: {}
+
+secrets:
+  postgres_password: { file: ./secrets/postgres_password }
+  admin_database_url: { file: ./secrets/admin_database_url }
+  migrator_database_url: { file: ./secrets/migrator_database_url }
+  app_database_url: { file: ./secrets/app_database_url }
+  platform_database_url: { file: ./secrets/platform_database_url }
+  migrator_password: { file: ./secrets/migrator_password }
+  app_password: { file: ./secrets/app_password }
+  platform_password: { file: ./secrets/platform_password }
+  llm_gateway_key: { file: ./secrets/llm_gateway_key }
+  keycloak_admin_password: { file: ./secrets/keycloak_admin_password }
