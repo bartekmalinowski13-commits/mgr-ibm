@@ -15,13 +15,13 @@ lane C = independent tasks.
 | 5 | T-09 | A | `feat/T-09-fs-object-store` | merged | `9d97122` | platform-common 180 passed (implementer); on integration platform-common + org export + pin 191 passed, isolation 50 passed, mypy (6 service packages) clean; review approved (0 Important), 5 Minor fixed in `07a515f`/`8863da5` (FIFO, directory keys, long names, dir fsync) |
 | 6 | T-03 | B | `feat/T-03-allinone-oidc-csp` | merged | `cc1ca8f` | all-in-one 91 + api 273 passed (implementer); on integration all-in-one + pin 96 passed; review: 1 Important (CSP directive injection through the issuer URL, reproduced by the reviewer) fixed in `d0ccb43` and spot-checked by the orchestrator (7 URLs); redirect URI now required outside local/test |
 | 7 | T-31a | C | `feat/T-31a-spa-generic-oidc` | merged | `fcb07b3` | web vitest 248 passed on integration, tsc clean, biome = baseline (1 warning, 1 info); review approved, 7 Minor; dev-issuer origin binding, cache eviction, replay/error/refresh tests and README fixed in `4a1129e`; open Minors: runtime guard for `/config.json`, retry on transient refresh error, `replaceState` after callback |
-| 8 | T-04b | B | `feat/T-04b-egress-wiring` | implemented (`ed85aff`), in review | | api 280, all-in-one 96, llm 147, pin 5 passed (implementer) |
-| 9 | T-05 | A | `feat/T-05-audit-ip-mode` | implemented (`5c191e2`), in review | | platform-common 193, api 275, isolation 50 passed (implementer) |
+| 8 | T-04b | B | `feat/T-04b-egress-wiring` | fixing review findings | | review: 2 Important (SQS queues and anchor bucket could still reach AWS under local-only; Cognito path not refused) |
+| 9 | T-05 | A | `feat/T-05-audit-ip-mode` | merged | `4a38d02` | on integration: platform-common 193, api 275, isolation 154/3 skipped passed; review approved (0 Important); Minors for follow-up: worker-side default mode, uvicorn access log prints peer IPs |
 | 10 | T-10 | - | | pending | | |
 | 11 | T-11 | C | `feat/T-11-ops-bundle-airgap` | in progress | | |
 | 12 | T-06 | B | | pending | | |
 | 13 | T-18 | C | `chore/T-18-http-isolation` | merged | `0abf725` | isolation 154 passed / 3 skipped on integration; 67 routes, every cross-tenant probe 404, positive controls with the owner's token (reads 2xx/409, writes on a throwaway tenant), 0 leaks; review: 1 Important (no positive control) fixed in `c67bc1d` |
-| 14 | T-13 | - | | pending | | |
+| 14 | T-13 | A | `fix/T-13-maintenance-leader-lock` | in progress | | |
 | 15 | T-15 | - | | pending | | |
 | 16 | T-17 | - | | pending | | |
 | 17 | T-19 | - | | pending | | |
@@ -48,3 +48,4 @@ lane C = independent tasks.
   T-05 (lane A), and the remaining tasks per `03_TASKS.md`.
 - 02:21 usage limit reset; resumed. Disk down to ~530 MB free (macOS update snapshot); `uv cache prune` run. T-03 merged 02:26; T-18 in review; T-04b dispatched.
 - 02:33 T-09 and T-18 merged; T-04b and T-05 in review; T-11 dispatched.
+- 02:36 T-05 merged; T-04b back to the implementer; T-13 dispatched.
