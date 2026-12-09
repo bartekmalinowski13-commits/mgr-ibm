@@ -124,6 +124,19 @@ hybrid variant and no variant is named or badged on the run, BOM and start scree
 but without `read_only`/`cap_drop`/non-root user (their entrypoints need root to start); only the
 application services and the proxy carry the full hardening.
 
+## Behind a customer load balancer
+
+With the bundled Caddy the balancer is handled in Caddy, not in the application. In `Caddyfile`
+uncomment `trusted_proxies static <balancer address>/32` in the global `servers` block (list the
+balancer itself, not a whole LAN range). Caddy then takes the client address from the balancer's
+`X-Forwarded-For`, and `header_up X-Real-IP {client_ip}` hands it to the API, which trusts only
+that header. Without `trusted_proxies`, `{client_ip}` is the TCP peer, exactly as before.
+
+`BOMAGENT_TRUSTED_PROXIES` (CIDRs, with `BOMAGENT_CLIENT_IP_HEADER`) is for installs where the
+application sits directly behind your own proxy or ingress and there is no bundled Caddy, for
+example Kubernetes. The header is then read only from those peers, and the service starts uvicorn
+without its own proxy-header rewriting. Leave it unset with the bundled Caddy.
+
 ## Operate
 
 ```bash

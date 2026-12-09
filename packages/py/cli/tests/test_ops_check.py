@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import socket
 import tempfile
 import threading
@@ -90,7 +91,7 @@ def test_llm_endpoints_refuse_enabled_hosted_models_and_a_public_gateway(healthy
     code, rows, output = _check()
     assert code == 1
     assert _status(rows, "llm-endpoints") == "FAIL"
-    assert "llm.example.com" in rows["llm-endpoints"][1]
+    assert re.search(r"(?<![\w.-])llm\.example\.com(?![\w.-])", rows["llm-endpoints"][1])
     assert GATEWAY_KEY not in output
     assert "/v1" not in output  # host only, never the path
 

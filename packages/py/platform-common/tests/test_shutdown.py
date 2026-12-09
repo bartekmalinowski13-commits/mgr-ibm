@@ -91,3 +91,13 @@ def test_server_config_bounds_the_graceful_shutdown(monkeypatch):
     assert config.proxy_headers is True
     monkeypatch.setenv("BOMAGENT_SHUTDOWN_GRACE_S", "5")
     assert server_config(FastAPI).timeout_graceful_shutdown == 5
+
+
+def test_server_config_keeps_uvicorn_proxy_headers_unless_trusted_proxies_are_set(monkeypatch):
+    monkeypatch.delenv("BOMAGENT_TRUSTED_PROXIES", raising=False)
+    assert server_config(FastAPI).proxy_headers is True
+    monkeypatch.setenv("BOMAGENT_TRUSTED_PROXIES", "  ")
+    assert server_config(FastAPI).proxy_headers is True
+    # the application resolves the client itself: uvicorn must not rewrite the socket peer
+    monkeypatch.setenv("BOMAGENT_TRUSTED_PROXIES", "10.0.0.0/8")
+    assert server_config(FastAPI).proxy_headers is False

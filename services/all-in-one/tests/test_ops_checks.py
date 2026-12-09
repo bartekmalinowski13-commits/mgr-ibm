@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 import pytest
 
@@ -91,7 +92,7 @@ def test_egress_policy_refuses_enabled_hosted_models_and_public_gateway(healthy,
     code, rows, output = _check()
     assert code == 1
     assert _status(rows, "egress-policy") == "FAIL"
-    assert "llm.example.com" in rows["egress-policy"][1]
+    assert re.search(r"(?<![\w.-])llm\.example\.com(?![\w.-])", rows["egress-policy"][1])
     assert GATEWAY_KEY not in output
 
 
