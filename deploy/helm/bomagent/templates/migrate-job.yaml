@@ -25,8 +25,7 @@ spec:
         app.kubernetes.io/component: migrate
     spec:
       restartPolicy: Never
-      # default service account on purpose: a pre-install hook runs before the chart's own
-      # ServiceAccount exists, and the job needs no Kubernetes API access
+      serviceAccountName: {{ include "bomagent.serviceAccountName" . }}
       automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:

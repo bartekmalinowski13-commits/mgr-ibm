@@ -2,7 +2,7 @@
 
 ``helm`` is not required: values.yaml is parsed as YAML and the templates are checked as text for
 the security-relevant shape (they are Go templates, not YAML). When ``helm`` is on PATH the chart
-is also rendered and the rendered objects are checked; CI (workflow ``onprem``) additionally runs
+is also rendered and the rendered objects are checked; CI (workflow ``helm``) additionally runs
 ``helm lint`` and kube-linter.
 """
 
@@ -197,7 +197,7 @@ def test_config_mirrors_the_compose_bundle() -> None:
 
 
 def test_ci_workflow_pins_actions_and_lints_the_chart() -> None:
-    text = (ROOT / ".github" / "workflows" / "onprem.yml").read_text(encoding="utf-8")
+    text = (ROOT / ".github" / "workflows" / "helm.yml").read_text(encoding="utf-8")
     for use in re.findall(r"uses:\s*(\S+)", text):
         assert re.search(r"@[0-9a-f]{40}$", use), f"action not pinned by SHA: {use}"
     assert "helm lint" in text

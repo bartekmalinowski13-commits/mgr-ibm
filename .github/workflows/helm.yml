@@ -1,25 +1,20 @@
-# On-prem deliverables: lints the Helm chart (deploy/helm/bomagent). Runs when the chart or this
+# Helm chart CI: lints the Helm chart (deploy/helm/bomagent). Runs when the chart or this
 # workflow changes. The chart is rendered with placeholder values (no secrets) and the output is
 # checked by kube-linter. Actions are pinned by commit SHA.
-name: onprem
+name: helm
 
 on:
   pull_request:
     paths:
       - "deploy/helm/**"
-      - ".github/workflows/onprem.yml"
-  push:
-    branches: [main]
-    paths:
-      - "deploy/helm/**"
-      - ".github/workflows/onprem.yml"
+      - ".github/workflows/helm.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: onprem-${{ github.ref }}
+  group: helm-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

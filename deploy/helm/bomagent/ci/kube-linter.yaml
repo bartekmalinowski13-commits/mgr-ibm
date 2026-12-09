@@ -1,6 +1,3 @@
-# kube-linter configuration for the chart (CI). All default checks stay on; the only exclusion:
+# kube-linter configuration for the chart (CI): all default checks stay on, no exclusions.
 checks:
-  exclude:
-    # The migrate hook runs before the chart's ServiceAccount exists (pre-install), needs no
-    # Kubernetes API access and mounts no token (automountServiceAccountToken: false).
-    - default-service-account
+  doNotAutoAddDefaults: false

@@ -101,7 +101,7 @@ fails the upgrade stops and the running pods stay as they were.
 
 - `tests/deploy/test_helm_values.py`: values defaults and template shape (no `helm` needed); it
   also renders the chart when `helm` is on PATH.
-- CI (`.github/workflows/onprem.yml`): `helm lint --strict` and `helm template | kube-linter`.
+- CI (`.github/workflows/helm.yml`): `helm lint --strict` and `helm template | kube-linter`.
 
 ## Unverified
 
