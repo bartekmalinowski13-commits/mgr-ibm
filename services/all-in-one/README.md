@@ -51,7 +51,8 @@ S3-compatible store, IdP, SMTP relay). At start-up, before any client is created
 `SSL_CERT_FILE` (stdlib `ssl`, httpx), `REQUESTS_CA_BUNDLE` and `AWS_CA_BUNDLE` (botocore) unless the
 operator already set them; the log names the variables and the path. A missing file stops the start
 with an error naming `BOMAGENT_CA_BUNDLE`. The split services get the same through
-`bomagent_common.shutdown.serve`. Postgres keeps its own `BOMAGENT_DB_SSL_ROOT_CERT`.
+`bomagent_common.shutdown.serve`. By default (`BOMAGENT_CA_BUNDLE_MODE=append`) the internal CA is added to the public roots, so
+hosted endpoints keep working; `replace` trusts the internal CA only (air-gapped plants). Postgres keeps its own `BOMAGENT_DB_SSL_ROOT_CERT`.
 
 ## Testing
 
