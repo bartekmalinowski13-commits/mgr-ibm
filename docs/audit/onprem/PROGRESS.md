@@ -12,15 +12,15 @@ lane C = independent tasks.
 | 2 | T-01 | A | `feat/T-01-secret-files` | merged | `8a39182` | test_secret_files 22 passed (RED 18 failed); platform-common+api+all-in-one 472 passed; workers 89 passed (2 known macOS env failures); review: 0 Critical/Important, 4 Minor (case-sensitive both-set check, URL password not percent-decoded) left for follow-up |
 | 3 | T-02 | B | `feat/T-02-secure-image-posture` | merged | `2c09abd` | all-in-one 58 passed, api 273 passed (run separately); on integration all-in-one+pin 63 passed, api 273 passed; review: 1 Important (class name for the fs store) + 3 Minor fixed in `591dee2`; posture removed from `/readyz` (see log) |
 | 4 | T-04a | C | `feat/T-04a-egress-policy` | merged | `51c955a` | llm + pin test 150 passed; review: 1 Important (dotless numeric hosts like `http://134744072` resolve to public IPs) fixed in `029d2c4`, plus backslash parser differential; spot-checked 17 URLs by the orchestrator |
-| 5 | T-09 | A | `feat/T-09-fs-object-store` | review approved (0 Important), fixing 5 Minor | | platform-common 176, services 390 (2 known macOS), isolation 50 passed (implementer) |
+| 5 | T-09 | A | `feat/T-09-fs-object-store` | merged | `9d97122` | platform-common 180 passed (implementer); on integration platform-common + org export + pin 191 passed, isolation 50 passed, mypy (6 service packages) clean; review approved (0 Important), 5 Minor fixed in `07a515f`/`8863da5` (FIFO, directory keys, long names, dir fsync) |
 | 6 | T-03 | B | `feat/T-03-allinone-oidc-csp` | merged | `cc1ca8f` | all-in-one 91 + api 273 passed (implementer); on integration all-in-one + pin 96 passed; review: 1 Important (CSP directive injection through the issuer URL, reproduced by the reviewer) fixed in `d0ccb43` and spot-checked by the orchestrator (7 URLs); redirect URI now required outside local/test |
 | 7 | T-31a | C | `feat/T-31a-spa-generic-oidc` | merged | `fcb07b3` | web vitest 248 passed on integration, tsc clean, biome = baseline (1 warning, 1 info); review approved, 7 Minor; dev-issuer origin binding, cache eviction, replay/error/refresh tests and README fixed in `4a1129e`; open Minors: runtime guard for `/config.json`, retry on transient refresh error, `replaceState` after callback |
-| 8 | T-04b | B | `feat/T-04b-egress-wiring` | in progress | | |
-| 9 | T-05 | A | | pending | | |
+| 8 | T-04b | B | `feat/T-04b-egress-wiring` | implemented (`ed85aff`), in review | | api 280, all-in-one 96, llm 147, pin 5 passed (implementer) |
+| 9 | T-05 | A | `feat/T-05-audit-ip-mode` | implemented (`5c191e2`), in review | | platform-common 193, api 275, isolation 50 passed (implementer) |
 | 10 | T-10 | - | | pending | | |
-| 11 | T-11 | - | | pending | | |
+| 11 | T-11 | C | `feat/T-11-ops-bundle-airgap` | in progress | | |
 | 12 | T-06 | B | | pending | | |
-| 13 | T-18 | C | `chore/T-18-http-isolation` | implemented (`82a3374`), in review | | isolation 134 passed / 3 skipped; 67 routes: 40 cross-tenant probes all 404, 0 leaks (implementer) |
+| 13 | T-18 | C | `chore/T-18-http-isolation` | merged | `0abf725` | isolation 154 passed / 3 skipped on integration; 67 routes, every cross-tenant probe 404, positive controls with the owner's token (reads 2xx/409, writes on a throwaway tenant), 0 leaks; review: 1 Important (no positive control) fixed in `c67bc1d` |
 | 14 | T-13 | - | | pending | | |
 | 15 | T-15 | - | | pending | | |
 | 16 | T-17 | - | | pending | | |
@@ -46,4 +46,5 @@ lane C = independent tasks.
   was running in lane C (branch `chore/T-18-http-isolation`; if the lane has uncommitted changes and no report file,
   restart the task). Next: read the reviews, fix Important findings, gate, merge T-09 and T-03; then T-04b (lane B),
   T-05 (lane A), and the remaining tasks per `03_TASKS.md`.
-- 02:21 usage limit reset; resumed. Disk down to ~530 MB free (macOS update snapshot); `uv cache prune` run. T-03 merged 02:35; T-18 in review; T-04b dispatched.
+- 02:21 usage limit reset; resumed. Disk down to ~530 MB free (macOS update snapshot); `uv cache prune` run. T-03 merged 02:26; T-18 in review; T-04b dispatched.
+- 02:45 T-09 and T-18 merged; T-04b and T-05 in review; T-11 dispatched.
