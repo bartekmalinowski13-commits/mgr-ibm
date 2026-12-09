@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { nextLanguage } from "../lib/i18n";
 import { type NewRunPreset, type PageOptions, type SheetSlotName, ShellCtx } from "../lib/layout";
 import { authConfig, logoutTarget } from "../lib/oidc";
 import { useMe, useProjects, useUsage } from "../lib/queries";
@@ -199,7 +200,7 @@ export function Shell() {
           <button
             type="button"
             className={cn(navItem, "py-1.5 text-[14px]")}
-            onClick={() => void i18n.changeLanguage(i18n.language.startsWith("pl") ? "en" : "pl")}
+            onClick={() => void i18n.changeLanguage(nextLanguage(i18n.language))}
           >
             <Languages size={16} aria-hidden /> {t("nav.language")}
           </button>

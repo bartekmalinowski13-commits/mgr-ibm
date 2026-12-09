@@ -9,7 +9,11 @@ Tailwind, components from `@bomagent/ui`), following `docs/design/UX_GUIDELINES.
   (variant A / B / both), live run progress (SSE over fetch), BOM table with the
   provenance stripe and item panel (rationale, knowledge-base sources, findings,
   correction as a new version), CSV export, audit log with chain verification, settings
-  (members, invitations, API keys, usage and limits, SSO placeholder). PL + EN.
+  (members, invitations, API keys, usage and limits, SSO placeholder). PL + EN + DE.
+- **Languages:** `src/locales/{pl,en,de}.json`; the sidebar button cycles pl, en, de, and a German browser
+  starts in German. `de.json` is a machine-drafted translation pending native review. Every key of
+  `en.json` must exist in `pl.json` and `de.json` with the same `{{placeholders}}`
+  (`src/lib/i18n.test.ts`).
 - **Talks to:** only the `/v1` API through the typed `@bomagent/api-client`.
 - **Errors and retries:** `problemMessage()` localises problems by slug, else the server detail,
   else a message for the HTTP status (413, 429, 5xx, generic). Creating requests reuse one
