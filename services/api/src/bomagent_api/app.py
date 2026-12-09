@@ -415,7 +415,7 @@ def create_app(
 
 def _install_guards(app: FastAPI, settings: Settings) -> None:
     """URL/upload guards, per-IP limits and security headers on every response."""
-    install_origin(app, header=settings.client_ip_header)
+    install_origin(app, header=settings.client_ip_header, audit_ip_mode=settings.audit_ip_mode)
     install_ip_limits(app, enabled=settings.ip_limits_on, header=settings.client_ip_header)
     if not settings.client_ip_header and settings.environment not in {"local", "test"}:
         # behind a proxy the socket peer is the proxy: the per-IP limits stay off and audit
