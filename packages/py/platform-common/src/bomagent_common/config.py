@@ -111,6 +111,10 @@ class ServiceSettings(BaseSettings):
     # OpenTelemetry: OTLP/HTTP endpoint of the collector, e.g. http://otel-lgtm:4318
     otel_exporter_otlp_endpoint: str | None = Field(default=None)
     otel_console_exporter: bool = False
+    # Prometheus scrape endpoint ``GET /metrics`` (off = 404). With a token, scrapes must send
+    # ``Authorization: Bearer <token>``; ``BOMAGENT_METRICS_TOKEN_FILE`` is supported.
+    metrics_enabled: bool = False
+    metrics_token: str | None = Field(default=None, repr=False)
 
     # AWS-compatible endpoints (moto locally, real AWS in the cloud: leave None)
     aws_region: str = "eu-central-1"

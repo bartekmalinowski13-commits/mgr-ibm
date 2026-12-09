@@ -162,3 +162,10 @@ to a ticket.
 `tests/deploy/test_onprem_compose.py` checks the files statically (hardening, secrets only from
 files, one published entry point, every `BOMAGENT_*` name known to the code). `docker compose
 config` and a start were not run when it was written.
+
+## Monitoring (optional)
+
+`BOMAGENT_METRICS_ENABLED=true` (with `BOMAGENT_METRICS_TOKEN_FILE` for a bearer token) exposes
+`/metrics` on the API. It is off in this bundle. `prometheus/alerts.yaml` holds example alert rules
+(queue backlog, dead letters, run failure ratio, LLM p95 latency, scrape absent); check them with
+`promtool check rules`.

@@ -33,6 +33,7 @@ from bomagent_common.messaging import (
     Queue,
 )
 from bomagent_common.outbox import cleanup_sent, deliver
+from bomagent_common.queue_stats import read_queue_depth
 from bomagent_common.telemetry import get_tracer
 from bomagent_common.tenancy import TenantContext
 
@@ -244,6 +245,21 @@ async def expire_rate_windows(
     return int(result.rowcount or 0)
 
 
+async def publish_queue_depth(platform_engine: AsyncEngine, queues: Mapping[str, Queue]) -> None:
+    """Queue depth for ``/metrics`` (platform role, leader only, no tenant label). Best effort:
+    a failing read must not stop the sweep. Known queues with no rows report zero, so a
+    drained queue does not keep its last non-zero value."""
+    try:
+        async with platform_transaction(platform_engine) as conn:
+            depths = {d.queue: d for d in await read_queue_depth(conn)}
+    except Exception as exc:
+        log.warning("queue_depth_unavailable", error=type(exc).__name__)
+        return
+    for name in sorted(set(depths) | set(queues)):
+        depth = depths.get(name)
+        metrics.set_queue_depth(name, depth.ready if depth else 0, depth.dead if depth else 0)
+
+
 async def sweep(
     engine: AsyncEngine,
     platform_engine: AsyncEngine,
@@ -313,6 +329,7 @@ async def _sweep(
     async with platform_transaction(platform_engine) as conn:
         tenants = (await conn.execute(text("SELECT id FROM tenancy.tenants"))).scalars().all()
     totals = _empty_totals()
+    await publish_queue_depth(platform_engine, queues)
     totals["stale_documents"] = await fail_stale_global_documents(platform_engine)
     now = datetime.now(UTC)
     today = now.date()

@@ -184,3 +184,7 @@ stays a thin adapter and is covered by the HTTP-level tests above.
 supported) starts an async job; `GET .../export/{job_id}` shows its state and `.../download` returns a
 5-minute signed link. Every step is audited (`org.export.requested/completed/failed/downloaded`).
 Other organisation ids answer 404. Tests: `services/api/tests/test_org_export.py` (needs PostgreSQL).
+
+## Prometheus `/metrics` (T-33)
+
+Off by default (`404`). `BOMAGENT_METRICS_ENABLED=true` serves the Prometheus text format outside tenant authentication; `BOMAGENT_METRICS_TOKEN` (or `BOMAGENT_METRICS_TOKEN_FILE`) requires `Authorization: Bearer <token>` (constant-time compare, `401` otherwise). Responses are `Cache-Control: no-store`, set no cookie, carry no tenant label and are not part of the OpenAPI document. In `prod` the all-in-one posture line counts "enabled without token" as weak. Example alert rules: `deploy/onprem/prometheus/alerts.yaml`.

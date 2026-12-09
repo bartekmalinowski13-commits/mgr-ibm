@@ -504,3 +504,15 @@ async def test_lock_is_released_after_the_sweep(app_engine, platform_engine, mon
     with pytest.raises(RuntimeError, match="sweep failed"):
         await sweep(app_engine, platform_engine, {}, run_timeout_s=3600)
     assert not await _lock_is_held(platform_engine)  # released although the sweep raised
+
+
+async def test_sweep_publishes_the_queue_depth_gauge(app_engine, platform_engine):
+    from bomagent_common.config import ServiceSettings
+    from bomagent_common.telemetry import configure_telemetry, prometheus_reader
+
+    configure_telemetry(ServiceSettings(service_name="test", environment="test"))
+    await maintenance.publish_queue_depth(platform_engine, {"never-used-queue": InMemoryQueue()})
+    text = prometheus_reader().render()
+    # a known queue without rows reports zero rather than being absent
+    assert 'bomagent_queue_messages{queue="never-used-queue",state="ready"} 0' in text
+    assert 'bomagent_queue_messages{queue="never-used-queue",state="dead"} 0' in text

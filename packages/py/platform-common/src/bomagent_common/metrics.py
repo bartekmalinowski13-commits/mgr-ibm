@@ -18,6 +18,10 @@ truncated, and no free text is ever a label.
 | ``bomagent_malware_scan_duration_s`` | histogram | - |
 | ``bomagent_outbox_sent_total`` / ``bomagent_outbox_dead_total`` | counter | - |
 | ``bomagent_queue_dead_total`` | counter | queue |
+| ``bomagent_llm_call_duration_s`` | histogram | model |
+| ``bomagent_queue_messages`` | gauge | queue, state (ready, dead) |
+
+``tenant`` is never exported on ``/metrics`` (see :mod:`bomagent_common.prometheus`).
 """
 
 from __future__ import annotations
@@ -65,6 +69,12 @@ def _instruments() -> dict[str, Any]:
         ),
         "queue_dead": meter.create_counter(
             "bomagent_queue_dead_total", description="Queue messages dead-lettered"
+        ),
+        "llm_call_duration": meter.create_histogram(
+            "bomagent_llm_call_duration_s", unit="s", description="Wall time of one LLM call"
+        ),
+        "queue_messages": meter.create_gauge(
+            "bomagent_queue_messages", description="Queue messages by state (platform-wide)"
         ),
     }
 
@@ -122,3 +132,17 @@ def record_outbox_dead() -> None:
 
 def record_queue_dead(queue: str) -> None:
     _instruments()["queue_dead"].add(1, {"queue": _label(queue)})
+
+
+def record_llm_call_duration(model: str, seconds: float) -> None:
+    """Wall time of one gateway call (timing only; never inputs or outputs)."""
+    if seconds >= 0:
+        _instruments()["llm_call_duration"].record(seconds, {"model": _label(model)})
+
+
+def set_queue_depth(queue: str, ready: int, dead: int) -> None:
+    """Current depth of one queue: ``ready`` = waiting or in flight, ``dead`` = dead-lettered.
+    Platform-wide, so no tenant label."""
+    gauge = _instruments()["queue_messages"]
+    gauge.set(max(ready, 0), {"queue": _label(queue), "state": "ready"})
+    gauge.set(max(dead, 0), {"queue": _label(queue), "state": "dead"})

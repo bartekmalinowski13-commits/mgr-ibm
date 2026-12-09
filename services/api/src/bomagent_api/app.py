@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, ClassVar, Literal, Self
 
@@ -45,9 +46,10 @@ from bomagent_common.logging import get_logger
 from bomagent_common.mailer import Mailer, mailer_from_settings
 from bomagent_common.messaging import InMemoryQueue, Queue, make_queue
 from bomagent_common.problems import ProblemError, problem_response
+from bomagent_common.prometheus import CONTENT_TYPE as PROMETHEUS_CONTENT_TYPE
 from bomagent_common.service import create_service_app
 from bomagent_common.storage import InMemoryObjectStore, ObjectStore, make_object_store
-from bomagent_common.telemetry import instrument_sqlalchemy
+from bomagent_common.telemetry import instrument_sqlalchemy, prometheus_reader
 from bomagent_kb import KnowledgeBase
 from bomagent_llm.catalog import OVERRIDE_ENV, Catalog, load_catalog
 from bomagent_llm.embeddings import EmbeddingClient, GatewayEmbeddings, HashingEmbeddings
@@ -519,6 +521,7 @@ def create_app(
         app.include_router(router)
 
     _install_guards(app, settings)
+    _install_metrics(app, settings)
 
     if settings.cors_origins:
         app.add_middleware(
@@ -528,6 +531,36 @@ def create_app(
             allow_headers=["Authorization", "Content-Type", "X-Org-Id", "Idempotency-Key"],
         )
     return app
+
+
+def _install_metrics(app: FastAPI, settings: Settings) -> None:
+    """``GET /metrics`` (T-33): Prometheus text, only with ``BOMAGENT_METRICS_ENABLED``.
+
+    Outside tenant authentication on purpose (a scraper has no user): the optional bearer
+    token is the gate, compared in constant time. The body is platform-level (no tenant label,
+    see :mod:`bomagent_common.prometheus`), never cached and never sets a cookie."""
+    if not settings.metrics_enabled:
+        return
+    token = settings.metrics_token.encode() if settings.metrics_token else None
+
+    @app.get("/metrics", include_in_schema=False)
+    async def prometheus_metrics(request: Request) -> Response:
+        no_store = {"Cache-Control": "no-store"}
+        if token is not None:
+            scheme, _, given = request.headers.get("authorization", "").partition(" ")
+            if scheme.lower() != "bearer" or not hmac.compare_digest(given.strip().encode(), token):
+                return Response(
+                    "unauthorized\n",
+                    status_code=401,
+                    media_type="text/plain",
+                    headers={"WWW-Authenticate": "Bearer", **no_store},
+                )
+        reader = prometheus_reader()
+        if reader is None:
+            return Response("metrics unavailable\n", status_code=503, headers=no_store)
+        return Response(
+            reader.render(), headers={"Content-Type": PROMETHEUS_CONTENT_TYPE, **no_store}
+        )
 
 
 def _install_guards(app: FastAPI, settings: Settings) -> None:

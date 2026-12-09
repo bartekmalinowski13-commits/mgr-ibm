@@ -581,7 +581,7 @@ def _install_frontend(app: FastAPI, settings: Settings) -> None:
 
     @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def spa(request: Request, path: str) -> Response:
-        if path == "v1" or path.startswith("v1/"):
+        if path in {"v1", "metrics"} or path.startswith("v1/"):
             err = ProblemError(404, "Not Found", "no such endpoint")
             return problem_response(err.problem, request)
         headers = {"Content-Security-Policy": csp}
