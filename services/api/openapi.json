@@ -925,6 +925,249 @@
         "title": "Evaluation",
         "type": "object"
       },
+      "EvidenceBomVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "content_sha256": {
+            "title": "Content Sha256",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "content_sha256"
+        ],
+        "title": "EvidenceBomVersion",
+        "type": "object"
+      },
+      "EvidenceLine": {
+        "additionalProperties": false,
+        "properties": {
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "provenance": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Provenance"
+            },
+            "title": "Provenance",
+            "type": "object"
+          },
+          "refdes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Refdes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "line",
+          "refdes",
+          "provenance"
+        ],
+        "title": "EvidenceLine",
+        "type": "object"
+      },
+      "EvidencePrompt": {
+        "additionalProperties": false,
+        "properties": {
+          "prompt_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Id"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          }
+        },
+        "required": [
+          "prompt_id",
+          "prompt_version"
+        ],
+        "title": "EvidencePrompt",
+        "type": "object"
+      },
+      "EvidenceRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "EvidenceRevision",
+        "type": "object"
+      },
+      "EvidenceRun": {
+        "additionalProperties": false,
+        "description": "The run as stored. ``model_ids`` and ``prompt_versions`` are read from the provenance\nof the BOM lines (the run record keeps one ``model_id`` only).",
+        "properties": {
+          "design_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceRevision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "input_files": {
+            "items": {
+              "$ref": "#/components/schemas/RunInputFile"
+            },
+            "title": "Input Files",
+            "type": "array"
+          },
+          "kb_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kb Snapshot Id"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "model_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Model Ids",
+            "type": "array"
+          },
+          "prompt_versions": {
+            "items": {
+              "$ref": "#/components/schemas/EvidencePrompt"
+            },
+            "title": "Prompt Versions",
+            "type": "array"
+          },
+          "rule_pack": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Pack"
+          },
+          "rule_pack_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Pack Version"
+          },
+          "runtime": {
+            "title": "Runtime",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "variant": {
+            "title": "Variant",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "variant",
+          "runtime",
+          "model_id",
+          "model_ids",
+          "prompt_versions",
+          "rule_pack",
+          "rule_pack_version",
+          "kb_snapshot_id",
+          "design_revision",
+          "input_files",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "EvidenceRun",
+        "type": "object"
+      },
       "ExportDownload": {
         "additionalProperties": false,
         "description": "Short-lived signed link to the finished export ZIP.",
@@ -2726,6 +2969,38 @@
           "variant"
         ],
         "title": "RunCreate",
+        "type": "object"
+      },
+      "RunEvidence": {
+        "additionalProperties": false,
+        "description": "Design-history evidence of one run: how each BOM value was produced (no file bytes).",
+        "properties": {
+          "bom_version": {
+            "$ref": "#/components/schemas/EvidenceBomVersion"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "run": {
+            "$ref": "#/components/schemas/EvidenceRun"
+          }
+        },
+        "required": [
+          "run",
+          "bom_version",
+          "lines",
+          "generated_at"
+        ],
+        "title": "RunEvidence",
         "type": "object"
       },
       "RunInputFile": {
@@ -10927,6 +11202,159 @@
           }
         },
         "summary": "Live run progress (Server-Sent Events)",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/v1/runs/{run_id}/evidence": {
+      "get": {
+        "operationId": "run_evidence_v1_runs__run_id__evidence_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-org-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Org-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunEvidence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Problem details (RFC 9457)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Problem details (RFC 9457)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Problem details (RFC 9457)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Problem details (RFC 9457)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Problem details (RFC 9457)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Problem details (RFC 9457)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Problem details (RFC 9457)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "summary": "Evidence of a run for design-history files (provenance of every BOM value)",
         "tags": [
           "runs"
         ]

@@ -24,6 +24,7 @@ from bomagent_api.schemas import (
     Page,
     Run,
     RunCreate,
+    RunEvidence,
     RunStep,
     problem_responses,
 )
@@ -283,6 +284,16 @@ async def export_bom_xlsx(
         media_type=XLSX_TYPE,
         headers=_export_headers(run_id, exported, "xlsx"),
     )
+
+
+@router.get(
+    "/{run_id}/evidence",
+    summary="Evidence of a run for design-history files (provenance of every BOM value)",
+)
+async def run_evidence(request: Request, ctx: OrgContext, run_id: uuid.UUID) -> RunEvidence:
+    # Same permission as the BOM export; JSON only, never file bytes or download URLs.
+    require(ctx, "bom.export")
+    return await service.run_evidence(request.app.state.engine, run_id)
 
 
 @router.get("/{run_id}/bom/versions", summary="Version history of a run's BOM")
