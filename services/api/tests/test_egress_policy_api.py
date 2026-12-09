@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -156,7 +157,7 @@ def test_problem_messages_never_echo_credentials_in_urls(local_catalog: None) ->
     with pytest.raises(RuntimeError) as exc:
         _app(llm_gateway_url="https://svcuser:svcpass@api.example.com/v1?k=querysecret")
     text = str(exc.value)
-    assert "api.example.com" in text
+    assert re.search(r"\bendpoint api\.example\.com is not\b", text)
     for leaked in ("svcuser", "svcpass", "querysecret"):
         assert leaked not in text
 
