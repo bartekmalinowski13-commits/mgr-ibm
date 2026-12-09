@@ -6,6 +6,7 @@ import os
 import socket
 import tempfile
 import threading
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -47,7 +48,7 @@ def _status(rows: dict[str, tuple[str, str]], name: str) -> str:
 @pytest.fixture
 def healthy(monkeypatch, tmp_path, db_urls):
     store = tmp_path / "objects"
-    store.mkdir()
+    (store / "bomagent-local-files").mkdir(parents=True)  # the app creates it, check must not
     monkeypatch.setenv("BOMAGENT_DATABASE_URL", db_urls.app)
     monkeypatch.setenv("BOMAGENT_MIGRATOR_DATABASE_URL", db_urls.migrator)
     monkeypatch.setenv("BOMAGENT_OBJECT_STORE_DIR", str(store))
@@ -174,6 +175,56 @@ def test_the_installed_allinone_entry_point_is_discovered(healthy):
     assert {"settings", "auth-config", "egress-policy"} <= set(rows)
 
 
+def test_a_plugin_exiting_or_returning_garbage_is_isolated(healthy, monkeypatch):
+    def leave():
+        raise SystemExit(3)
+
+    bad_status = lambda: [ops.CheckResult("MAYBE", "x", "y")]  # type: ignore[arg-type]  # noqa: E731
+    not_a_list = lambda: None  # noqa: E731
+    _plugins(
+        monkeypatch,
+        _FakeEntryPoint("a", leave),
+        _FakeEntryPoint("b", bad_status),
+        _FakeEntryPoint("c", not_a_list),
+    )
+    code, rows, _ = _check()
+    assert code == 1
+    assert rows["plugin:a"] == ("FAIL", "check raised SystemExit")
+    assert rows["plugin:b"] == ("FAIL", "check raised TypeError")
+    assert rows["plugin:c"] == ("FAIL", "check raised TypeError")
+
+
+# ---------------------------------------------------------------- unexpected exceptions
+
+
+def test_an_unexpected_exception_is_one_fail_line_and_the_rest_still_runs(healthy, monkeypatch):
+    def boom():
+        raise RuntimeError("secret-xyz")
+
+    monkeypatch.setattr(ops, "_check_clamd", boom)
+    code, rows, output = _check()
+    assert code == 1
+    assert rows["clamd"] == ("FAIL", "check raised RuntimeError")
+    assert "secret-xyz" not in output
+    assert _status(rows, "database") == "OK"  # the other checks are still reported
+    assert _status(rows, "object-store") == "OK"
+
+
+def test_a_broken_catalogue_override_fails_llm_endpoints_only(healthy, monkeypatch, tmp_path):
+    bad = tmp_path / "override.yaml"
+    bad.write_text("enable: [unclosed\n  - : :")
+    monkeypatch.setenv("BOMAGENT_CATALOG_OVERRIDE", str(bad))
+    monkeypatch.setenv("BOMAGENT_EGRESS_POLICY", "local-only")
+    code, rows, _ = _check()
+    assert code == 1
+    assert _status(rows, "llm-endpoints") == "FAIL"
+    assert _status(rows, "database") == "OK"
+
+
+def test_the_typer_app_never_prints_frame_locals():
+    assert ops.app.pretty_exceptions_show_locals is False
+
+
 # ---------------------------------------------------------------- database / migrations
 
 
@@ -214,6 +265,30 @@ def test_migrations_are_skipped_when_the_role_cannot_read_the_revision(healthy, 
     assert "BOMAGENT_MIGRATOR_DATABASE_URL" in rows["migrations"][1]
 
 
+def test_a_never_migrated_database_fails(healthy, monkeypatch, db_urls):
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+
+    name = f"ops_empty_{uuid.uuid4().hex[:8]}"
+    admin = make_url(db_urls.admin)
+    engine = create_engine(admin.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{name}"'))
+    try:
+        monkeypatch.delenv("BOMAGENT_MIGRATOR_DATABASE_URL")
+        monkeypatch.setenv(
+            "BOMAGENT_DATABASE_URL", admin.set(database=name).render_as_string(hide_password=False)
+        )
+        code, rows, _ = _check()
+        assert code == 1
+        assert _status(rows, "migrations") == "FAIL"
+        assert "never migrated" in rows["migrations"][1]
+    finally:
+        with engine.connect() as conn:
+            conn.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+        engine.dispose()
+
+
 def test_migrator_failure_does_not_leak_its_password(healthy, monkeypatch):
     monkeypatch.setenv("BOMAGENT_MIGRATOR_DATABASE_URL", f"postgresql://m:{PASSWORD}@127.0.0.1:1/x")
     _, rows, output = _check()
@@ -231,6 +306,22 @@ def test_object_store_unwritable_fails(healthy, monkeypatch, tmp_path):
     code, rows, _ = _check()
     assert code == 1
     assert _status(rows, "object-store") == "FAIL"
+
+
+def test_object_store_probe_neither_creates_the_root_nor_leaves_a_directory(
+    healthy, monkeypatch, tmp_path
+):
+    empty = tmp_path / "fresh-volume"
+    empty.mkdir()
+    monkeypatch.setenv("BOMAGENT_OBJECT_STORE_DIR", str(empty))
+    code, rows, _ = _check()
+    assert code == 1
+    assert _status(rows, "object-store") == "FAIL"
+    assert list(empty.iterdir()) == []  # the bucket directory was not created
+    (empty / "bomagent-local-files").mkdir()
+    _, rows, _ = _check()
+    assert _status(rows, "object-store") == "OK"
+    assert list((empty / "bomagent-local-files").iterdir()) == []  # no ops-check/ left behind
 
 
 def test_object_store_in_memory_and_s3_are_skipped(healthy, monkeypatch):
@@ -301,6 +392,14 @@ def test_clamd_unreachable_and_bad_address_fail(healthy, monkeypatch):
     _, rows, _ = _check()
     assert _status(rows, "clamd") == "FAIL"
     assert "tcp://" in rows["clamd"][1]
+    monkeypatch.setenv("BOMAGENT_MALWARE_SCAN_CLAMD_ADDR", "tcp://u:pw-Qq77@clamav:abc")
+    _, rows, output = _check()
+    assert rows["clamd"][0] == "FAIL"
+    assert "pw-Qq77" not in output
+    assert "invalid literal" not in output
+    monkeypatch.setenv("BOMAGENT_MALWARE_SCAN_CLAMD_ADDR", "tcp://clamav:abc")
+    _, rows, _ = _check()
+    assert rows["clamd"] == ("FAIL", "BOMAGENT_MALWARE_SCAN_CLAMD_ADDR: port must be a number")
 
 
 def test_clamd_unix_socket_ok(healthy, monkeypatch):
@@ -352,6 +451,16 @@ def test_hide_secrets_masks_values_the_environment_holds(monkeypatch):
     assert PASSWORD not in hidden
     assert GATEWAY_KEY not in hidden
     assert ops._hide_secrets("plain text") == "plain text"
+
+
+def test_hide_secrets_keeps_non_secret_words(monkeypatch):
+    monkeypatch.setenv("BOMAGENT_AUTH_MODE", "oidc")
+    monkeypatch.setenv("BOMAGENT_EGRESS_POLICY", "local-only")
+    monkeypatch.setenv("BOMAGENT_SMTP_PASSWORD", PASSWORD)
+    assert ops._hide_secrets("auth mode oidc, policy local-only") == (
+        "auth mode oidc, policy local-only"
+    )
+    assert PASSWORD not in ops._hide_secrets(PASSWORD)
 
 
 def test_exit_code_is_zero_without_failures_and_one_with(healthy, monkeypatch):

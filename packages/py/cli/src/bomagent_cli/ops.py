@@ -44,7 +44,12 @@ from bomagent_common.storage import make_object_store
 from bomagent_llm.catalog import load_catalog
 from bomagent_llm.eu_guard import check_local_only, is_private_endpoint
 
-app = typer.Typer(no_args_is_help=True, add_completion=False, help="BOM Agent operator helpers")
+app = typer.Typer(
+    no_args_is_help=True,
+    add_completion=False,
+    help="BOM Agent operator helpers",
+    pretty_exceptions_show_locals=False,  # frame locals can hold secrets (URLs, passwords)
+)
 
 _SECRET_MARKERS = ("KEY", "SECRET", "PASSWORD", "TOKEN", "URL")
 
@@ -495,7 +500,9 @@ def _secret_values() -> set[str]:
         if name.endswith("_FILE"):
             with contextlib.suppress(OSError, UnicodeDecodeError):
                 candidates.append(Path(value).read_text(encoding="utf-8").strip())
-        elif any(marker in name for marker in _BUNDLE_SECRET_MARKERS):
+        elif name not in _BUNDLE_PLAIN_SETTINGS and any(
+            marker in name for marker in _BUNDLE_SECRET_MARKERS
+        ):
             candidates.append(value.strip())
         for candidate in [*candidates, value]:
             if "://" in candidate:
@@ -559,7 +566,7 @@ def _check_database(settings: ServiceSettings | None) -> list[CheckResult]:
         try:
             with engine.connect() as conn:
                 role = conn.execute(text("SELECT current_user")).scalar()
-                current = _alembic_current(conn) if not _env_value(_MIGRATOR_ENV) else None
+                current = _revision(conn) if not _env_value(_MIGRATOR_ENV) else None
         finally:
             engine.dispose()
     except Exception as exc:  # the message may contain the connection string
@@ -573,7 +580,7 @@ def _check_database(settings: ServiceSettings | None) -> list[CheckResult]:
             engine = create_engine(migrator, connect_args={"connect_timeout": _NETWORK_TIMEOUT_S})
             try:
                 with engine.connect() as conn:
-                    current = _alembic_current(conn)
+                    current = _revision(conn)
             finally:
                 engine.dispose()
         except Exception as exc:
@@ -583,8 +590,17 @@ def _check_database(settings: ServiceSettings | None) -> list[CheckResult]:
     return results
 
 
+def _revision(conn: Connection) -> str | None:
+    """The revision, ``missing`` (never migrated) or ``unreadable`` (no SELECT grant)."""
+    if conn.execute(text("SELECT to_regclass('public.alembic_version')")).scalar() is None:
+        return "missing"
+    return _alembic_current(conn)
+
+
 def _check_head(current: str | None) -> CheckResult:
     head = _alembic_head()
+    if current == "missing":
+        return _fail("migrations", f"the database was never migrated; head is {head}")
     if current == "unreadable":
         return _skip(
             "migrations",
@@ -606,43 +622,61 @@ async def _probe_store(store: Any, key: str) -> None:
         await store.delete(key)
 
 
+def _store_skip(settings: ServiceSettings) -> CheckResult:
+    if (
+        settings.s3_endpoint_url
+        or settings.aws_endpoint_url
+        or settings.environment
+        not in (
+            "local",
+            "test",
+        )
+    ):
+        return _skip("object-store", "S3 store: not probed (nothing is written to a bucket)")
+    return _skip("object-store", "in-memory store (local/test)")
+
+
 def _check_object_store(settings: ServiceSettings | None) -> CheckResult:
     if settings is None:
         return _skip("object-store", "settings did not load")
     if not settings.object_store_dir:
-        if (
-            settings.s3_endpoint_url
-            or settings.aws_endpoint_url
-            or settings.environment
-            not in (
-                "local",
-                "test",
-            )
-        ):
-            return _skip("object-store", "S3 store: not probed (nothing is written to a bucket)")
-        return _skip("object-store", "in-memory store (local/test)")
+        return _store_skip(settings)
+    bucket = _env_value("BOMAGENT_FILES_BUCKET") or "bomagent-local-files"
+    root = Path(settings.object_store_dir) / bucket
+    if not root.is_dir():  # the app creates it; a probe must not (owner and mode would be ours)
+        return _fail("object-store", "the store directory does not exist (not created by check)")
     try:
-        bucket = _env_value("BOMAGENT_FILES_BUCKET") or "bomagent-local-files"
         store = make_object_store(settings, bucket, enforce_tenant=False)
         asyncio.run(_probe_store(store, f"ops-check/{uuid.uuid4().hex}.probe"))
     except OSError as exc:
         return _fail("object-store", f"cannot write ({type(exc).__name__}: {exc.strerror})")
     except Exception as exc:
         return _fail("object-store", f"cannot write ({type(exc).__name__})")
+    finally:
+        with contextlib.suppress(OSError):  # best effort: only an empty directory goes
+            (root / "ops-check").rmdir()
     return _ok("object-store", "wrote, read and deleted a probe file")
 
 
 def _clamd_ping(address: str, timeout_s: float = _NETWORK_TIMEOUT_S) -> str:
     """The reply to ``PING`` (``PONG``); raises ``ValueError`` for an unusable address."""
-    if address.startswith("unix://") and address.removeprefix("unix://"):
+    unix_path = address.removeprefix("unix://") if address.startswith("unix://") else ""
+    host, _, port_text = address.removeprefix("tcp://").partition(":")
+    if unix_path:
         sock = socket.socket(socket.AF_UNIX)
-        sock.settimeout(timeout_s)
-        sock.connect(address.removeprefix("unix://"))
-    elif address.startswith("tcp://") and address.removeprefix("tcp://").partition(":")[0]:
-        host, _, port = address.removeprefix("tcp://").partition(":")
-        sock = socket.create_connection((host, int(port or _CLAMD_DEFAULT_PORT)), timeout_s)
-    else:
+        with contextlib.ExitStack() as stack:
+            stack.callback(sock.close)
+            sock.settimeout(timeout_s)
+            sock.connect(unix_path)
+            return _ping(sock)
+    if not address.startswith("tcp://") or not host or "@" in host:
         raise ValueError("address must be tcp://host[:port] or unix:///path")
+    if port_text and not (port_text.isascii() and port_text.isdigit()):
+        raise ValueError("port must be a number")
+    return _ping(socket.create_connection((host, int(port_text or _CLAMD_DEFAULT_PORT)), timeout_s))
+
+
+def _ping(sock: socket.socket) -> str:
     with sock:
         sock.sendall(b"zPING\0")
         reply = b""
@@ -660,7 +694,7 @@ def _check_clamd() -> CheckResult:
         return _skip("clamd", "not configured (only the EICAR test signature is detected)")
     try:
         reply = _clamd_ping(address)
-    except ValueError as exc:
+    except ValueError as exc:  # fixed messages only (see _clamd_ping)
         return _fail("clamd", f"{_CLAMD_ENV}: {exc}")
     except (OSError, TimeoutError) as exc:
         return _fail("clamd", f"no answer from clamd ({type(exc).__name__})")
@@ -673,10 +707,19 @@ ENTRY_POINT_GROUP = "bomagent.ops_checks"
 ServiceCheck = Callable[[], list[CheckResult]]
 
 
+def _valid(results: object) -> list[CheckResult]:
+    if not isinstance(results, list) or not all(
+        isinstance(r, CheckResult) and r.status in ("OK", "FAIL", "SKIP") for r in results
+    ):
+        raise TypeError("invalid check result")
+    return results
+
+
 def _service_checks() -> list[CheckResult]:
     """Checks registered by service packages (entry-point group ``bomagent.ops_checks``): the
     CLI sits below the services in the import layers, so they plug in instead of being
-    imported. Run in name order; a plugin that raises is one FAIL naming it and the exception
+    imported. Run in name order; a plugin that raises (``SystemExit`` included) or returns
+    something that is not a list of valid results is one FAIL naming it and the exception
     type, never the message."""
     plugins = sorted(entry_points(group=ENTRY_POINT_GROUP), key=lambda ep: ep.name)
     if not plugins:
@@ -685,19 +728,29 @@ def _service_checks() -> list[CheckResult]:
     for plugin in plugins:
         try:
             check_fn: ServiceCheck = plugin.load()
-            results.extend(check_fn())
-        except Exception as exc:
+            results.extend(_valid(check_fn()))
+        except (Exception, SystemExit) as exc:
             results.append(_fail(f"plugin:{plugin.name}", f"check raised {type(exc).__name__}"))
     return results
+
+
+def _guarded(name: str, fn: Callable[[], CheckResult | list[CheckResult]]) -> list[CheckResult]:
+    """One check's results; an unexpected exception is one FAIL with its type only, so the
+    report is always complete (and no message or traceback can carry a secret)."""
+    try:
+        out = fn()
+    except Exception as exc:
+        return [_fail(name, f"check raised {type(exc).__name__}")]
+    return out if isinstance(out, list) else [out]
 
 
 def run_checks() -> list[CheckResult]:
     settings = _base_settings()
     return [
-        *_check_database(settings),
-        _check_object_store(settings),
-        _check_clamd(),
-        _check_llm_endpoints(),
+        *_guarded("database", lambda: _check_database(settings)),
+        *_guarded("object-store", lambda: _check_object_store(settings)),
+        *_guarded("clamd", _check_clamd),
+        *_guarded("llm-endpoints", _check_llm_endpoints),
         *_service_checks(),
     ]
 

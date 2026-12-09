@@ -128,9 +128,12 @@ docker compose ps                          # health of every service
 Logs rotate (10 MB x 5 per container). `docker compose logs web | grep security_posture` shows the
 start-up posture (values only, never secrets); a WARNING there names what is weak.
 
-Checks from a machine with the repository (the application image does not contain the CLI):
+Checks (the application image contains `bomagent-ops`: `docker compose exec web bomagent-ops check` validates the install
+with the application's environment; `airgap-check` and `bundle` also run from a machine with the repository):
 
 ```bash
+docker compose exec web bomagent-ops check   # OK/FAIL/SKIP per check, exit 1 on any FAIL
+
 # every outbound destination private? exits 1 when something would leave the network
 BOMAGENT_EGRESS_ALLOWED_HOSTS=idp.example.internal BOMAGENT_OBJECT_STORE_DIR=/x \
   BOMAGENT_QUEUE_BACKEND=postgres BOMAGENT_OIDC_ISSUER=https://idp.example.internal/realms/bomagent \

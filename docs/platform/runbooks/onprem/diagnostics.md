@@ -4,8 +4,10 @@
 Find out what is wrong, and prepare a package for the vendor that contains no secrets and no customer data.
 
 ## Prerequisites
-`sudo docker compose` in `deploy/onprem/`. For the two CLI checks, a machine with the repository and `uv` (the application image
-does not contain the CLI). Use the same values as your `.env`.
+`sudo docker compose` in `deploy/onprem/`. The application image contains the CLI: run it with
+`sudo docker compose exec web bomagent-ops <command>` (it then has the application's environment and `*_FILE` secrets;
+run it as the application user so a probe never creates root-owned files). Without the image, a machine with the repository
+and `uv` works too (`uv run bomagent-ops ...`) with the values of your `.env`.
 
 ## Steps
 1. State: `sudo docker compose ps` (health of every service); `sudo docker compose ps -a migrate` (exit code).
@@ -18,10 +20,12 @@ does not contain the CLI). Use the same values as your `.env`.
    BOMAGENT_QUEUE_BACKEND=postgres BOMAGENT_OIDC_ISSUER=<issuer> BOMAGENT_LLM_GATEWAY_URL=<model url>
    uv run bomagent-ops airgap-check --strict` - a table `name destination status` (`private`/`public`/`unset`), exit 1 when any
    row is `public`.
-5a. Validate the install: `uv run bomagent-ops check` with the same environment as the application (a `*_FILE` secret works
-   too; set `BOMAGENT_MIGRATOR_DATABASE_URL` to verify the migration revision). One line per check
+5a. Validate the install: `sudo docker compose exec web bomagent-ops check` (the application's environment, `*_FILE` secrets
+   included; set `BOMAGENT_MIGRATOR_DATABASE_URL` to verify the migration revision). One line per check
    (`OK|FAIL|SKIP  <check>  <reason>`: database, migrations, object-store, clamd, llm-endpoints, then the service checks
-   settings, auth-config, egress-policy registered by the all-in-one package), exit 1 on any `FAIL`; no secret appears and no request goes to a model.
+   settings, auth-config, egress-policy registered by the all-in-one package), exit 1 on any `FAIL`; no secret appears and no request goes to a model. `llm-endpoints` and `egress-policy` can both FAIL for one cause
+   (different scopes: model endpoints vs. every outbound setting); an unexpected error in a check is one `FAIL` line with the
+   exception type only. The object-store probe never creates the store directory (a missing one is a `FAIL`).
 6. Support bundle: `uv run bomagent-ops bundle --out support.zip --url https://<host>` (add `--force` to overwrite; the platform
    database URL comes from `BOMAGENT_PLATFORM_DATABASE_URL`). It contains `versions.json`, `settings.json` (deny by default:
    only an allowlist of non-secret values; URLs reduced to `scheme://host[:port]`; everything else `<redacted>`),
