@@ -482,3 +482,50 @@ window + pre-upgrade backup + migrate + restart web then worker; rollback = rest
 `docs/platform/*` and existing ADRs are NOT edited (spec changes need the owner): drift found there
 (`AS_BUILT.md` mail row, `FORMATS.md` PyMuPDF) is listed as `docs(spec)` proposals in `docs/DECISIONS_LOG.md` instead.
 - [ ] Commit `docs: ADR index, runbook scope, deploy READMEs and status for the on-prem night run`.
+
+## Next session: wave 2 (prepared 2026-12-09 03:25, not started)
+
+Prepared after all 24 tasks were merged; not started because the session hit its usage limit (03:25-07:20)
+and the night's rule allows no new task after 06:30. None needs an owner decision.
+
+### Task 25: Trusted proxies for the client IP (T-36, ONP-17)
+
+**Files:** `services/api/src/bomagent_api/ip_limits.py` (`raw_client_ip`), the request-origin helper in
+`packages/py/platform-common/src/bomagent_common/request_origin.py` if it reads the header itself, `Settings` in
+`services/api/src/bomagent_api/app.py`, tests in `services/api/tests/`.
+**Behaviour:** new `BOMAGENT_TRUSTED_PROXIES` (comma-separated CIDRs, default unset = today's behaviour unchanged).
+When set: the configured `BOMAGENT_CLIENT_IP_HEADER` is honoured only if the socket peer is inside a trusted CIDR;
+for `X-Forwarded-For` the client is the right-most address that is not a trusted proxy (malformed entries ignored);
+a request from an untrusted peer uses the peer address (a spoofed header is ignored). Rate limits and the audit
+origin both use the same resolved address. Invalid CIDR -> start-up error naming the setting.
+- [ ] Tests: `test_spoofed_header_from_untrusted_peer_is_ignored`, `test_xff_chain_takes_rightmost_untrusted`,
+  `test_default_without_trusted_proxies_is_unchanged`, `test_invalid_cidr_fails_at_startup`. FAIL, implement, PASS.
+  Commit `feat(api): trusted proxy CIDRs for the client IP`.
+
+### Task 26: Real malware scanning required on-prem; offline signatures (T-08, ONP-08)
+
+**Files:** `services/ingest-worker/src/bomagent_ingest/` (scanner factory/settings), the all-in-one worker wiring and
+`posture.py` if it reports the scanner, `deploy/onprem/compose.yaml` + `tests/deploy/test_onprem_compose.py`,
+`docs/platform/runbooks/onprem/airgap.md` (new section, additive).
+**Behaviour:** new `BOMAGENT_MALWARE_SCAN_REQUIRED` (default `false` = today's behaviour). When `true` the ingest worker
+(and the all-in-one worker role) refuse to start unless `BOMAGENT_MALWARE_SCAN_CLAMD_ADDR` is set; the message names both
+settings. The security posture reports the scanner (`clamd` / `eicar-only` / `none`) and counts `eicar-only` as weak in
+`prod`. The on-prem compose bundle sets `BOMAGENT_MALWARE_SCAN_REQUIRED=true`. Runbook: keep ClamAV signatures current
+without internet (copy `main.cvd`/`daily.cvd`/`bytecode.cvd` from a connected machine or a private mirror; how to check
+the signature date; what happens when clamd is down: uploads wait, fail closed).
+- [ ] Tests: required + no clamd -> start-up error; required + clamd addr -> starts; default unchanged; posture label;
+  compose sets the flag. Commit `feat(ingest): require a real malware scanner on-prem`.
+
+### Task 27: Install validator (T-37, ONP-18)
+
+**Files:** `packages/py/cli/src/bomagent_cli/ops.py` (new `check` command), `packages/py/cli/tests/`, README; fix the
+stale docstring in `services/all-in-one/src/bomagent_allinone/posture.py` (the posture is not in `/readyz`).
+**Behaviour:** `bomagent-ops check` validates an install from inside the container without starting the app: settings
+load (incl. `*_FILE` secrets) and the same start-up checks the app runs (egress policy problems, OIDC requirements,
+known default secrets), database reachable with the app role and migrations at head, object store writable (fs: write
++ delete a probe file; S3: skip with a note), clamd `PING` when configured, LLM gateway/catalogue endpoints resolve to
+allowed hosts under `local-only` (no request sent to a model). Output: one line per check `OK`/`FAIL`/`SKIP` with a
+reason that never contains a secret; exit code 1 on any FAIL. `/readyz` is NOT changed (unauthenticated; component
+details stay out of it).
+- [ ] Tests: each check's OK and FAIL path with fakes/temp dirs and the test DB; no secret in output (assert a known
+  password never appears); exit codes. Commit `feat(cli): bomagent-ops check validates an install`.

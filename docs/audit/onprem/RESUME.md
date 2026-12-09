@@ -35,7 +35,6 @@ Brief: the owner's prompt (Polish), kept outside the repo. Rules: `CLAUDE.md` + 
 
 ## Next step
 
-Phase 4 per `ORCHESTRATOR_PROMPT.md`: read `PROGRESS.md`, continue with the first task that is not merged.
-Lane worktrees: `.claude/worktrees/onprem-lane-{a,b,c}`; SDD workspace (briefs, reports, reviews):
-`.superpowers/sdd/2026-12-09-onprem-night-run/` in the integration worktree. A task branch that has commits but
-no review file needs a review before merge; one with a review but no merge needs the gate and the merge.
+The night run is finished: 24/24 tasks merged, branch pushed, draft PR #137, morning summary in
+`MORNING_SUMMARY_PL.md`. Next session: the owner's decisions, then wave 2 (plan section "Next session: wave 2":
+T-36, T-08, T-37). Lane worktrees `.claude/worktrees/onprem-lane-{a,b,c}` can be removed once the PR is merged.

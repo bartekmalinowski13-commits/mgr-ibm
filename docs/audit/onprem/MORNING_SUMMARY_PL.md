@@ -97,6 +97,6 @@ Szczegóły są w `BASELINE.md` (sekcja „Final verification”). ADR-y 0022–
 - PR: [#137](https://github.com/bartekmalinowski13-commits/mgr-ibm/pull/137), gałąź `audit/onprem-2026-12-09`.
 - Audyt: `02_AUDIT_EN.md`, `02_AUDIT_PL_SUMMARY.md`. Zadania: `03_TASKS.md`. Postęp: `PROGRESS.md`. Baseline: `BASELINE.md`. Decyzje: `docs/DECISIONS_LOG.md`.
 - Runbooki: `docs/platform/runbooks/onprem/`. Paczka: `deploy/onprem/`.
-- Przerwa w pracy od 22:58 do 02:21 przez limit użycia. Stan był zapisany i praca ruszyła bez strat.
+- Przerwy przez limit użycia: 22:58–02:21 i 03:25–07:20. Stan był zapisany i nic nie przepadło. Druga fala (T-36, T-08, T-37) jest rozpisana w planie, ale nie wystartowała, bo minęła 06:30.
 - Na dysku zostało ok. 400–500 MB. `du` wywołało raz okno uprawnień macOS (Group Containers).
 - Commity mają prywatny e-mail. Śladów DAC brak: 0 trafień w `git log origin/main..HEAD`. Aktywne konto `gh` to `bartekmalinowski13-commits`.

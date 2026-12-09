@@ -58,3 +58,4 @@ lane C = independent tasks.
 - 03:05 T-23 merged; T-24 dispatched (lane B). Also merged `fix/cli-declare-deps` (`1ac78bd`): bomagent-ops dependencies declared, `uv lock` online added only the declarations, `uv lock --check` ok, cli 70 passed, lint-imports 4 kept.
 - 03:07 T-26 and T-24 merged; only T-28 (German locale, lane C) still running.
 - 03:14 T-28 merged. All 24 plan tasks merged, none blocked. Final verification on `3a512ea` (python checks on `5efe73a`, web re-run after T-28): see `BASELINE.md` "Final verification".
+- 03:25 wave 2 prepared (T-36 trusted proxies, T-08 malware scanning required on-prem, T-37 `bomagent-ops check`; plan section "Next session: wave 2"). Usage limit reached right after; the resume task at 03:40 failed on the same limit and changed nothing. Resumed 07:21, after the 06:30 cutoff, so wave 2 was not started.
