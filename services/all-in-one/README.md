@@ -60,3 +60,5 @@ hosted endpoints keep working; `replace` trusts the internal CA only (air-gapped
 export BOMAGENT_TEST_DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5433/postgres
 uv run pytest services/all-in-one     # in-process: upload a KiCad project, run variant B
 ```
+
+The package registers its install checks (`settings`, `auth-config`, `egress-policy`) for `bomagent-ops check` through the entry-point group `bomagent.ops_checks` (`bomagent_allinone.ops_checks`).
