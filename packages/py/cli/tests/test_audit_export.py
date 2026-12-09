@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 from bomagent_cli.audit_export import (
     SYSLOG_PREFIX,
+    StateFileError,
     export_events,
     format_jsonl,
     format_syslog,
@@ -265,3 +266,74 @@ async def test_no_secret_in_output(tmp_path, monkeypatch, db_urls, make_tenant, 
     for value in (secret, db_urls.app, db_urls.platform):
         assert value not in text and value not in result.output
     assert "password" not in text.lower()
+
+
+# ------------------------------------------------------------------ review follow-ups
+
+
+async def test_state_file_is_private(tmp_path: Path):
+    source = FakeSource({T1: [_event(T1, 1)]})
+    state = tmp_path / "state.json"
+    state.write_text("{}")
+    state.chmod(0o644)
+    await export_events(source, state, io.StringIO(), fmt="jsonl", since=None, orgs=None)
+    assert state.stat().st_mode & 0o777 == 0o600
+    fresh = tmp_path / "fresh.json"
+    await export_events(source, fresh, io.StringIO(), fmt="jsonl", since=None, orgs=None)
+    assert fresh.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["not json", "[1, 2]", '{"a": true}', '{"a": -1}', '{"a": "3"}', '{"a": 1.5}'],
+)
+async def test_corrupt_state_is_rejected(tmp_path: Path, content: str):
+    state = tmp_path / "state.json"
+    state.write_text(content)
+    source = FakeSource({T1: [_event(T1, 1)]})
+    out = io.StringIO()
+    with pytest.raises(StateFileError):
+        await export_events(source, state, out, fmt="jsonl", since=None, orgs=None)
+    assert out.getvalue() == "" and state.read_text() == content
+
+
+def test_cli_corrupt_state_gives_clear_message(tmp_path, monkeypatch):
+    monkeypatch.setenv("BOMAGENT_DATABASE_URL", "postgresql+psycopg://a:b@127.0.0.1:1/x")
+    monkeypatch.setenv("BOMAGENT_PLATFORM_DATABASE_URL", "postgresql+psycopg://a:b@127.0.0.1:1/x")
+    state = tmp_path / "state.json"
+    state.write_text('{"a": -1}')
+    result = runner.invoke(app, ["audit-export", "--state", str(state)])
+    assert result.exit_code == 1
+    assert "state file" in result.output
+
+
+async def test_batches_and_resume_after_crash(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("bomagent_cli.audit_export._BATCH", 2)
+    source = FakeSource({T1: [_event(T1, s) for s in range(1, 6)]})
+    state = tmp_path / "state.json"
+
+    class CrashOnSecondFlush(io.StringIO):
+        flushes = 0
+
+        def flush(self) -> None:
+            type(self).flushes += 1
+            if type(self).flushes == 2:
+                raise OSError("crash")
+
+    first = CrashOnSecondFlush()
+    with pytest.raises(OSError):
+        await export_events(source, state, first, fmt="jsonl", since=None, orgs=None)
+    # batch 1 (seq 1-2) was flushed and recorded; batch 2 (3-4) was written but not flushed
+    assert json.loads(state.read_text()) == {str(T1): 2}
+    resumed = io.StringIO()
+    count = await export_events(source, state, resumed, fmt="jsonl", since=None, orgs=None)
+    seqs = [json.loads(x)["seq"] for x in resumed.getvalue().splitlines()]
+    assert seqs == [3, 4, 5] and count == 3
+    assert json.loads(state.read_text()) == {str(T1): 5}
+    assert all(c[1] is not None for c in source.calls[2:])
+
+
+def test_events_query_filters_on_tenant():
+    from bomagent_cli.audit_export import _SELECT
+
+    assert ":tenant" in str(_SELECT)

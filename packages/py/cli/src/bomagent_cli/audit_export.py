@@ -43,9 +43,10 @@ _SELECT = text(
     SELECT id, tenant_id, seq, occurred_at, actor_type, actor_id, action, object_type,
            object_id, host(source_ip) AS source_ip, request_id, trace_id, prev_hash, hash
       FROM audit.events
-     WHERE (CAST(:after AS bigint) IS NOT NULL AND seq > :after)
-        OR (CAST(:after AS bigint) IS NULL
-            AND (CAST(:since AS timestamptz) IS NULL OR occurred_at >= :since))
+     WHERE tenant_id = :tenant  -- defence in depth, RLS already restricts to this tenant
+       AND ((CAST(:after AS bigint) IS NOT NULL AND seq > :after)
+            OR (CAST(:after AS bigint) IS NULL
+                AND (CAST(:since AS timestamptz) IS NULL OR occurred_at >= :since)))
      ORDER BY seq
      LIMIT :lim
     """
@@ -83,7 +84,9 @@ class DbSource:
         self, tenant: uuid.UUID, after_seq: int | None, since: datetime | None, limit: int
     ) -> list[dict[str, Any]]:
         async with tenant_transaction(self._app, tenant) as conn:
-            result = await conn.execute(_SELECT, {"after": after_seq, "since": since, "lim": limit})
+            result = await conn.execute(
+                _SELECT, {"tenant": tenant, "after": after_seq, "since": since, "lim": limit}
+            )
             return [_record(row._mapping) for row in result]
 
 
@@ -136,23 +139,36 @@ def format_syslog(event: dict[str, Any], hostname: str | None = None) -> str:
     return f"{SYSLOG_PREFIX}{stamp} {host} bomagent - audit {sd} {format_jsonl(event)}"
 
 
+class StateFileError(Exception):
+    """The state file is unreadable or malformed; the message names the problem, never content."""
+
+
 def _load_state(path: Path) -> dict[str, int]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    if not isinstance(raw, dict) or not all(isinstance(v, int) for v in raw.values()):
-        raise ValueError("state file is not a JSON object of tenant -> last seq")
+    except (OSError, ValueError):
+        raise StateFileError(f"state file {path} is not readable JSON") from None
+    if not isinstance(raw, dict):
+        raise StateFileError(f"state file {path} must be a JSON object of tenant -> last seq")
+    for key, value in raw.items():
+        if type(value) is not int or value < 0:  # bool is an int subclass: reject it too
+            raise StateFileError(
+                f"state file {path}: value for {key!r} is not a non-negative integer"
+            )
     return {str(k): v for k, v in raw.items()}
 
 
 def _save_state(path: Path, state: dict[str, int]) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
-        with open(tmp, "w", encoding="utf-8") as handle:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with open(fd, "w", encoding="utf-8") as handle:
             handle.write(json.dumps(state, sort_keys=True, indent=2) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
+        os.chmod(tmp, 0o600)  # a leftover temp file from a crash may have had other bits
         os.replace(tmp, path)
     finally:
         with contextlib.suppress(FileNotFoundError):
@@ -249,6 +265,8 @@ def audit_export(
     kind: Literal["jsonl", "syslog"] = "syslog" if fmt == "syslog" else "jsonl"
     try:
         count = asyncio.run(_run(app_url, platform_url, state, output, kind, since_dt, orgs))
+    except StateFileError as exc:
+        raise _fail(str(exc), 1) from None
     except Exception as exc:  # the message may contain a connection string
         raise _fail(f"audit-export failed: {type(exc).__name__}", 1) from None
     typer.echo(f"exported {count} events", err=True)
