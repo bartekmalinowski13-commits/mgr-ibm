@@ -159,3 +159,13 @@ def test_problem_messages_never_echo_credentials_in_urls(local_catalog: None) ->
     assert "api.example.com" in text
     for leaked in ("svcuser", "svcpass", "querysecret"):
         assert leaked not in text
+
+
+def test_a_filesystem_object_store_needs_no_s3_endpoint(local_catalog: None) -> None:
+    plant = {k: v for k, v in PLANT.items() if k not in {"s3_endpoint_url", "aws_endpoint_url"}}
+    plant["environment"] = "prod"
+    plant["queue_backend"] = "postgres"
+    without = Settings(**plant)
+    assert any("s3_endpoint_url" in p for p in egress_problems(without, load_catalog()))
+    with_dir = Settings(**plant, object_store_dir="/var/lib/bomagent/objects")
+    assert egress_problems(with_dir, load_catalog()) == []

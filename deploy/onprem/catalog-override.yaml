@@ -1,0 +1,11 @@
+# Model catalogue override of the on-prem bundle (BOMAGENT_CATALOG_OVERRIDE, mounted read-only
+# into web and worker). The local-only egress policy refuses to start while a hosted (EU cloud)
+# model is enabled, so hosted entries are switched off here and your local model is switched on.
+# Edit `enable` to the catalogue id of the model your Ollama/vLLM serves (ids and Ollama tags:
+# packages/py/llm/src/bomagent_llm/catalog/models.yaml, entries with `residency: local`):
+#   ollama-qwen3-8b (qwen3:8b), ollama-qwen3-14b, ollama-llama3-1-8b, ollama-mistral-small,
+#   ollama-ministral-3-8b, ollama-gpt-oss-20b
+# Only local entries can be enabled here. After a change: docker compose up -d web worker
+disable_hosted: true
+enable:
+  - ollama-qwen3-8b

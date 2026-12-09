@@ -31,8 +31,14 @@ x-app-env: &app-env
   BOMAGENT_OIDC_ISSUER: "${BOMAGENT_OIDC_ISSUER:?set the identity provider issuer in .env}"
   BOMAGENT_OIDC_CLIENT_ID: "${BOMAGENT_OIDC_CLIENT_ID:?set the OIDC client id in .env}"
   BOMAGENT_OIDC_REDIRECT_URI: "${BOMAGENT_OIDC_REDIRECT_URI:?set the OIDC redirect URI in .env}"
+  BOMAGENT_OIDC_JWKS_URL: "${BOMAGENT_OIDC_JWKS_URL:?set the identity provider key set URL in .env}"
   BOMAGENT_OIDC_AUDIENCE: "${BOMAGENT_OIDC_AUDIENCE:?set the token audience in .env}"
   BOMAGENT_EGRESS_POLICY: local-only
+  # hosted catalogue entries off, the local model(s) of catalog-override.yaml on (required by
+  # local-only: start-up fails while an EU-cloud model is still enabled)
+  BOMAGENT_CATALOG_OVERRIDE: /etc/bomagent/catalog-override.yaml
+  BOMAGENT_ALLOW_ORGANIZATION_CREATION: "false" # the operator creates organisations
+  BOMAGENT_API_KEY_MAX_DAYS: "365"
   BOMAGENT_EGRESS_ALLOWED_HOSTS: "${BOMAGENT_EGRESS_ALLOWED_HOSTS-}"
   BOMAGENT_LLM_GATEWAY_URL: "${BOMAGENT_LLM_GATEWAY_URL:?set the local model endpoint in .env}"
   BOMAGENT_LLM_GATEWAY_KEY_FILE: /run/secrets/llm_gateway_key
@@ -45,8 +51,11 @@ x-app-env: &app-env
   BOMAGENT_AUDIT_IP_MODE: "${BOMAGENT_AUDIT_IP_MODE:?set full, truncated or off in .env}"
   BOMAGENT_CSP_CONNECT_SRC: "${BOMAGENT_CSP_CONNECT_SRC-}"
   BOMAGENT_MALWARE_SCAN_CLAMD_ADDR: "${BOMAGENT_MALWARE_SCAN_CLAMD_ADDR-}"
-  # BOMAGENT_CA_BUNDLE: /etc/bomagent/ca.pem   # customer CA for the IdP/model endpoints
-  #                                            # (added by a separate change; see README)
+  # Customer CA for an IdP/model endpoint with a private certificate: mount the PEM file
+  # (volumes of web and worker) and uncomment. "append" (default) adds it to the public
+  # roots; "replace" trusts only this CA (fully air-gapped).
+  # BOMAGENT_CA_BUNDLE: /etc/bomagent/ca.pem
+  # BOMAGENT_CA_BUNDLE_MODE: append
 
 services:
   # ---------------------------------------------------------------- data
@@ -109,8 +118,9 @@ services:
       BOMAGENT_AUDIT_ANCHOR_DIR: /var/lib/bomagent/anchors
     secrets: [app_database_url, platform_database_url, llm_gateway_key]
     volumes:
-      - objects:/var/lib/bomagent/objects
+      - objects:/var/lib/bomagent/objects # the image creates it owned by 10001
       - anchors:/var/lib/bomagent/anchors
+      - ./catalog-override.yaml:/etc/bomagent/catalog-override.yaml:ro
     # edge: reaches the identity provider (JWKS) on your network; backend: proxy, models, clamd
     networks: [edge, backend, db]
     mem_limit: 2g
@@ -134,7 +144,9 @@ services:
       <<: *app-env
       BOMAGENT_ROLE: worker
     secrets: [app_database_url, platform_database_url, llm_gateway_key]
-    volumes: ["objects:/var/lib/bomagent/objects"]
+    volumes:
+      - objects:/var/lib/bomagent/objects
+      - ./catalog-override.yaml:/etc/bomagent/catalog-override.yaml:ro
     networks: [backend, db] # both internal: no route to the LAN or the internet
     mem_limit: 6g # parses customer design files in the resource-limited sandbox
     healthcheck:

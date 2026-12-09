@@ -19,7 +19,9 @@ reviews and adapts it. Architecture and decisions: `docs/platform/ARCHITECTURE.m
 | `ollama` / `vllm` (profiles) | local models (CPU / NVIDIA GPU) | backend (internal) | no |
 | `keycloak` (profile `keycloak`) | optional identity provider (evaluation) | backend | no |
 
-`web` is on the `edge` network only so it can reach your identity provider (token keys). The
+`web` is on the `edge` network only so it can reach your identity provider (token keys, `BOMAGENT_OIDC_JWKS_URL`).
+The data directories (`objects`, `anchors`) are created in the image owned by the application user, so the
+volumes are writable without an init container. The
 workers, the database and the models have no route out. The application enforces
 `BOMAGENT_EGRESS_POLICY=local-only`: it refuses to start when a configured endpoint is not
 private or allow-listed. LiteLLM is not bundled: the application talks to the model endpoint
@@ -54,7 +56,8 @@ Step 2: the script never prints a secret and refuses to overwrite existing files
 replaces all of them). Run with `sudo` so each file is owned by the user that reads it inside its
 container (10001 application, 999 PostgreSQL, 1000 Keycloak); without root the files belong to you
 and the containers cannot read them: `sudo chown` them or run the script again as root. Keep
-`secrets/` and `.env` out of version control and out of backups that leave your control.
+`secrets/` is readable by root only, so run `docker compose` with `sudo` (or as a user that may read
+the files). Keep `secrets/` and `.env` out of version control and out of backups that leave your control.
 
 `migrate` runs first on every `up` (roles, database, migrations; safe to repeat). If it fails,
 `docker compose logs migrate`.
@@ -69,7 +72,8 @@ MFA at your identity provider; the platform trusts what the provider asserts.
 With profile `keycloak`: add the commented site block of `Caddyfile` for `BOMAGENT_IDP_HOSTNAME`,
 open it, sign in as `admin` (password: `secrets/keycloak_admin_password`; read it with `sudo cat`),
 create a realm, a user and a public client `bomagent-web` with the redirect URI above, then set
-`BOMAGENT_OIDC_ISSUER` to `https://<idp host>/realms/<realm>`. The Keycloak service uses its vault
+`BOMAGENT_OIDC_ISSUER` to `https://<idp host>/realms/<realm>` and `BOMAGENT_OIDC_JWKS_URL` to its key
+set (Keycloak: `.../realms/<realm>/protocol/openid-connect/certs`). The Keycloak service uses its vault
 for the secret and was not run while this bundle was written: treat it as unverified.
 
 ## Optional services
@@ -77,11 +81,39 @@ for the secret and was not run while this bundle was written: treat it as unveri
 - Malware scan: `COMPOSE_PROFILES=clamd` and `BOMAGENT_MALWARE_SCAN_CLAMD_ADDR=tcp://clamav:3310`.
   Without ClamAV only the EICAR test signature is blocked. Signature updates need internet; in an
   air gap run a private mirror and set `DatabaseMirror` in the freshclam config of the container.
-- Local models: `COMPOSE_PROFILES=ollama` (`docs/platform/runbooks/local-models.md`) or `vllm`
-  (weights copied into the `vllm_models` volume at `served/`). Pull models while the host is
-  online (`docker compose exec ollama ollama pull <model>`) or copy the `ollama` volume in.
-- Customer CA for your identity provider or model endpoints: `BOMAGENT_CA_BUNDLE` is added by a
-  separate change; once it is in your release, uncomment it in `compose.yaml` and mount the PEM file.
+- Local models: `COMPOSE_PROFILES=ollama` (Ollama) with `BOMAGENT_LLM_GATEWAY_URL=http://ollama:11434`.
+  The platform only uses models enabled in `catalog-override.yaml` (mounted read-only into `web`
+  and `worker`, `BOMAGENT_CATALOG_OVERRIDE`): hosted entries are switched off there, as the
+  local-only policy requires, and the entries listed under `enable` are switched on. Edit it to the
+  catalogue id of your model (ids and tags: `docs/platform/runbooks/local-models.md`), then
+  `docker compose up -d web worker`. Start-up fails, naming the setting, if a hosted model stays enabled.
+  vLLM (`COMPOSE_PROFILES=vllm`, NVIDIA GPU, weights in the `vllm_models` volume at `served/`): the
+  catalogue has no `residency: local` entry for vLLM yet, so adding one is a reviewed change of
+  `models.yaml` before the platform can select it.
+- Getting models into an air-gapped plant (the `backend` network has no route out, by design, so
+  `ollama pull` inside the stack cannot work):
+  1. On a connected machine run `ollama pull qwen3:8b`, then copy the `~/.ollama/models` directory
+     (blobs and manifests) to the host, e.g. as `models.tar`.
+  2. Import it offline into the volume of the stack (the project volume is `bomagent-onprem_ollama`):
+     `docker run --rm --entrypoint sh -v bomagent-onprem_ollama:/dest -v "$PWD":/src:ro
+     ollama/ollama:0.40.15 -c 'mkdir -p /dest/models && tar -xf /src/models.tar -C /dest/models'`
+     (the archive made from inside `models/`), then `docker compose up -d ollama` and check with
+     `docker compose exec ollama ollama list`.
+  3. One-time step ONLY for plants whose host reaches a proxy or mirror: run
+     `docker run --rm -e HTTPS_PROXY=<your proxy> -v bomagent-onprem_ollama:/root/.ollama
+     --entrypoint sh ollama/ollama:0.40.15 -c 'ollama serve & sleep 5; ollama pull qwen3:8b'` on the
+     default Docker network, then discard the container. Never attach the running `ollama` service to
+     `edge`.
+- Customer CA for your identity provider or model endpoints (private certificate): mount the PEM
+  file into `web` and `worker`, uncomment `BOMAGENT_CA_BUNDLE` in `compose.yaml` (default mode
+  `append` adds your CA to the public roots; `BOMAGENT_CA_BUNDLE_MODE=replace` trusts only your CA,
+  for a fully air-gapped plant).
+
+Organisations are created by the operator, not by users (`BOMAGENT_ALLOW_ORGANIZATION_CREATION=false`);
+API keys expire after at most 365 days (`BOMAGENT_API_KEY_MAX_DAYS`). `postgres`, `clamav`, `ollama`,
+`vllm` and `keycloak` run the vendors' images with `no-new-privileges`, memory limits and log rotation
+but without `read_only`/`cap_drop`/non-root user (their entrypoints need root to start); only the
+application services and the proxy carry the full hardening.
 
 ## Operate
 

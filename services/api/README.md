@@ -43,7 +43,7 @@ regenerate with `just openapi`; a test fails when it drifts).
   `otel_exporter_otlp_endpoint`, `s3_endpoint_url`, `aws_endpoint_url`,
   `audit_anchor_endpoint_url`, `oidc_jwks_url`, `oidc_userinfo_url`, `smtp_host` (and the
   all-in-one `supabase_url`) is public, or when no S3-compatible endpoint is set outside
-  local/test (the store would be AWS S3). Switch the hosted catalogue entries off with
+  local/test (the store would be AWS S3; `BOMAGENT_OBJECT_STORE_DIR` counts as an own store). Switch the hosted catalogue entries off with
   `disable_hosted: true` in the `BOMAGENT_CATALOG_OVERRIDE` file.
 - **On-prem switches (T-06):** `BOMAGENT_ALLOW_ORGANIZATION_CREATION=false` closes self-service
   `POST /v1/organizations` (403 `organization-creation-disabled`; the installer / platform role

@@ -8,6 +8,7 @@ and no setting name that the code does not know.
 
 from __future__ import annotations
 
+import os
 import re
 import stat
 from pathlib import Path
@@ -94,7 +95,7 @@ def test_secrets_come_from_files() -> None:
         assert secret["file"].startswith("./secrets/")
     for name, service in SERVICES.items():
         for key, value in _environment(service).items():
-            if not SECRET_NAME.search(key):
+            if not SECRET_NAME.search(key) or key.endswith("_DAYS"):
                 continue
             assert key.endswith("_FILE") or VAULT_REF.match(value), f"{name}: {key}"
             if key.endswith("_FILE"):
@@ -103,7 +104,7 @@ def test_secrets_come_from_files() -> None:
         for used in service.get("secrets", []):
             assert (used if isinstance(used, str) else used["source"]) in declared, name
         for value in _environment(service).values():  # no credentials inside a URL
-            assert not re.search(r"://[^/\s:@$]+:[^/\s@$]+@", value), name
+            assert not re.search(r"://[^/\s:@]+:[^/\s@]+@", value), name
     assert "BOMAGENT_DATABASE_URL_FILE" in _environment(SERVICES["web"])
     assert "BOMAGENT_PLATFORM_DATABASE_URL_FILE" in _environment(SERVICES["worker"])
 
@@ -161,6 +162,7 @@ def _known_settings_source() -> str:
         p.read_text(encoding="utf-8", errors="replace")
         for pattern in ("packages/py/*/src", "services/*/src")
         for src in ROOT.glob(pattern)
+        if src.parent.name != "cli"
         for p in src.rglob("*.py")
     ]
     return "\n".join(parts)
@@ -225,3 +227,93 @@ def test_the_readme_covers_the_operator_steps() -> None:
 @pytest.mark.parametrize("name", [".gitignore", "Caddyfile", ".env.example"])
 def test_bundle_files_exist(name: str) -> None:
     assert (BUNDLE / name).is_file()
+
+
+# --------------------------------------------------------------------- "would it start"
+DOCKERFILE = (ROOT / "deploy" / "docker" / "allinone.Dockerfile").read_text(encoding="utf-8")
+PLACEHOLDER = re.compile(r"\$\{([A-Z][A-Z0-9_]*)(?::\?[^}]*|-[^}]*)?\}")
+
+
+def _env_file_values() -> dict[str, str]:
+    text = (BUNDLE / ".env.example").read_text(encoding="utf-8")
+    return dict(re.findall(r"^([A-Z][A-Z0-9_]*)=(.*)$", text, re.MULTILINE))
+
+
+def _resolved_environment(
+    service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, str]:
+    """The environment of a service as the container would see it: ``${VAR}`` filled from
+    .env.example, ``*_FILE`` secrets pointing at temporary files with plausible content, the
+    shipped catalogue override mapped from its mount to the host file."""
+    values = _env_file_values()
+    mounts = {
+        v.split(":")[1]: v.split(":")[0] for v in SERVICES[service].get("volumes", []) if "./" in v
+    }
+    out: dict[str, str] = {}
+    for key, raw in _environment(SERVICES[service]).items():
+        value = PLACEHOLDER.sub(lambda m: values.get(m.group(1), ""), raw)
+        if key.endswith("_FILE"):
+            path = tmp_path / key
+            kind = "postgresql+psycopg://u:3f9a@postgres:5432/bomagent" if "URL" in key else "3f9a"
+            path.write_text(kind + "\n", encoding="utf-8")
+            value = str(path)
+        elif value in mounts:
+            value = str((BUNDLE / mounts[value]).resolve())
+        out[key] = value
+    for name in [n for n in os.environ if n.startswith("BOMAGENT_")]:
+        monkeypatch.delenv(name)
+    for key, value in out.items():
+        monkeypatch.setenv(key, value)
+    return out
+
+
+@pytest.mark.parametrize("service", ["web", "worker"])
+def test_the_settings_of_the_bundle_pass_the_startup_checks(
+    service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bomagent_allinone.app import Settings, effective_settings
+    from bomagent_api.app import enforce_egress_policy
+    from bomagent_llm.catalog import load_catalog
+
+    env = _resolved_environment(service, tmp_path, monkeypatch)
+    settings = effective_settings(Settings())  # validators: oidc, https, known default secrets
+    assert settings.environment == "prod"
+    # create_app (api): oidc outside local/test needs both of these
+    assert settings.oidc_issuer
+    assert settings.oidc_jwks_url, "BOMAGENT_OIDC_JWKS_URL is required for oidc in prod"
+    assert settings.oidc_client_id
+    assert settings.oidc_redirect_uri
+    # create_app (all-in-one): the egress check with the catalogue the container loads
+    catalog = load_catalog()
+    enforce_egress_policy(settings, catalog, own_store=True)
+    assert env["BOMAGENT_CATALOG_OVERRIDE"]
+    assert not [m.id for m in catalog.models if m.enabled and m.residency != "local"]
+    assert [m.id for m in catalog.models if m.enabled and m.residency == "local"]
+    assert settings.allow_organization_creation is False
+    assert settings.api_key_max_days == 365
+    assert settings.object_store_dir == "/var/lib/bomagent/objects"
+
+
+def test_the_catalogue_override_is_shipped_and_mounted_read_only() -> None:
+    override = yaml.safe_load((BUNDLE / "catalog-override.yaml").read_text(encoding="utf-8"))
+    assert override["disable_hosted"] is True
+    assert override["enable"], "at least one local model must be enabled"
+    for name in ("web", "worker"):
+        mount = "./catalog-override.yaml:/etc/bomagent/catalog-override.yaml:ro"
+        assert mount in SERVICES[name]["volumes"], name
+    assert (
+        _environment(SERVICES["web"])["BOMAGENT_CATALOG_OVERRIDE"]
+        == "/etc/bomagent/catalog-override.yaml"
+    )
+
+
+def test_the_image_prepares_the_data_directories_for_the_app_user() -> None:
+    for path in ("/var/lib/bomagent/objects", "/var/lib/bomagent/anchors"):
+        assert re.search(rf"install -d[^\n]*-o 10001[^\n]*{re.escape(path)}", DOCKERFILE), path
+
+
+def test_the_readme_does_not_pull_models_on_the_internal_network() -> None:
+    readme = (BUNDLE / "README.md").read_text(encoding="utf-8")
+    assert "exec ollama ollama pull" not in readme
+    for needle in ("offline", "connected machine", "one-time", "BOMAGENT_CATALOG_OVERRIDE"):
+        assert needle.lower() in readme.lower(), needle
