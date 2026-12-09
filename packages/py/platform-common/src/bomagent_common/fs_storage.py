@@ -161,12 +161,9 @@ class FileObjectStore:
                 if exc.errno in {errno.ENXIO, errno.ENOTDIR}:
                     raise FileNotFoundError(key) from exc
                 raise
-            try:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):  # directory, FIFO, device: not an object
-                    raise FileNotFoundError(key)
-            except BaseException:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):  # directory, FIFO, device: not an object
                 os.close(fd)
-                raise
+                raise FileNotFoundError(key)
             with os.fdopen(fd, "rb") as fh:
                 return fh.read()
 
