@@ -17,15 +17,15 @@ lane C = independent tasks.
 | 7 | T-31a | C | `feat/T-31a-spa-generic-oidc` | merged | `fcb07b3` | web vitest 248 passed on integration, tsc clean, biome = baseline (1 warning, 1 info); review approved, 7 Minor; dev-issuer origin binding, cache eviction, replay/error/refresh tests and README fixed in `4a1129e`; open Minors: runtime guard for `/config.json`, retry on transient refresh error, `replaceState` after callback |
 | 8 | T-04b | B | `feat/T-04b-egress-wiring` | merged | `3627ed5` | on integration: all-in-one + llm + pin 248 passed, api 288 passed; review: 2 Important (SQS queues and anchor bucket could still go to AWS under local-only; Cognito not refused) fixed in `d6bfb38`; `disable_hosted` option added to the catalogue override loader (models.yaml untouched, pin test green); additive section in `docs/platform/runbooks/local-models.md` |
 | 9 | T-05 | A | `feat/T-05-audit-ip-mode` | merged | `4a38d02` | on integration: platform-common 193, api 275, isolation 154/3 skipped passed; review approved (0 Important); Minors for follow-up: worker-side default mode, uvicorn access log prints peer IPs |
-| 10 | T-10 | C | `feat/T-10-onprem-compose` | in progress | | |
+| 10 | T-10 | C | `feat/T-10-onprem-compose` | fixing review findings | | review: 2 Critical (no `BOMAGENT_OIDC_JWKS_URL`; no catalogue override, so local-only start-up fails), 3 Important (volume ownership, `ollama pull` on an internal network, static test cannot catch start-up failures) |
 | 11 | T-11 | C | `feat/T-11-ops-bundle-airgap` | merged | `dc29011` | cli 70 passed (implementer); cli + OpenAPI 72 passed on integration, lint-imports 4 kept; review: 4 Important fixed in `9ce10f0` (deny-by-default redaction, origin-only URLs, README restored, implicit AWS destinations in airgap-check); redaction spot-checked by the orchestrator (9 variables); open: declare `bomagent-db-migrations`/`sqlalchemy`/`alembic` in cli pyproject (needs `uv lock` online) |
-| 12 | T-06 | A | `feat/T-06-api-onprem-switches` | in progress | | |
+| 12 | T-06 | A | `feat/T-06-api-onprem-switches` | merged | `be44de2` | on integration: api 298 passed, isolation 154 passed (3 skipped), lint-imports 4 kept; orchestrator review: the first version required an expiry on every API key (the web Settings screen would get 422) - fixed in `6b29674`, cap is opt-in and a missing expiry defaults to the cap; upload limit capped at the parsers' 64 MiB `MAX_FILE_BYTES` (start-up warning) |
 | 13 | T-18 | C | `chore/T-18-http-isolation` | merged | `0abf725` | isolation 154 passed / 3 skipped on integration; 67 routes, every cross-tenant probe 404, positive controls with the owner's token (reads 2xx/409, writes on a throwaway tenant), 0 leaks; review: 1 Important (no positive control) fixed in `c67bc1d` |
 | 14 | T-13 | A | `fix/T-13-maintenance-leader-lock` | merged | `146619b` | api 277 passed (implementer), test_maintenance 11 passed on integration; review approved (0 Important); Minors: PgBouncer transaction pooling breaks session advisory locks (document), unlock-failure path untested |
-| 15 | T-15 | B | `feat/T-15-ca-bundle` | in progress | | |
+| 15 | T-15 | B | `feat/T-15-ca-bundle` | merged | `cd1033a` | on integration: all-in-one 104, platform-common 193 passed; orchestrator review: the first version replaced the public roots (EU cloud providers would fail TLS) - fixed in `d49ced6`, default `append`, `BOMAGENT_CA_BUNDLE_MODE=replace` for internal-only; applies to all entrypoints via `bomagent_common.shutdown.serve` |
 | 16 | T-17 | A | `chore/T-17-openapi-freshness` | merged | `71b5216` | test green on integration; contract was not stale; tripwire shown (edited version string -> FAIL); test-only change of 49 lines reviewed by the orchestrator instead of a separate reviewer (saving usage) |
-| 17 | T-19 | - | | pending | | |
-| 18 | T-25 | - | | pending | | |
+| 17 | T-19 | B | `chore/T-19-hermetic-tool-tests` | in progress | | |
+| 18 | T-25 | A | `feat/T-25-export-columns-about` | in progress | | |
 | 19 | T-26 | - | | pending | | |
 | 20 | T-27 | - | | pending | | |
 | 21 | T-28 | - | | pending | | |
@@ -51,3 +51,4 @@ lane C = independent tasks.
 - 02:36 T-05 merged; T-04b back to the implementer; T-13 dispatched.
 - 02:43 T-13 and T-04b merged; T-11 back to the implementer; T-17 (lane A) and T-15 (lane B) dispatched.
 - 02:45 T-11 and T-17 merged; T-06 (lane A) and T-10 (lane C) dispatched; disk ~490 MB free after removing the integration mypy cache.
+- 02:54 T-06 and T-15 merged (both corrected by the orchestrator before merging); T-10 back to the implementer; T-19 (lane B) and T-25 (lane A) dispatched.
