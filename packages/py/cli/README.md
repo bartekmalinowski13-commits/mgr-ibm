@@ -43,17 +43,20 @@ Checks an install from inside the container without starting the app; one line p
 `OK|FAIL|SKIP  <check>  <reason>`, exit 1 on any `FAIL` (`SKIP` is not a failure). `/readyz` is
 unchanged (unauthenticated, no component detail). Reasons are exception types and fixed words;
 every secret the environment holds (`*_FILE` contents, URL passwords) is also masked.
-- `settings`: the all-in-one `Settings` class loads with the current environment, `*_FILE`
-  secrets included, which also runs its validators (well-known default secrets outside
-  local/test, OIDC issuer, https rules). The class is imported by name (the CLI sits below the
-  services in the import layers); if the services are not installed the check and everything
-  that needs it is `SKIP`.
-- `auth-config` / `egress-policy`: the functions `create_app` runs at start-up
-  (`bomagent_api.app.check_auth_config`, `egress_problems`).
-- `llm-endpoints`: under `local-only`, the gateway host and every enabled catalogue model must be
-  inside the network (`eu_guard.check_local_only`; DNS is not resolved, no request is sent);
-  `SKIP` under `eu`.
-- `database`: connects with the app role (`BOMAGENT_DATABASE_URL` or its parts); `migrations`:
+- Service checks plug in through the entry-point group `bomagent.ops_checks` (the CLI sits below
+  the services in the import layers and must not import them). A check is a zero-argument callable
+  returning `list[bomagent_cli.ops.CheckResult]`; plugins run in name order after the generic
+  checks. A plugin that raises is one `FAIL  plugin:<name>  check raised <ExceptionType>` line
+  (never its message). With no plugin installed: `SKIP  service-checks  no service package
+  installed`. The all-in-one package registers `allinone`
+  (`bomagent_allinone.ops_checks`): `settings` (the all-in-one `Settings` loads, `*_FILE` secrets
+  included, which runs its validators: well-known default secrets outside local/test, OIDC issuer,
+  https rules), `auth-config` (`bomagent_api.app.check_auth_config`) and `egress-policy`
+  (`egress_problems`, the functions `create_app` runs at start-up).
+- `llm-endpoints`: under `local-only` (`BOMAGENT_EGRESS_POLICY`), the gateway host and every
+  enabled catalogue model must be inside the network (`eu_guard.check_local_only`; DNS is not
+  resolved, no request is sent); `SKIP` under `eu`.
+- `database`: connects with the app role (`BOMAGENT_DATABASE_URL` or its parts; `SKIP` when the common settings do not load); `migrations`:
   revision equals the alembic head. The app role cannot read `public.alembic_version`, so
   without `BOMAGENT_MIGRATOR_DATABASE_URL` this is `SKIP`.
 - `object-store`: filesystem store (`BOMAGENT_OBJECT_STORE_DIR`) gets a probe object written,

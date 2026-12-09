@@ -20,8 +20,8 @@ does not contain the CLI). Use the same values as your `.env`.
    row is `public`.
 5a. Validate the install: `uv run bomagent-ops check` with the same environment as the application (a `*_FILE` secret works
    too; set `BOMAGENT_MIGRATOR_DATABASE_URL` to verify the migration revision). One line per check
-   (`OK|FAIL|SKIP  <check>  <reason>`: settings, auth-config, egress-policy, llm-endpoints, database, migrations, object-store,
-   clamd), exit 1 on any `FAIL`; no secret appears and no request goes to a model.
+   (`OK|FAIL|SKIP  <check>  <reason>`: database, migrations, object-store, clamd, llm-endpoints, then the service checks
+   settings, auth-config, egress-policy registered by the all-in-one package), exit 1 on any `FAIL`; no secret appears and no request goes to a model.
 6. Support bundle: `uv run bomagent-ops bundle --out support.zip --url https://<host>` (add `--force` to overwrite; the platform
    database URL comes from `BOMAGENT_PLATFORM_DATABASE_URL`). It contains `versions.json`, `settings.json` (deny by default:
    only an allowlist of non-secret values; URLs reduced to `scheme://host[:port]`; everything else `<redacted>`),

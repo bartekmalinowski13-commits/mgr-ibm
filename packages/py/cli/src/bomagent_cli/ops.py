@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import importlib
 import json
 import os
 import platform
@@ -27,14 +26,15 @@ import urllib.error
 import urllib.request
 import uuid
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import metadata
+from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import typer
-from pydantic import ValidationError
 from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.exc import ProgrammingError
 
@@ -517,72 +517,24 @@ def _hide_secrets(text_: str) -> str:
     return text_
 
 
-def _load_settings_class() -> type[Any] | None:
-    """The settings class of the all-in-one image (else the API's), imported by name: the
-    CLI sits below the services in the import layers (they are optional here, and the check
-    is then reported as skipped rather than guessed)."""
-    for module in ("bomagent_allinone.app", "bomagent_api.app"):
-        try:
-            return importlib.import_module(module).Settings  # type: ignore[no-any-return]
-        except ImportError:
-            continue
-    return None
-
-
-def _app_module() -> Any | None:
+def _base_settings() -> ServiceSettings | None:
+    """The settings every service shares (``*_FILE`` secrets included); ``None`` when they do
+    not load: the service package's own ``settings`` check then names the reason."""
     try:
-        return importlib.import_module("bomagent_api.app")
-    except ImportError:
+        return ServiceSettings()
+    except Exception:
         return None
 
 
-def _check_settings() -> tuple[CheckResult, Any | None]:
-    cls = _load_settings_class()
-    if cls is None:
-        return _skip("settings", "service settings are not installed in this environment"), None
-    try:
-        settings = cls()
-    except ValidationError as exc:
-        reasons = []
-        for err in exc.errors(include_input=False, include_url=False):
-            where = ".".join(str(part) for part in err["loc"])
-            reasons.append(f"{where}: {err['msg']}" if where else str(err["msg"]))
-        return _fail("settings", "; ".join(reasons) or "invalid settings"), None
-    except Exception as exc:
-        return _fail("settings", f"cannot load ({type(exc).__name__})"), None
-    return _ok("settings", f"loaded (environment {settings.environment})"), settings
-
-
-def _check_auth(settings: Any) -> CheckResult:
-    module = _app_module()
-    if module is None:
-        return _skip("auth-config", "API package not installed")
-    try:
-        module.check_auth_config(settings)
-    except RuntimeError as exc:
-        return _fail("auth-config", str(exc))
-    return _ok("auth-config", f"auth mode {settings.auth_mode}")
-
-
-def _check_egress(settings: Any) -> CheckResult:
-    module = _app_module()
-    if module is None:
-        return _skip("egress-policy", "API package not installed")
-    try:
-        problems = module.egress_problems(settings, load_catalog())
-    except Exception as exc:
-        return _fail("egress-policy", f"cannot evaluate ({type(exc).__name__})")
-    if problems:
-        return _fail("egress-policy", "; ".join(problems))
-    return _ok("egress-policy", f"policy {settings.egress_policy}")
-
-
-def _check_llm_endpoints(settings: Any) -> CheckResult:
-    if settings.egress_policy != "local-only":
-        return _skip("llm-endpoints", f"egress policy is {settings.egress_policy}")
+def _check_llm_endpoints() -> CheckResult:
+    policy = os.environ.get("BOMAGENT_EGRESS_POLICY", "eu")
+    if policy != "local-only":
+        return _skip("llm-endpoints", f"egress policy is {policy}")
+    allowed = [h.strip() for h in os.environ.get("BOMAGENT_EGRESS_ALLOWED_HOSTS", "").split(",")]
+    allowed = [h for h in allowed if h]
     catalog = load_catalog()
-    gateway = getattr(settings, "llm_gateway_url", None)
-    problems = check_local_only(catalog.models, {"llm_gateway_url": gateway}, settings.egress_hosts)
+    gateway = _env_value("BOMAGENT_LLM_GATEWAY_URL")
+    problems = check_local_only(catalog.models, {"llm_gateway_url": gateway}, allowed)
     if problems:
         return _fail("llm-endpoints", "; ".join(problems))
     enabled = sum(1 for m in catalog.models if m.enabled)
@@ -590,7 +542,12 @@ def _check_llm_endpoints(settings: Any) -> CheckResult:
     return _ok("llm-endpoints", f"{where}; {enabled} enabled model(s), all local")
 
 
-def _check_database(settings: Any) -> list[CheckResult]:
+def _check_database(settings: ServiceSettings | None) -> list[CheckResult]:
+    if settings is None:
+        return [
+            _skip("database", "settings did not load"),
+            _skip("migrations", "settings did not load"),
+        ]
     url = settings.database_url
     if not url:
         return [
@@ -649,7 +606,9 @@ async def _probe_store(store: Any, key: str) -> None:
         await store.delete(key)
 
 
-def _check_object_store(settings: Any) -> CheckResult:
+def _check_object_store(settings: ServiceSettings | None) -> CheckResult:
+    if settings is None:
+        return _skip("object-store", "settings did not load")
     if not settings.object_store_dir:
         if (
             settings.s3_endpoint_url
@@ -663,7 +622,8 @@ def _check_object_store(settings: Any) -> CheckResult:
             return _skip("object-store", "S3 store: not probed (nothing is written to a bucket)")
         return _skip("object-store", "in-memory store (local/test)")
     try:
-        store = make_object_store(settings, settings.files_bucket, enforce_tenant=False)
+        bucket = _env_value("BOMAGENT_FILES_BUCKET") or "bomagent-local-files"
+        store = make_object_store(settings, bucket, enforce_tenant=False)
         asyncio.run(_probe_store(store, f"ops-check/{uuid.uuid4().hex}.probe"))
     except OSError as exc:
         return _fail("object-store", f"cannot write ({type(exc).__name__}: {exc.strerror})")
@@ -709,19 +669,37 @@ def _check_clamd() -> CheckResult:
     return _ok("clamd", "answered PING with PONG")
 
 
-def run_checks() -> list[CheckResult]:
-    settings_result, settings = _check_settings()
-    results = [settings_result]
-    if settings is None:
-        for name in ("auth-config", "egress-policy", "llm-endpoints", "database", "migrations"):
-            results.append(_skip(name, "settings did not load"))
-        results.append(_skip("object-store", "settings did not load"))
-    else:
-        results += [_check_auth(settings), _check_egress(settings), _check_llm_endpoints(settings)]
-        results += _check_database(settings)
-        results.append(_check_object_store(settings))
-    results.append(_check_clamd())
+ENTRY_POINT_GROUP = "bomagent.ops_checks"
+ServiceCheck = Callable[[], list[CheckResult]]
+
+
+def _service_checks() -> list[CheckResult]:
+    """Checks registered by service packages (entry-point group ``bomagent.ops_checks``): the
+    CLI sits below the services in the import layers, so they plug in instead of being
+    imported. Run in name order; a plugin that raises is one FAIL naming it and the exception
+    type, never the message."""
+    plugins = sorted(entry_points(group=ENTRY_POINT_GROUP), key=lambda ep: ep.name)
+    if not plugins:
+        return [_skip("service-checks", "no service package installed")]
+    results: list[CheckResult] = []
+    for plugin in plugins:
+        try:
+            check_fn: ServiceCheck = plugin.load()
+            results.extend(check_fn())
+        except Exception as exc:
+            results.append(_fail(f"plugin:{plugin.name}", f"check raised {type(exc).__name__}"))
     return results
+
+
+def run_checks() -> list[CheckResult]:
+    settings = _base_settings()
+    return [
+        *_check_database(settings),
+        _check_object_store(settings),
+        _check_clamd(),
+        _check_llm_endpoints(),
+        *_service_checks(),
+    ]
 
 
 @app.command()
@@ -729,11 +707,11 @@ def check() -> None:
     """Validate an install from inside the container, without starting the app.
 
     One line per check, ``OK|FAIL|SKIP  <check>  <reason>``; exit 1 on any FAIL. Checks the
-    settings (``*_FILE`` secrets included) and the start-up rules the app enforces (sign-in
-    configuration, egress policy, known default secrets), the database with the app role and
-    its migration revision, a probe file in the filesystem object store, clamd ``PING`` and,
-    under ``local-only``, that the model endpoints stay inside the network. No request is sent
-    to a model and ``/readyz`` is not involved. Reasons never contain a secret.
+    database with the app role and its migration revision, a probe file in the filesystem
+    object store, clamd ``PING`` and, under ``local-only``, that the model endpoints stay inside
+    the network; then the checks service packages register (settings incl. ``*_FILE`` secrets,
+    sign-in configuration, egress policy, known default secrets). No request is sent to a model
+    and ``/readyz`` is not involved. Reasons never contain a secret.
     """
     results = run_checks()
     for result in results:

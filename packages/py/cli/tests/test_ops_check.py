@@ -60,7 +60,6 @@ def healthy(monkeypatch, tmp_path, db_urls):
 def test_healthy_install_passes_every_check(healthy):
     code, rows, output = _check()
     assert code == 0, output
-    assert [_status(rows, n) for n in ("settings", "auth-config", "egress-policy")] == ["OK"] * 3
     assert _status(rows, "database") == "OK"
     assert _status(rows, "migrations") == "OK"
     assert _status(rows, "object-store") == "OK"
@@ -72,7 +71,7 @@ def test_healthy_install_passes_every_check(healthy):
 def test_one_line_per_check_in_the_documented_format(healthy):
     _, rows, output = _check()
     lines = [ln for ln in output.splitlines() if ln.strip()]
-    assert len(lines) == len(rows) == 8
+    assert len(lines) == len(rows) >= 5
     for line in lines:
         status, name, reason = line.split(None, 2)
         assert status in {"OK", "FAIL", "SKIP"}
@@ -80,85 +79,99 @@ def test_one_line_per_check_in_the_documented_format(healthy):
         assert reason
 
 
-# ---------------------------------------------------------------- settings
+# ---------------------------------------------------------------- llm endpoints
 
 
-def test_settings_refuse_a_known_default_secret_outside_local(monkeypatch):
-    monkeypatch.setenv("BOMAGENT_ENVIRONMENT", "prod")
-    monkeypatch.setenv("BOMAGENT_DATABASE_PASSWORD", "changeme")
-    code, rows, output = _check()
-    assert code == 1
-    assert _status(rows, "settings") == "FAIL"
-    assert "database_password" in rows["settings"][1]
-    assert "changeme" not in output
-    assert _status(rows, "auth-config") == "SKIP"  # needs loaded settings
-    assert _status(rows, "egress-policy") == "SKIP"
-
-
-def test_settings_read_secret_files(monkeypatch, tmp_path):
-    secret = tmp_path / "db_password"
-    secret.write_text("changeme\n")
-    monkeypatch.setenv("BOMAGENT_ENVIRONMENT", "prod")
-    monkeypatch.setenv("BOMAGENT_DATABASE_PASSWORD_FILE", str(secret))
-    _, rows, _ = _check()
-    assert _status(rows, "settings") == "FAIL"  # the default secret came in through the file
-    secret.write_text(f"{PASSWORD}\n")
-    monkeypatch.setenv("BOMAGENT_DATABASE_HOST", "127.0.0.1")
-    monkeypatch.setenv("BOMAGENT_DATABASE_PORT", "1")
-    _, rows, output = _check()
-    assert _status(rows, "settings") == "OK"
-    assert PASSWORD not in output
-
-
-def test_settings_error_is_reported_without_the_value(monkeypatch):
-    monkeypatch.setenv("BOMAGENT_ENVIRONMENT", "not-an-environment")
-    code, rows, output = _check()
-    assert code == 1
-    assert _status(rows, "settings") == "FAIL"
-    assert "not-an-environment" not in output
-
-
-# ---------------------------------------------------------------- start-up policy
-
-
-def test_auth_config_requires_issuer_and_jwks_outside_local(healthy, monkeypatch):
-    monkeypatch.setenv("BOMAGENT_ENVIRONMENT", "dev")
-    code, rows, _ = _check()
-    assert code == 1
-    assert _status(rows, "auth-config") == "FAIL"
-    assert "BOMAGENT_OIDC_ISSUER" in rows["auth-config"][1]
-    monkeypatch.setenv("BOMAGENT_OIDC_ISSUER", "https://idp.corp.internal/realms/x")
-    monkeypatch.setenv("BOMAGENT_OIDC_JWKS_URL", "https://idp.corp.internal/certs")
-    _, rows, _ = _check()
-    assert _status(rows, "auth-config") == "OK"
-
-
-def test_local_only_refuses_enabled_hosted_models_and_public_gateway(healthy, monkeypatch):
+def test_llm_endpoints_refuse_enabled_hosted_models_and_a_public_gateway(healthy, monkeypatch):
     monkeypatch.setenv("BOMAGENT_EGRESS_POLICY", "local-only")
-    monkeypatch.setenv("BOMAGENT_QUEUE_BACKEND", "postgres")
     monkeypatch.setenv("BOMAGENT_LLM_GATEWAY_URL", "https://llm.example.com/v1")
     monkeypatch.setenv("BOMAGENT_LLM_GATEWAY_KEY", GATEWAY_KEY)
     code, rows, output = _check()
     assert code == 1
-    assert _status(rows, "egress-policy") == "FAIL"
-    assert "llm.example.com" in rows["llm-endpoints"][1]
     assert _status(rows, "llm-endpoints") == "FAIL"
+    assert "llm.example.com" in rows["llm-endpoints"][1]
     assert GATEWAY_KEY not in output
     assert "/v1" not in output  # host only, never the path
 
 
-def test_local_only_passes_with_local_models_and_a_private_gateway(healthy, monkeypatch, tmp_path):
+def test_llm_endpoints_pass_with_local_models_and_a_private_gateway(healthy, monkeypatch, tmp_path):
     override = tmp_path / "override.yaml"
     override.write_text(OVERRIDE)
     monkeypatch.setenv("BOMAGENT_CATALOG_OVERRIDE", str(override))
     monkeypatch.setenv("BOMAGENT_EGRESS_POLICY", "local-only")
     monkeypatch.setenv("BOMAGENT_LLM_GATEWAY_URL", "http://litellm:4000")
-    monkeypatch.setenv("BOMAGENT_LLM_GATEWAY_KEY", GATEWAY_KEY)
+    _, rows, output = _check()
+    assert _status(rows, "llm-endpoints") == "OK", output
+
+
+# ---------------------------------------------------------------- service checks (plugins)
+
+
+class _FakeEntryPoint:
+    def __init__(self, name, target):
+        self.name = name
+        self._target = target
+
+    def load(self):
+        if isinstance(self._target, Exception):
+            raise self._target
+        return self._target
+
+
+def _plugins(monkeypatch, *plugins):
+    def fake(*, group):
+        assert group == "bomagent.ops_checks"
+        return list(plugins)
+
+    monkeypatch.setattr(ops, "entry_points", fake)
+
+
+def test_plugin_results_are_listed_in_name_order(healthy, monkeypatch):
+    ok = lambda: [ops.CheckResult("OK", "alpha-check", "fine")]  # noqa: E731
+    other = lambda: [ops.CheckResult("SKIP", "beta-check", "not here")]  # noqa: E731
+    _plugins(monkeypatch, _FakeEntryPoint("zeta", other), _FakeEntryPoint("alpha", ok))
     code, rows, output = _check()
     assert code == 0, output
-    assert _status(rows, "egress-policy") == "OK"
-    assert _status(rows, "llm-endpoints") == "OK"
-    assert GATEWAY_KEY not in output
+    assert list(rows)[-2:] == ["alpha-check", "beta-check"]
+    assert rows["alpha-check"] == ("OK", "fine")
+    assert "service-checks" not in rows
+
+
+def test_a_failing_plugin_check_sets_the_exit_code(healthy, monkeypatch):
+    bad = lambda: [ops.CheckResult("FAIL", "svc", "broken")]  # noqa: E731
+    _plugins(monkeypatch, _FakeEntryPoint("svc", bad))
+    code, rows, _ = _check()
+    assert code == 1
+    assert rows["svc"] == ("FAIL", "broken")
+
+
+def test_a_plugin_that_raises_is_one_fail_line_without_its_message(healthy, monkeypatch):
+    def boom():
+        raise RuntimeError(f"connecting with {PASSWORD} failed")
+
+    _plugins(monkeypatch, _FakeEntryPoint("svc", boom), _FakeEntryPoint("ld", ImportError("x")))
+    code, rows, output = _check()
+    assert code == 1
+    assert rows["plugin:svc"] == ("FAIL", "check raised RuntimeError")
+    assert rows["plugin:ld"] == ("FAIL", "check raised ImportError")
+    assert PASSWORD not in output
+    assert "connecting" not in output
+
+
+def test_without_plugins_one_skip_line(healthy, monkeypatch):
+    _plugins(monkeypatch)
+    code, rows, _ = _check()
+    assert code == 0
+    assert rows["service-checks"] == ("SKIP", "no service package installed")
+
+
+def test_the_installed_allinone_entry_point_is_discovered(healthy):
+    from importlib.metadata import entry_points
+
+    found = {ep.name: ep.value for ep in entry_points(group="bomagent.ops_checks")}
+    assert found["allinone"] == "bomagent_allinone.ops_checks:ops_checks"
+    _, rows, _ = _check()
+    assert {"settings", "auth-config", "egress-policy"} <= set(rows)
 
 
 # ---------------------------------------------------------------- database / migrations
