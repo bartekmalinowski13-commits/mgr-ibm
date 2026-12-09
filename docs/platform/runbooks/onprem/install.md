@@ -21,7 +21,7 @@ Linux host, and sign in for the first time.
    (what the audit log keeps of a client address; your data-protection officer decides).
 3. `sudo ./generate-secrets.sh` creates `./secrets/*` (random 256 bit, mode 600, owner = the uid that reads the file
    inside its container). It prints no value and refuses to overwrite an existing file.
-4. Optional services: set `COMPOSE_PROFILES` in `.env` (`clamd`, `ollama`, `vllm`, `keycloak`). With a model profile,
+4. Optional services: set `COMPOSE_PROFILES` in `.env` (`ollama`, `vllm`, `keycloak`; ClamAV always runs). With a model profile,
    set the catalogue id in `catalog-override.yaml` (`enable:`) to the model you serve.
 5. `docker compose config --quiet` (checks the files and `.env`; prints nothing when fine).
 6. `sudo docker compose up -d`. `migrate` runs first (creates roles and database, applies migrations, exits), then `web`

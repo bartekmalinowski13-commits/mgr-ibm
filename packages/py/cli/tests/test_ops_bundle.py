@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 import zipfile
 from pathlib import Path
@@ -265,7 +266,7 @@ def test_airgap_check_does_not_print_credentials(monkeypatch):
     monkeypatch.setenv("BOMAGENT_S3_ENDPOINT_URL", f"https://key:{URL_SECRET}@s3.example.com")
     result = runner.invoke(app, ["airgap-check"])
     assert URL_SECRET not in result.output
-    assert "s3.example.com" in result.output
+    assert re.search(r"https://s3\.example\.com\b", result.output)
 
 
 @pytest.mark.usefixtures("onprem_baseline")

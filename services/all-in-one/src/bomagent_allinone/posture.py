@@ -1,5 +1,6 @@
-"""Startup security posture: one structured log line (and a ``/readyz`` field) that tells the
-operator's IT which security-relevant settings this process really runs with.
+"""Startup security posture: one structured log line that tells the operator's IT which
+security-relevant settings this process really runs with. It is only logged: it is not served
+by the health or readiness endpoints.
 
 Every value is derived from the objects and settings the app actually built (not from what
 was asked for) and is a short fixed label or a boolean - never a URL, a key or a password.
@@ -42,6 +43,12 @@ def _anchors(settings: Settings) -> str:
     return "none"
 
 
+def _metrics(settings: Settings) -> str:
+    if not settings.metrics_enabled:
+        return "off"
+    return "token" if settings.metrics_token else "open"
+
+
 def security_posture(settings: Settings, app_state: Any) -> dict[str, str | bool]:
     """``app_state`` carries what was built: ``store``, ``queues`` (name -> queue), ``chat``,
     ``embedder`` and ``scanner``. Missing parts are reported by their absence (``none``)."""
@@ -59,6 +66,7 @@ def security_posture(settings: Settings, app_state: Any) -> dict[str, str | bool
         "client_ip_header": bool(settings.client_ip_header),
         "mfa_enforced": bool(settings.mfa_enforced),
         "egress_policy": str(settings.egress_policy),
+        "metrics": _metrics(settings),
     }
 
 
@@ -71,6 +79,7 @@ def is_weak(posture: dict[str, str | bool]) -> bool:
         or posture["audit_anchors"] == "none"
         or not posture["client_ip_header"]
         or posture["environment"] in _NOT_HARDENED
+        or (posture["metrics"] == "open" and posture["environment"] == "prod")
     )
 
 

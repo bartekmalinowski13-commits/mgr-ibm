@@ -9,6 +9,11 @@ export function useRuntime() {
   return useQuery({ queryKey: ["runtime"], queryFn: runtimeInfo, staleTime: Infinity });
 }
 
+/** Research deployments (default) offer the A/B variant choice; on-prem hides it and runs B. */
+export function useResearchMode(): boolean {
+  return useRuntime().data?.researchMode !== false;
+}
+
 export function useMe() {
   const { session } = useSession();
   return useQuery({

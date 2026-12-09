@@ -27,6 +27,7 @@ from opentelemetry import trace
 from pydantic import BaseModel, ValidationError
 
 from bomagent_bom.model import Usage
+from bomagent_common.metrics import record_llm_call_duration
 from bomagent_llm.catalog import Catalog, ModelSpec
 
 tracer = trace.get_tracer(__name__)
@@ -262,7 +263,9 @@ class GatewayChat:
             try:
                 resp = await self._post_with_retry(body, span, limits)
             except LlmError as exc:
+                _observe_call(request, time.perf_counter() - start)
                 raise self._failed_call(request, exc, time.perf_counter() - start) from exc
+            _observe_call(request, time.perf_counter() - start)
             if resp.status_code == 408:  # the gateway cut the generation off: billed
                 span.set_status(trace.StatusCode.ERROR, "408")
                 raise self._failed_call(
@@ -323,6 +326,11 @@ class GatewayChat:
         else:
             usage = Usage(llm_calls=1, wall_time_s=seconds)  # rejected: explicit 0, flagged
         return LlmError(str(exc), usage, billing=exc.billing)
+
+
+def _observe_call(request: ChatRequest, seconds: float) -> None:
+    """Gateway latency for ``/metrics`` (timing and model id only, never content)."""
+    record_llm_call_duration(request.model.id, seconds)
 
 
 Responder = Callable[[ChatRequest], dict[str, Any]]

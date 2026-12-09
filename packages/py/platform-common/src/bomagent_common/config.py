@@ -111,6 +111,10 @@ class ServiceSettings(BaseSettings):
     # OpenTelemetry: OTLP/HTTP endpoint of the collector, e.g. http://otel-lgtm:4318
     otel_exporter_otlp_endpoint: str | None = Field(default=None)
     otel_console_exporter: bool = False
+    # Prometheus scrape endpoint ``GET /metrics`` (off = 404). With a token, scrapes must send
+    # ``Authorization: Bearer <token>``; ``BOMAGENT_METRICS_TOKEN_FILE`` is supported.
+    metrics_enabled: bool = False
+    metrics_token: str | None = Field(default=None, repr=False)
 
     # AWS-compatible endpoints (moto locally, real AWS in the cloud: leave None)
     aws_region: str = "eu-central-1"
@@ -150,6 +154,20 @@ class ServiceSettings(BaseSettings):
     @model_validator(mode="after")
     def _refuse_known_default_secrets(self) -> Self:
         refuse_known_default_secrets(self)
+        return self
+
+    @model_validator(mode="after")
+    def _metrics_token_not_empty(self) -> Self:
+        # an empty secret must never mean "no authentication": fail closed at load
+        if (
+            self.metrics_enabled
+            and self.metrics_token is not None
+            and not self.metrics_token.strip()
+        ):
+            raise ValueError(
+                "BOMAGENT_METRICS_TOKEN (or BOMAGENT_METRICS_TOKEN_FILE) is empty; set a token"
+                " or leave it unset to serve /metrics without one"
+            )
         return self
 
     @model_validator(mode="after")

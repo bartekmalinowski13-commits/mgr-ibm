@@ -43,6 +43,10 @@ class ScannerError(RuntimeError):
     """The scan could not be completed; the file must not be treated as clean."""
 
 
+class ScannerNotConfiguredError(ValueError):
+    """``BOMAGENT_MALWARE_SCAN_REQUIRED`` is on but no clamd address is configured."""
+
+
 class ScanRejectedError(ScannerError):
     """The scanner can *never* scan this file (e.g. larger than clamd's ``StreamMaxLength``).
 
@@ -145,6 +149,27 @@ def _parse_reply(reply: str) -> ScanResult:
     if verdict.endswith(" FOUND"):
         return ScanResult(clean=False, signature=verdict.removesuffix(" FOUND")[:128])
     raise ScannerError(f"clamd error: {verdict[:120] or 'empty reply'}")
+
+
+def ensure_scanner_configured(*, required: bool, address: str | None) -> None:
+    """Start-up gate: with ``BOMAGENT_MALWARE_SCAN_REQUIRED`` a clamd address is mandatory,
+    so the EICAR-only fallback can never silently stand in for a real scanner. The message
+    names the settings, never a value."""
+    if required and not (address or "").strip():
+        raise ScannerNotConfiguredError(
+            "BOMAGENT_MALWARE_SCAN_REQUIRED is true but BOMAGENT_MALWARE_SCAN_CLAMD_ADDR is "
+            "not set: configure a clamd address or turn the requirement off"
+        )
+
+
+def ensure_real_scanner(scanner: object) -> None:
+    """Second gate, on the scanner that was actually built (it is made from the process
+    environment, separately from the settings): with the requirement on it must be clamd."""
+    if not isinstance(scanner, ClamdScanner):
+        raise ScannerNotConfiguredError(
+            "BOMAGENT_MALWARE_SCAN_REQUIRED is true but the scanner built for the worker is not "
+            "clamd: set BOMAGENT_MALWARE_SCAN_CLAMD_ADDR in the process environment"
+        )
 
 
 def scanner_from_env(env: Mapping[str, str] | None = None) -> FileScanner:

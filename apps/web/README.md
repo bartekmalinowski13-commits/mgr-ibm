@@ -5,9 +5,11 @@ Tailwind, components from `@bomagent/ui`), following `docs/design/UX_GUIDELINES.
 
 - **Responsibility:** the user interface of the SaaS: sign-in (mock IdP locally, Cognito in
   AWS from M6, e-mail + password through Supabase Auth when `/config.json` has
-  `auth.mode = "supabase"`), organisation onboarding and switching, projects and uploads, new run
-  (variant A / B / both), live run progress (SSE over fetch), BOM table with the
-  provenance stripe and item panel (rationale, knowledge-base sources, findings,
+  `auth.mode = "supabase"`), organisation onboarding and switching, projects and uploads (with a collapsible parse report per file), new run
+  (variant A / B / both; with `research_mode: false` in `/config.json`, i.e. on-prem, only variant B and
+  no variant badges), live run progress (SSE over fetch), BOM table with the
+  provenance stripe, a "Needs review" queue (errors, warnings, missing MPN/manufacturer/value; J/K
+  move within it) and item panel (rationale, knowledge-base sources, findings,
   correction as a new version), CSV export, audit log with chain verification, settings
   (members, invitations, API keys, usage and limits, SSO placeholder). PL + EN + DE.
 - **Languages:** `src/locales/{pl,en,de}.json`; the sidebar button cycles pl, en, de, and a German browser

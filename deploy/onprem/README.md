@@ -17,7 +17,7 @@ Runbooks for your IT (install, upgrade, backup and restore, TLS and secrets, dia
 | `worker` | ingest, agent and KB consumers (parses design files) | backend, db (internal) | no |
 | `postgres` | PostgreSQL 16 + pgvector | db (internal) | no |
 | `migrate` | creates roles/database, runs migrations, then exits | db | no |
-| `clamav` (profile `clamd`) | malware scan of uploads | edge, backend | no |
+| `clamav` | malware scan of uploads | edge, backend | no |
 | `ollama` / `vllm` (profiles) | local models (CPU / NVIDIA GPU) | backend (internal) | no |
 | `keycloak` (profile `keycloak`) | optional identity provider (evaluation) | backend | no |
 
@@ -80,9 +80,11 @@ for the secret and was not run while this bundle was written: treat it as unveri
 
 ## Optional services
 
-- Malware scan: `COMPOSE_PROFILES=clamd` and `BOMAGENT_MALWARE_SCAN_CLAMD_ADDR=tcp://clamav:3310`.
-  Without ClamAV only the EICAR test signature is blocked. Signature updates need internet; in an
-  air gap run a private mirror and set `DatabaseMirror` in the freshclam config of the container.
+- Malware scan: `clamav` is part of the default stack and `BOMAGENT_MALWARE_SCAN_REQUIRED=true`
+  (`web` and `worker` wait for it to be healthy; the worker refuses to start without
+  `BOMAGENT_MALWARE_SCAN_CLAMD_ADDR`, default `tcp://clamav:3310`). While clamd is down uploads
+  wait and are never treated as clean. Signature updates need internet; in an air gap copy the
+  `.cvd` files in or use a private mirror: `docs/platform/runbooks/onprem/airgap.md`.
 - Local models: `COMPOSE_PROFILES=ollama` (Ollama) with `BOMAGENT_LLM_GATEWAY_URL=http://ollama:11434`.
   The platform only uses models enabled in `catalog-override.yaml` (mounted read-only into `web`
   and `worker`, `BOMAGENT_CATALOG_OVERRIDE`): hosted entries are switched off there, as the
@@ -112,7 +114,12 @@ for the secret and was not run while this bundle was written: treat it as unveri
   for a fully air-gapped plant).
 
 Organisations are created by the operator, not by users (`BOMAGENT_ALLOW_ORGANIZATION_CREATION=false`);
-API keys expire after at most 365 days (`BOMAGENT_API_KEY_MAX_DAYS`). `postgres`, `clamav`, `ollama`,
+API keys expire after at most 365 days (`BOMAGENT_API_KEY_MAX_DAYS`).
+
+The web UI runs without the research A/B choice (`BOMAGENT_RESEARCH_MODE=false`): new runs use the
+hybrid variant and no variant is named or badged on the run, BOM and start screens.
+
+`postgres`, `clamav`, `ollama`,
 `vllm` and `keycloak` run the vendors' images with `no-new-privileges`, memory limits and log rotation
 but without `read_only`/`cap_drop`/non-root user (their entrypoints need root to start); only the
 application services and the proxy carry the full hardening.
@@ -141,9 +148,12 @@ docker compose ps                          # health of every service
 Logs rotate (10 MB x 5 per container). `docker compose logs web | grep security_posture` shows the
 start-up posture (values only, never secrets); a WARNING there names what is weak.
 
-Checks from a machine with the repository (the application image does not contain the CLI):
+Checks (the application image contains `bomagent-ops`: `docker compose exec web bomagent-ops check` validates the install
+with the application's environment; `airgap-check` and `bundle` also run from a machine with the repository):
 
 ```bash
+docker compose exec web bomagent-ops check   # OK/FAIL/SKIP per check, exit 1 on any FAIL
+
 # every outbound destination private? exits 1 when something would leave the network
 BOMAGENT_EGRESS_ALLOWED_HOSTS=idp.example.internal BOMAGENT_OBJECT_STORE_DIR=/x \
   BOMAGENT_QUEUE_BACKEND=postgres BOMAGENT_OIDC_ISSUER=https://idp.example.internal/realms/bomagent \
@@ -173,3 +183,16 @@ to a ticket.
 `tests/deploy/test_onprem_compose.py` checks the files statically (hardening, secrets only from
 files, one published entry point, every `BOMAGENT_*` name known to the code). `docker compose
 config` and a start were not run when it was written.
+
+## Monitoring (optional)
+
+`BOMAGENT_METRICS_ENABLED=true` (with `BOMAGENT_METRICS_TOKEN_FILE` for a bearer token) exposes
+`/metrics` on the API. It is off in this bundle. `prometheus/alerts.yaml` holds example alert rules
+(queue backlog, dead letters, run failure ratio, LLM p95 latency, scrape absent); check them with
+`promtool check rules`.
+
+Split deployments (`BOMAGENT_ROLE=web` and `worker`): run and LLM metrics are recorded in the
+worker process, the queue depth in the web process that holds the maintenance lock. Both roles
+serve `/metrics`; every web and worker instance must be a scrape target of job `bomagent`, or the
+run-failure and LLM-latency alerts see only part of the picture. The all-in-one process (`all`)
+needs one target.

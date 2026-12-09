@@ -10,20 +10,28 @@ bomagent-ops env                  BOMAGENT_* settings of this shell, secrets hid
 bomagent-ops queries [NAME]       read-only SQL for stuck outbox / dead queue messages
 bomagent-ops bundle --out ZIP     diagnostic bundle for a support ticket (no customer data)
 bomagent-ops airgap-check         every outbound destination: private / public / unset
+bomagent-ops check                validate an install: settings, database, store, clamd, egress
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import os
 import platform
 import re
+import socket
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass
 from importlib import metadata
+from importlib.metadata import entry_points
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import typer
@@ -32,9 +40,17 @@ from sqlalchemy.exc import ProgrammingError
 
 import bomagent_migrations
 from bomagent_common.config import ServiceSettings
-from bomagent_llm.eu_guard import is_private_endpoint
+from bomagent_common.queue_stats import QUEUE_DEPTH_SQL
+from bomagent_common.storage import make_object_store
+from bomagent_llm.catalog import load_catalog
+from bomagent_llm.eu_guard import check_local_only, is_private_endpoint
 
-app = typer.Typer(no_args_is_help=True, add_completion=False, help="BOM Agent operator helpers")
+app = typer.Typer(
+    no_args_is_help=True,
+    add_completion=False,
+    help="BOM Agent operator helpers",
+    pretty_exceptions_show_locals=False,  # frame locals can hold secrets (URLs, passwords)
+)
 
 _SECRET_MARKERS = ("KEY", "SECRET", "PASSWORD", "TOKEN", "URL")
 
@@ -236,14 +252,6 @@ def _alembic_head() -> str | None:
     return ScriptDirectory.from_config(cfg).get_current_head()
 
 
-_DB_QUEUES_SQL = (
-    "SELECT queue, count(*) AS messages,"
-    " count(*) FILTER (WHERE dead_at IS NOT NULL) AS dead,"
-    " floor(extract(epoch FROM now() - min(enqueued_at)))::bigint AS oldest_age_s"
-    " FROM app.queue_messages GROUP BY queue ORDER BY queue"
-)
-
-
 def _alembic_current(conn: Connection) -> str | None:
     """The revision in the database, or ``unreadable``: the platform role has no SELECT on
     ``public.alembic_version`` (owned by the migrator), so this is expected with a least-privilege
@@ -281,7 +289,7 @@ def _database() -> dict[str, Any]:
                         "dead": row.dead,
                         "oldest_age_s": row.oldest_age_s,
                     }
-                    for row in conn.execute(text(_DB_QUEUES_SQL))
+                    for row in conn.execute(text(QUEUE_DEPTH_SQL))
                 ]
         finally:
             engine.dispose()
@@ -443,6 +451,318 @@ def airgap_check(
     public = [label for label, status, _ in rows if status == "public"]
     if strict and public:
         typer.echo(f"public destinations: {', '.join(public)}", err=True)
+        raise typer.Exit(1)
+
+
+# ---------------------------------------------------------------- install validator (ONP-18)
+
+Status = Literal["OK", "FAIL", "SKIP"]
+_CLAMD_DEFAULT_PORT = 3310
+_CLAMD_ENV = "BOMAGENT_MALWARE_SCAN_CLAMD_ADDR"  # = bomagent_ingest.scanner.ENV_CLAMD_ADDR
+_MIGRATOR_ENV = "BOMAGENT_MIGRATOR_DATABASE_URL"
+_MIN_SECRET_LENGTH = 4  # shorter values would mangle ordinary words in a reason
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    status: Status
+    name: str
+    reason: str
+
+
+def _ok(name: str, reason: str) -> CheckResult:
+    return CheckResult("OK", name, reason)
+
+
+def _fail(name: str, reason: str) -> CheckResult:
+    return CheckResult("FAIL", name, reason)
+
+
+def _skip(name: str, reason: str) -> CheckResult:
+    return CheckResult("SKIP", name, reason)
+
+
+def _secret_values() -> set[str]:
+    """Values of secret-like ``BOMAGENT_*``/``AWS_*`` variables (and of their ``*_FILE`` files,
+    and the password part of URLs): whatever a reason line must never contain."""
+    found: set[str] = set()
+    for name, value in os.environ.items():
+        if not name.startswith(("BOMAGENT_", "AWS_")):
+            continue
+        candidates = []
+        if name.endswith("_FILE"):
+            with contextlib.suppress(OSError, UnicodeDecodeError):
+                candidates.append(Path(value).read_text(encoding="utf-8").strip())
+        elif name not in _BUNDLE_PLAIN_SETTINGS and any(
+            marker in name for marker in _BUNDLE_SECRET_MARKERS
+        ):
+            candidates.append(value.strip())
+        for candidate in [*candidates, value]:
+            if "://" in candidate:
+                try:
+                    password = urlsplit(candidate).password
+                except ValueError:
+                    password = None
+                if password:
+                    found.add(password)
+        found.update(c for c in candidates if "://" not in c)
+    return {v for v in found if len(v) >= _MIN_SECRET_LENGTH}
+
+
+def _hide_secrets(text_: str) -> str:
+    """Defence in depth: a reason is built from exception types and fixed words, but any
+    secret the environment holds is masked before it reaches the terminal."""
+    for secret in sorted(_secret_values(), key=len, reverse=True):
+        text_ = text_.replace(secret, "<hidden>")
+    return text_
+
+
+def _base_settings() -> ServiceSettings | None:
+    """The settings every service shares (``*_FILE`` secrets included); ``None`` when they do
+    not load: the service package's own ``settings`` check then names the reason."""
+    try:
+        return ServiceSettings()
+    except Exception:
+        return None
+
+
+def _check_llm_endpoints() -> CheckResult:
+    policy = os.environ.get("BOMAGENT_EGRESS_POLICY", "eu")
+    if policy != "local-only":
+        return _skip("llm-endpoints", f"egress policy is {policy}")
+    allowed = [h.strip() for h in os.environ.get("BOMAGENT_EGRESS_ALLOWED_HOSTS", "").split(",")]
+    allowed = [h for h in allowed if h]
+    catalog = load_catalog()
+    gateway = _env_value("BOMAGENT_LLM_GATEWAY_URL")
+    problems = check_local_only(catalog.models, {"llm_gateway_url": gateway}, allowed)
+    if problems:
+        return _fail("llm-endpoints", "; ".join(problems))
+    enabled = sum(1 for m in catalog.models if m.enabled)
+    where = "gateway private" if gateway else "no gateway configured"
+    return _ok("llm-endpoints", f"{where}; {enabled} enabled model(s), all local")
+
+
+def _check_database(settings: ServiceSettings | None) -> list[CheckResult]:
+    if settings is None:
+        return [
+            _skip("database", "settings did not load"),
+            _skip("migrations", "settings did not load"),
+        ]
+    url = settings.database_url
+    if not url:
+        return [
+            _fail("database", "BOMAGENT_DATABASE_URL (or host and password) is not set"),
+            _skip("migrations", "database not checked"),
+        ]
+    try:
+        engine = create_engine(url, connect_args={"connect_timeout": _NETWORK_TIMEOUT_S})
+        try:
+            with engine.connect() as conn:
+                role = conn.execute(text("SELECT current_user")).scalar()
+                current = _revision(conn) if not _env_value(_MIGRATOR_ENV) else None
+        finally:
+            engine.dispose()
+    except Exception as exc:  # the message may contain the connection string
+        return [
+            _fail("database", f"cannot connect with the app role ({type(exc).__name__})"),
+            _skip("migrations", "database not reachable"),
+        ]
+    results = [_ok("database", f"reachable as role {role}")]
+    if migrator := _env_value(_MIGRATOR_ENV):
+        try:
+            engine = create_engine(migrator, connect_args={"connect_timeout": _NETWORK_TIMEOUT_S})
+            try:
+                with engine.connect() as conn:
+                    current = _revision(conn)
+            finally:
+                engine.dispose()
+        except Exception as exc:
+            results.append(_fail("migrations", f"cannot read the revision ({type(exc).__name__})"))
+            return results
+    results.append(_check_head(current))
+    return results
+
+
+def _revision(conn: Connection) -> str | None:
+    """The revision, ``missing`` (never migrated) or ``unreadable`` (no SELECT grant)."""
+    if conn.execute(text("SELECT to_regclass('public.alembic_version')")).scalar() is None:
+        return "missing"
+    return _alembic_current(conn)
+
+
+def _check_head(current: str | None) -> CheckResult:
+    head = _alembic_head()
+    if current == "missing":
+        return _fail("migrations", f"the database was never migrated; head is {head}")
+    if current == "unreadable":
+        return _skip(
+            "migrations",
+            f"the app role cannot read the revision; set {_MIGRATOR_ENV} to verify head {head}",
+        )
+    if current is None:
+        return _fail("migrations", f"no migration applied; head is {head}")
+    if current != head:
+        return _fail("migrations", f"database is at {current}, head is {head}")
+    return _ok("migrations", f"at head {head}")
+
+
+async def _probe_store(store: Any, key: str) -> None:
+    await store.put(key, b"bomagent-ops check", "text/plain")
+    try:
+        if await store.get(key) != b"bomagent-ops check":
+            raise OSError("probe object read back differently")
+    finally:
+        await store.delete(key)
+
+
+def _store_skip(settings: ServiceSettings) -> CheckResult:
+    if (
+        settings.s3_endpoint_url
+        or settings.aws_endpoint_url
+        or settings.environment
+        not in (
+            "local",
+            "test",
+        )
+    ):
+        return _skip("object-store", "S3 store: not probed (nothing is written to a bucket)")
+    return _skip("object-store", "in-memory store (local/test)")
+
+
+def _check_object_store(settings: ServiceSettings | None) -> CheckResult:
+    if settings is None:
+        return _skip("object-store", "settings did not load")
+    if not settings.object_store_dir:
+        return _store_skip(settings)
+    bucket = _env_value("BOMAGENT_FILES_BUCKET") or "bomagent-local-files"
+    root = Path(settings.object_store_dir) / bucket
+    if not root.is_dir():  # the app creates it; a probe must not (owner and mode would be ours)
+        return _fail("object-store", "the store directory does not exist (not created by check)")
+    try:
+        store = make_object_store(settings, bucket, enforce_tenant=False)
+        asyncio.run(_probe_store(store, f"ops-check/{uuid.uuid4().hex}.probe"))
+    except OSError as exc:
+        return _fail("object-store", f"cannot write ({type(exc).__name__}: {exc.strerror})")
+    except Exception as exc:
+        return _fail("object-store", f"cannot write ({type(exc).__name__})")
+    finally:
+        with contextlib.suppress(OSError):  # best effort: only an empty directory goes
+            (root / "ops-check").rmdir()
+    return _ok("object-store", "wrote, read and deleted a probe file")
+
+
+def _clamd_ping(address: str, timeout_s: float = _NETWORK_TIMEOUT_S) -> str:
+    """The reply to ``PING`` (``PONG``); raises ``ValueError`` for an unusable address."""
+    unix_path = address.removeprefix("unix://") if address.startswith("unix://") else ""
+    host, _, port_text = address.removeprefix("tcp://").partition(":")
+    if unix_path:
+        sock = socket.socket(socket.AF_UNIX)
+        with contextlib.ExitStack() as stack:
+            stack.callback(sock.close)
+            sock.settimeout(timeout_s)
+            sock.connect(unix_path)
+            return _ping(sock)
+    if not address.startswith("tcp://") or not host or "@" in host:
+        raise ValueError("address must be tcp://host[:port] or unix:///path")
+    if port_text and not (port_text.isascii() and port_text.isdigit()):
+        raise ValueError("port must be a number")
+    return _ping(socket.create_connection((host, int(port_text or _CLAMD_DEFAULT_PORT)), timeout_s))
+
+
+def _ping(sock: socket.socket) -> str:
+    with sock:
+        sock.sendall(b"zPING\0")
+        reply = b""
+        while not reply.endswith(b"\0") and len(reply) < 64:
+            chunk = sock.recv(64)
+            if not chunk:
+                break
+            reply += chunk
+    return reply.rstrip(b"\0").decode("ascii", "replace").strip()
+
+
+def _check_clamd() -> CheckResult:
+    address = _env_value(_CLAMD_ENV)
+    if not address:
+        return _skip("clamd", "not configured (only the EICAR test signature is detected)")
+    try:
+        reply = _clamd_ping(address)
+    except ValueError as exc:  # fixed messages only (see _clamd_ping)
+        return _fail("clamd", f"{_CLAMD_ENV}: {exc}")
+    except (OSError, TimeoutError) as exc:
+        return _fail("clamd", f"no answer from clamd ({type(exc).__name__})")
+    if reply != "PONG":
+        return _fail("clamd", "clamd answered PING with something other than PONG")
+    return _ok("clamd", "answered PING with PONG")
+
+
+ENTRY_POINT_GROUP = "bomagent.ops_checks"
+ServiceCheck = Callable[[], list[CheckResult]]
+
+
+def _valid(results: object) -> list[CheckResult]:
+    if not isinstance(results, list) or not all(
+        isinstance(r, CheckResult) and r.status in ("OK", "FAIL", "SKIP") for r in results
+    ):
+        raise TypeError("invalid check result")
+    return results
+
+
+def _service_checks() -> list[CheckResult]:
+    """Checks registered by service packages (entry-point group ``bomagent.ops_checks``): the
+    CLI sits below the services in the import layers, so they plug in instead of being
+    imported. Run in name order; a plugin that raises (``SystemExit`` included) or returns
+    something that is not a list of valid results is one FAIL naming it and the exception
+    type, never the message."""
+    plugins = sorted(entry_points(group=ENTRY_POINT_GROUP), key=lambda ep: ep.name)
+    if not plugins:
+        return [_skip("service-checks", "no service package installed")]
+    results: list[CheckResult] = []
+    for plugin in plugins:
+        try:
+            check_fn: ServiceCheck = plugin.load()
+            results.extend(_valid(check_fn()))
+        except (Exception, SystemExit) as exc:
+            results.append(_fail(f"plugin:{plugin.name}", f"check raised {type(exc).__name__}"))
+    return results
+
+
+def _guarded(name: str, fn: Callable[[], CheckResult | list[CheckResult]]) -> list[CheckResult]:
+    """One check's results; an unexpected exception is one FAIL with its type only, so the
+    report is always complete (and no message or traceback can carry a secret)."""
+    try:
+        out = fn()
+    except Exception as exc:
+        return [_fail(name, f"check raised {type(exc).__name__}")]
+    return out if isinstance(out, list) else [out]
+
+
+def run_checks() -> list[CheckResult]:
+    settings = _base_settings()
+    return [
+        *_guarded("database", lambda: _check_database(settings)),
+        *_guarded("object-store", lambda: _check_object_store(settings)),
+        *_guarded("clamd", _check_clamd),
+        *_guarded("llm-endpoints", _check_llm_endpoints),
+        *_service_checks(),
+    ]
+
+
+@app.command()
+def check() -> None:
+    """Validate an install from inside the container, without starting the app.
+
+    One line per check, ``OK|FAIL|SKIP  <check>  <reason>``; exit 1 on any FAIL. Checks the
+    database with the app role and its migration revision, a probe file in the filesystem
+    object store, clamd ``PING`` and, under ``local-only``, that the model endpoints stay inside
+    the network; then the checks service packages register (settings incl. ``*_FILE`` secrets,
+    sign-in configuration, egress policy, known default secrets). No request is sent to a model
+    and ``/readyz`` is not involved. Reasons never contain a secret.
+    """
+    results = run_checks()
+    for result in results:
+        typer.echo(f"{result.status:<4}  {result.name:<14}  {_hide_secrets(result.reason)}")
+    if any(r.status == "FAIL" for r in results):
         raise typer.Exit(1)
 
 

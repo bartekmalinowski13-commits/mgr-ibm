@@ -231,8 +231,30 @@ async def test_config_json_for_supabase_auth(app_engine, platform_engine):
         "mode": "demo",
         "llm": "fake",
         "embeddings": "fake",
+        "research_mode": True,
     }
     assert resp.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.integration
+async def test_config_json_research_mode_follows_the_setting(app_engine, platform_engine):
+    """On = today's UI (A/B choice, variant badges); off = the on-prem bundle's simplified UI."""
+    for raw, expected in (("false", False), ("true", True)):
+        app = create_app(
+            _settings(auth_mode="local", start_workers=False, research_mode=raw),
+            engine=app_engine,
+            platform_engine=platform_engine,
+            store=InMemoryObjectStore(),
+        )
+        async with running(app) as client:
+            assert (await client.get("/config.json")).json()["research_mode"] is expected
+
+
+def test_research_mode_is_on_by_default_and_read_from_the_environment(monkeypatch):
+    monkeypatch.delenv("BOMAGENT_RESEARCH_MODE", raising=False)
+    assert Settings().research_mode is True
+    monkeypatch.setenv("BOMAGENT_RESEARCH_MODE", "false")
+    assert Settings().research_mode is False
 
 
 def test_client_ip_header_defaults_to_fly_only_on_fly(monkeypatch):
@@ -286,6 +308,7 @@ async def test_config_json_in_local_mode_and_without_supabase(app_engine, platfo
             "mode": "demo",
             "llm": "fake",
             "embeddings": "fake",
+            "research_mode": True,
         }
     app = create_app(
         _settings(auth_mode="oidc", start_workers=False),
@@ -580,3 +603,44 @@ def test_interrupted_runs_are_resumed_before_the_reaper_can_fail_them():
     assert RELEASE_DELAY_S["runs"] == stale
     assert Settings(environment="test").run_timeout_s >= 2 * stale
     assert QUEUE_VISIBILITY_S["runs"] + stale < RUNNING_REAP_GRACE_S  # hard-kill redelivery
+
+
+# ---------------------------------------------------------------- /metrics (T-33)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_metrics_endpoint_is_inherited_and_not_swallowed_by_the_spa(
+    app_engine, platform_engine, static_dir, enabled
+):
+    app = create_app(
+        _settings(static_dir=str(static_dir), start_workers=False, metrics_enabled=enabled),
+        engine=app_engine,
+        platform_engine=platform_engine,
+        store=InMemoryObjectStore(),
+    )
+    async with running(app) as client:
+        resp = await client.get("/metrics")
+    if enabled:
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("text/plain; version=0.0.4")
+        assert "<title>" not in resp.text
+    else:
+        assert resp.status_code == 404
+        assert "<title>" not in resp.text  # the SPA fallback must not answer for it
+
+
+@pytest.mark.integration
+async def test_worker_role_serves_metrics_too(app_engine, platform_engine):
+    """Run and LLM metrics are recorded in the worker process: it must be a scrape target."""
+    app = create_app(
+        _settings(role="worker", queue_wait_seconds=1, metrics_enabled=True, metrics_token="tok"),
+        engine=app_engine,
+        platform_engine=platform_engine,
+        store=InMemoryObjectStore(),
+    )
+    async with running(app) as client:
+        assert (await client.get("/metrics")).status_code == 401
+        ok = await client.get("/metrics", headers={"Authorization": "Bearer tok"})
+    assert ok.status_code == 200
+    assert ok.headers["content-type"].startswith("text/plain; version=0.0.4")

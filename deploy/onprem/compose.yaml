@@ -39,6 +39,7 @@ x-app-env: &app-env
   BOMAGENT_CATALOG_OVERRIDE: /etc/bomagent/catalog-override.yaml
   BOMAGENT_ALLOW_ORGANIZATION_CREATION: "false" # the operator creates organisations
   BOMAGENT_API_KEY_MAX_DAYS: "365"
+  BOMAGENT_RESEARCH_MODE: "false" # no A/B variant choice in the UI: runs use the hybrid variant
   BOMAGENT_EGRESS_ALLOWED_HOSTS: "${BOMAGENT_EGRESS_ALLOWED_HOSTS-}"
   BOMAGENT_LLM_GATEWAY_URL: "${BOMAGENT_LLM_GATEWAY_URL:?set the local model endpoint in .env}"
   BOMAGENT_LLM_GATEWAY_KEY_FILE: /run/secrets/llm_gateway_key
@@ -50,7 +51,10 @@ x-app-env: &app-env
   BOMAGENT_CLIENT_IP_HEADER: X-Real-IP # set by the proxy (Caddyfile), never by the client
   BOMAGENT_AUDIT_IP_MODE: "${BOMAGENT_AUDIT_IP_MODE:?set full, truncated or off in .env}"
   BOMAGENT_CSP_CONNECT_SRC: "${BOMAGENT_CSP_CONNECT_SRC-}"
-  BOMAGENT_MALWARE_SCAN_CLAMD_ADDR: "${BOMAGENT_MALWARE_SCAN_CLAMD_ADDR-}"
+  # a real scanner is required: the worker refuses to start without a clamd address, and
+  # uploads wait (fail closed) while clamd is down
+  BOMAGENT_MALWARE_SCAN_REQUIRED: "true"
+  BOMAGENT_MALWARE_SCAN_CLAMD_ADDR: "${BOMAGENT_MALWARE_SCAN_CLAMD_ADDR-tcp://clamav:3310}"
   # Customer CA for an IdP/model endpoint with a private certificate: mount the PEM file
   # (volumes of web and worker) and uncomment. "append" (default) adds it to the public
   # roots; "replace" trusts only this CA (fully air-gapped).
@@ -140,6 +144,7 @@ services:
     restart: unless-stopped
     depends_on:
       migrate: { condition: service_completed_successfully }
+      clamav: { condition: service_healthy }
     environment:
       <<: *app-env
       BOMAGENT_ROLE: worker
@@ -188,16 +193,16 @@ services:
       timeout: 5s
       retries: 6
 
-  # ---------------------------------------------------------------- optional (profiles)
-  # Malware scanning of uploads: COMPOSE_PROFILES=clamd and
-  # BOMAGENT_MALWARE_SCAN_CLAMD_ADDR=tcp://clamav:3310. Without it only the EICAR test
-  # signature is blocked. Signatures update over the internet (freshclam); in an air gap
-  # point freshclam at a private mirror (README).
+  # Malware scanning of uploads (BOMAGENT_MALWARE_SCAN_REQUIRED=true): part of the default
+  # stack. Signatures update over the internet (freshclam); in an air gap copy the .cvd files
+  # in or point freshclam at a private mirror (docs/platform/runbooks/onprem/airgap.md).
   clamav:
     <<: *hardening
     image: clamav/clamav:1.4.3 # pin by digest at release
-    profiles: ["clamd"]
     restart: unless-stopped
+    environment:
+      # true in an air-gapped install: freshclam cannot reach the internet (airgap.md)
+      CLAMAV_NO_FRESHCLAMD: "${CLAMAV_NO_FRESHCLAMD-false}"
     volumes: ["clamav_db:/var/lib/clamav"]
     networks: [edge, backend]
     mem_limit: 4g

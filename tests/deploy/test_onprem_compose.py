@@ -47,14 +47,31 @@ def test_the_bundle_has_the_expected_services_and_profiles() -> None:
     assert {"postgres", "migrate", "web", "worker", "proxy"} <= set(SERVICES)
     assert set(_app_services()) == {"migrate", "web", "worker"}
     profiles = {n: s.get("profiles") for n, s in SERVICES.items() if s.get("profiles")}
-    assert profiles == {
-        "clamav": ["clamd"],
+    assert profiles == {  # clamav is part of the default stack: scanning is required
         "ollama": ["ollama"],
         "vllm": ["vllm"],
         "keycloak": ["keycloak"],
     }
     assert _environment(SERVICES["web"])["BOMAGENT_ROLE"] == "web"
     assert _environment(SERVICES["worker"])["BOMAGENT_ROLE"] == "worker"
+
+
+def test_a_real_malware_scanner_is_required_and_part_of_the_default_stack() -> None:
+    assert not SERVICES["clamav"].get("profiles")
+    for name in ("web", "worker"):
+        assert _environment(SERVICES[name])["BOMAGENT_MALWARE_SCAN_REQUIRED"] == "true", name
+    # only the worker scans uploads; the web role consumes no queue
+    assert SERVICES["worker"]["depends_on"]["clamav"] == {"condition": "service_healthy"}
+    assert "clamav" not in SERVICES["web"]["depends_on"]
+    assert (
+        _environment(SERVICES["worker"])["BOMAGENT_MALWARE_SCAN_CLAMD_ADDR"]
+        == "${BOMAGENT_MALWARE_SCAN_CLAMD_ADDR-tcp://clamav:3310}"
+    )
+    assert (
+        _environment(SERVICES["clamav"])["CLAMAV_NO_FRESHCLAMD"] == "${CLAMAV_NO_FRESHCLAMD-false}"
+    )
+    example = (BUNDLE / ".env.example").read_text(encoding="utf-8")
+    assert "BOMAGENT_MALWARE_SCAN_CLAMD_ADDR=tcp://clamav:3310" in example
 
 
 def test_no_default_secret_values() -> None:
@@ -131,6 +148,8 @@ def test_the_application_settings_are_the_on_prem_ones() -> None:
         assert env["BOMAGENT_AUTH_MODE"] == "oidc"
         assert env["BOMAGENT_OBJECT_STORE_DIR"] == "/var/lib/bomagent/objects"
         assert env["BOMAGENT_CLIENT_IP_HEADER"] == "X-Real-IP"
+    # the on-prem UI offers no A/B variant choice (the thesis experiment is not a product feature)
+    assert _environment(SERVICES["web"])["BOMAGENT_RESEARCH_MODE"] == "false"
     assert _environment(SERVICES["web"])["BOMAGENT_AUDIT_ANCHOR_DIR"] == "/var/lib/bomagent/anchors"
     caddyfile = (BUNDLE / "Caddyfile").read_text(encoding="utf-8")
     assert "header_up X-Real-IP {client_ip}" in caddyfile
@@ -294,6 +313,9 @@ def test_the_settings_of_the_bundle_pass_the_startup_checks(
     assert settings.allow_organization_creation is False
     assert settings.api_key_max_days == 365
     assert settings.object_store_dir == "/var/lib/bomagent/objects"
+    if service == "worker":
+        assert settings.malware_scan_required is True
+        assert settings.malware_scan_clamd_addr == "tcp://clamav:3310"
 
 
 def test_the_catalogue_override_is_shipped_and_mounted_read_only() -> None:

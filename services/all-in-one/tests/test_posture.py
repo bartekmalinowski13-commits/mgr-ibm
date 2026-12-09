@@ -95,6 +95,7 @@ def test_posture_reports_demo_settings_in_local():
         "client_ip_header": False,
         "mfa_enforced": False,
         "egress_policy": "eu",
+        "metrics": "off",
     }
 
 
@@ -216,3 +217,38 @@ async def test_readyz_does_not_expose_the_posture(app_engine, platform_engine):
     assert "posture" not in text
     assert "eicar" not in text
     assert [e for e in logs if e["event"] == "security_posture"]
+
+
+def test_eicar_only_and_none_are_weak_even_in_a_hardened_prod():
+    hardened = _hardened_settings()
+    assert not is_weak(security_posture(hardened, _hardened_state()))
+    for scanner in (EicarScanner(), NoopScanner()):
+        posture = security_posture(hardened, _hardened_state(scanner=scanner))
+        assert posture["environment"] == "prod"
+        assert is_weak(posture), posture["malware_scanner"]
+    assert security_posture(hardened, _hardened_state(scanner=None))["malware_scanner"] == "none"
+
+
+def test_the_posture_docstring_does_not_claim_readyz():
+    import bomagent_allinone.posture as module
+
+    assert "readyz" not in (module.__doc__ or "")
+
+
+def test_metrics_without_a_token_is_weak_in_prod_only():
+    state = _hardened_state()
+    off = security_posture(_hardened_settings(), state)
+    assert off["metrics"] == "off"
+    assert not is_weak(off)
+    open_ = security_posture(
+        _hardened_settings().model_copy(update={"metrics_enabled": True}), state
+    )
+    assert open_["metrics"] == "open"
+    assert is_weak(open_)
+    tokened = security_posture(
+        _hardened_settings().model_copy(update={"metrics_enabled": True, "metrics_token": "x"}),
+        state,
+    )
+    assert tokened["metrics"] == "token"
+    assert not is_weak(tokened)
+    assert "x" not in str(tokened.values()).replace("prod", "")  # a label, never the token
