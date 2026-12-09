@@ -1,0 +1,55 @@
+# TLS reverse proxy of the on-prem bundle (the only service that publishes ports).
+# BOMAGENT_PUBLIC_HOSTNAME comes from .env through compose.yaml.
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+# internal health probe of the container (not published)
+:8081 {
+	bind 127.0.0.1
+	respond /healthz 200
+}
+
+{$BOMAGENT_PUBLIC_HOSTNAME} {
+	# Default: Caddy's own internal CA issues the certificate. Install its root
+	# (caddy_data volume: pki/authorities/local/root.crt) on the clients, or switch to
+	# your certificate by replacing the next line with:
+	#   tls /etc/caddy/certs/tls.crt /etc/caddy/certs/tls.key
+	# (put the files into ./certs; the key must be readable by the container).
+	tls internal
+
+	encode zstd gzip
+
+	# designs can be large (see BOMAGENT upload limits in services/api/README.md)
+	request_body {
+		max_size 256MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	reverse_proxy web:8000 {
+		# the application trusts exactly this header (BOMAGENT_CLIENT_IP_HEADER): it is
+		# overwritten here, so a client cannot choose its own address
+		header_up X-Real-IP {remote_host}
+		# never pass a client-supplied forwarding chain on as truth
+		header_up -X-Forwarded-For
+		health_uri /healthz
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+# Optional: the bundled Keycloak (profile keycloak) on its own host name.
+# {$BOMAGENT_IDP_HOSTNAME} {
+# 	tls internal
+# 	reverse_proxy keycloak:8080
+# }

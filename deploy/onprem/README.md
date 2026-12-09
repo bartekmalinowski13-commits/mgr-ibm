@@ -1,0 +1,160 @@
+# BOM Agent on-prem bundle
+
+Docker Compose bundle for one Linux host in your network: PostgreSQL, the application (web and
+worker roles of the all-in-one image), a TLS reverse proxy, and optional ClamAV, local models and
+an identity provider. No cloud account is needed. This is a reference installation: your IT
+reviews and adapts it. Architecture and decisions: `docs/platform/ARCHITECTURE.md`, ADR-0024
+(local-only egress).
+
+## What runs
+
+| Service | Role | Network | Published |
+|---|---|---|---|
+| `proxy` | Caddy, TLS, sets `X-Real-IP` | edge, backend | 443, 80 (the only ones) |
+| `web` | API + web app + maintenance (outbox, reaper, audit anchors) | edge, backend, db | no |
+| `worker` | ingest, agent and KB consumers (parses design files) | backend, db (internal) | no |
+| `postgres` | PostgreSQL 16 + pgvector | db (internal) | no |
+| `migrate` | creates roles/database, runs migrations, then exits | db | no |
+| `clamav` (profile `clamd`) | malware scan of uploads | edge, backend | no |
+| `ollama` / `vllm` (profiles) | local models (CPU / NVIDIA GPU) | backend (internal) | no |
+| `keycloak` (profile `keycloak`) | optional identity provider (evaluation) | backend | no |
+
+`web` is on the `edge` network only so it can reach your identity provider (token keys, `BOMAGENT_OIDC_JWKS_URL`).
+The data directories (`objects`, `anchors`) are created in the image owned by the application user, so the
+volumes are writable without an init container. The
+workers, the database and the models have no route out. The application enforces
+`BOMAGENT_EGRESS_POLICY=local-only`: it refuses to start when a configured endpoint is not
+private or allow-listed. LiteLLM is not bundled: the application talks to the model endpoint
+directly. To mix several providers, add your own gateway and point `BOMAGENT_LLM_GATEWAY_URL` at it.
+
+## Prerequisites
+
+- Linux host with Docker Engine 24+ and Compose v2 (`docker compose version`), `openssl`.
+  Sizing: 8 vCPU, 32 GB RAM, 200 GB SSD without local models; add the model's needs (see the
+  `mem_limit` values in `compose.yaml`; vLLM needs an NVIDIA GPU and the nvidia-container-toolkit).
+- DNS name for the host (`BOMAGENT_PUBLIC_HOSTNAME`) and a certificate: either install the root
+  of Caddy's internal CA on the clients, or provide your own certificate (see `Caddyfile`).
+- An OpenID Connect identity provider (Entra ID, AD FS, Keycloak, ...) with a public client for
+  the web app, redirect URI `https://<host>/auth/callback`. No provider yet: profile `keycloak`.
+- The application image `bomagent-allinone` in the version you received. Load it
+  (`docker load < bomagent-allinone.tar`) or retag it from your registry, and put its tag in
+  `compose.yaml` (`x-app`). Pin by digest in production (`image@sha256:...`).
+- Ports 443 and 80 free on the host.
+
+## Install
+
+```bash
+cd deploy/onprem
+cp .env.example .env && chmod 600 .env     # 1. fill in .env (every REQUIRED value)
+sudo ./generate-secrets.sh                 # 2. creates ./secrets/* (random, mode 600)
+docker compose config --quiet              # 3. checks the files and .env
+docker compose up -d                       # 4. starts everything
+docker compose ps                          #    web must become "healthy"
+```
+
+Step 2: the script never prints a secret and refuses to overwrite existing files (`--force`
+replaces all of them). Run with `sudo` so each file is owned by the user that reads it inside its
+container (10001 application, 999 PostgreSQL, 1000 Keycloak); without root the files belong to you
+and the containers cannot read them: `sudo chown` them or run the script again as root. Keep
+`secrets/` is readable by root only, so run `docker compose` with `sudo` (or as a user that may read
+the files). Keep `secrets/` and `.env` out of version control and out of backups that leave your control.
+
+`migrate` runs first on every `up` (roles, database, migrations; safe to repeat). If it fails,
+`docker compose logs migrate`.
+
+## First sign-in
+
+Open `https://<BOMAGENT_PUBLIC_HOSTNAME>` and sign in with your identity provider. The first
+sign-in is for the person who will own the first organisation: the application asks to create
+the organisation and makes that user its owner. Invite colleagues from the members page. Enable
+MFA at your identity provider; the platform trusts what the provider asserts.
+
+With profile `keycloak`: add the commented site block of `Caddyfile` for `BOMAGENT_IDP_HOSTNAME`,
+open it, sign in as `admin` (password: `secrets/keycloak_admin_password`; read it with `sudo cat`),
+create a realm, a user and a public client `bomagent-web` with the redirect URI above, then set
+`BOMAGENT_OIDC_ISSUER` to `https://<idp host>/realms/<realm>` and `BOMAGENT_OIDC_JWKS_URL` to its key
+set (Keycloak: `.../realms/<realm>/protocol/openid-connect/certs`). The Keycloak service uses its vault
+for the secret and was not run while this bundle was written: treat it as unverified.
+
+## Optional services
+
+- Malware scan: `COMPOSE_PROFILES=clamd` and `BOMAGENT_MALWARE_SCAN_CLAMD_ADDR=tcp://clamav:3310`.
+  Without ClamAV only the EICAR test signature is blocked. Signature updates need internet; in an
+  air gap run a private mirror and set `DatabaseMirror` in the freshclam config of the container.
+- Local models: `COMPOSE_PROFILES=ollama` (Ollama) with `BOMAGENT_LLM_GATEWAY_URL=http://ollama:11434`.
+  The platform only uses models enabled in `catalog-override.yaml` (mounted read-only into `web`
+  and `worker`, `BOMAGENT_CATALOG_OVERRIDE`): hosted entries are switched off there, as the
+  local-only policy requires, and the entries listed under `enable` are switched on. Edit it to the
+  catalogue id of your model (ids and tags: `docs/platform/runbooks/local-models.md`), then
+  `docker compose up -d web worker`. Start-up fails, naming the setting, if a hosted model stays enabled.
+  vLLM (`COMPOSE_PROFILES=vllm`, NVIDIA GPU, weights in the `vllm_models` volume at `served/`): the
+  catalogue has no `residency: local` entry for vLLM yet, so adding one is a reviewed change of
+  `models.yaml` before the platform can select it.
+- Getting models into an air-gapped plant (the `backend` network has no route out, by design, so
+  `ollama pull` inside the stack cannot work):
+  1. On a connected machine run `ollama pull qwen3:8b`, then copy the `~/.ollama/models` directory
+     (blobs and manifests) to the host, e.g. as `models.tar`.
+  2. Import it offline into the volume of the stack (the project volume is `bomagent-onprem_ollama`):
+     `docker run --rm --entrypoint sh -v bomagent-onprem_ollama:/dest -v "$PWD":/src:ro
+     ollama/ollama:0.40.15 -c 'mkdir -p /dest/models && tar -xf /src/models.tar -C /dest/models'`
+     (the archive made from inside `models/`), then `docker compose up -d ollama` and check with
+     `docker compose exec ollama ollama list`.
+  3. One-time step ONLY for plants whose host reaches a proxy or mirror: run
+     `docker run --rm -e HTTPS_PROXY=<your proxy> -v bomagent-onprem_ollama:/root/.ollama
+     --entrypoint sh ollama/ollama:0.40.15 -c 'ollama serve & sleep 5; ollama pull qwen3:8b'` on the
+     default Docker network, then discard the container. Never attach the running `ollama` service to
+     `edge`.
+- Customer CA for your identity provider or model endpoints (private certificate): mount the PEM
+  file into `web` and `worker`, uncomment `BOMAGENT_CA_BUNDLE` in `compose.yaml` (default mode
+  `append` adds your CA to the public roots; `BOMAGENT_CA_BUNDLE_MODE=replace` trusts only your CA,
+  for a fully air-gapped plant).
+
+Organisations are created by the operator, not by users (`BOMAGENT_ALLOW_ORGANIZATION_CREATION=false`);
+API keys expire after at most 365 days (`BOMAGENT_API_KEY_MAX_DAYS`). `postgres`, `clamav`, `ollama`,
+`vllm` and `keycloak` run the vendors' images with `no-new-privileges`, memory limits and log rotation
+but without `read_only`/`cap_drop`/non-root user (their entrypoints need root to start); only the
+application services and the proxy carry the full hardening.
+
+## Operate
+
+```bash
+docker compose logs -f web worker          # application logs (JSON, one event per line)
+docker compose logs migrate proxy postgres
+docker compose ps                          # health of every service
+```
+
+Logs rotate (10 MB x 5 per container). `docker compose logs web | grep security_posture` shows the
+start-up posture (values only, never secrets); a WARNING there names what is weak.
+
+Checks from a machine with the repository (the application image does not contain the CLI):
+
+```bash
+# every outbound destination private? exits 1 when something would leave the network
+BOMAGENT_EGRESS_ALLOWED_HOSTS=idp.example.internal BOMAGENT_OBJECT_STORE_DIR=/x \
+  BOMAGENT_QUEUE_BACKEND=postgres BOMAGENT_OIDC_ISSUER=https://idp.example.internal/realms/bomagent \
+  BOMAGENT_LLM_GATEWAY_URL=http://ollama:11434 uv run bomagent-ops airgap-check --strict
+
+# support bundle for a ticket: names and statuses only, never secret values
+uv run bomagent-ops bundle --out support.zip --url https://<host>
+```
+
+Use the same values as in your `.env` for `airgap-check`. Do not attach `.env` or `secrets/`
+to a ticket.
+
+## Backup and update
+
+- Back up together: the `pgdata` and `objects` volumes (database and customer files must match),
+  `secrets/`, `.env`. Copy the `anchors` volume off the host (audit-chain anchors only help when
+  they are stored where an administrator of this host cannot rewrite them).
+- Update: load the new image, change the tag in `compose.yaml`, `docker compose up -d`
+  (`migrate` applies the new migrations). Roll back by restoring the backup and the old tag.
+- Rotating a secret: `./generate-secrets.sh --force` creates all of them again, but the database
+  keeps its old role passwords until `migrate` runs `bootstrap` with the new ones (it does on the
+  next `docker compose up -d`; the PostgreSQL administrator password itself is only read on the
+  first start of an empty volume, so change it with `ALTER ROLE postgres` first).
+
+## Checks of this bundle
+
+`tests/deploy/test_onprem_compose.py` checks the files statically (hardening, secrets only from
+files, one published entry point, every `BOMAGENT_*` name known to the code). `docker compose
+config` and a start were not run when it was written.

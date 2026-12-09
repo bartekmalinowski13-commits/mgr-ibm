@@ -376,7 +376,7 @@ def egress_problems(settings: Settings, catalog: Catalog, *, own_store: bool = T
     if (
         own_store
         and settings.environment not in ("local", "test")
-        and not (settings.s3_endpoint_url or settings.aws_endpoint_url)
+        and not (settings.s3_endpoint_url or settings.aws_endpoint_url or settings.object_store_dir)
     ):
         problems.append(
             "s3_endpoint_url: not set, so the object store would be AWS S3 (local-only policy)"

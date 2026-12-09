@@ -1,0 +1,4 @@
+# generated per installation: never commit
+secrets/
+certs/
+.env
