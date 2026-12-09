@@ -17,13 +17,13 @@ lane C = independent tasks.
 | 7 | T-31a | C | `feat/T-31a-spa-generic-oidc` | merged | `fcb07b3` | web vitest 248 passed on integration, tsc clean, biome = baseline (1 warning, 1 info); review approved, 7 Minor; dev-issuer origin binding, cache eviction, replay/error/refresh tests and README fixed in `4a1129e`; open Minors: runtime guard for `/config.json`, retry on transient refresh error, `replaceState` after callback |
 | 8 | T-04b | B | `feat/T-04b-egress-wiring` | merged | `3627ed5` | on integration: all-in-one + llm + pin 248 passed, api 288 passed; review: 2 Important (SQS queues and anchor bucket could still go to AWS under local-only; Cognito not refused) fixed in `d6bfb38`; `disable_hosted` option added to the catalogue override loader (models.yaml untouched, pin test green); additive section in `docs/platform/runbooks/local-models.md` |
 | 9 | T-05 | A | `feat/T-05-audit-ip-mode` | merged | `4a38d02` | on integration: platform-common 193, api 275, isolation 154/3 skipped passed; review approved (0 Important); Minors for follow-up: worker-side default mode, uvicorn access log prints peer IPs |
-| 10 | T-10 | - | | pending | | |
-| 11 | T-11 | C | `feat/T-11-ops-bundle-airgap` | fixing review findings | | review: 4 Important (allow-by-default redaction leaked `*_PASS`/`*_PW` values, path tokens in URLs, README content deleted, implicit AWS destinations missing from airgap-check) |
-| 12 | T-06 | B | | pending | | |
+| 10 | T-10 | C | `feat/T-10-onprem-compose` | in progress | | |
+| 11 | T-11 | C | `feat/T-11-ops-bundle-airgap` | merged | `dc29011` | cli 70 passed (implementer); cli + OpenAPI 72 passed on integration, lint-imports 4 kept; review: 4 Important fixed in `9ce10f0` (deny-by-default redaction, origin-only URLs, README restored, implicit AWS destinations in airgap-check); redaction spot-checked by the orchestrator (9 variables); open: declare `bomagent-db-migrations`/`sqlalchemy`/`alembic` in cli pyproject (needs `uv lock` online) |
+| 12 | T-06 | A | `feat/T-06-api-onprem-switches` | in progress | | |
 | 13 | T-18 | C | `chore/T-18-http-isolation` | merged | `0abf725` | isolation 154 passed / 3 skipped on integration; 67 routes, every cross-tenant probe 404, positive controls with the owner's token (reads 2xx/409, writes on a throwaway tenant), 0 leaks; review: 1 Important (no positive control) fixed in `c67bc1d` |
 | 14 | T-13 | A | `fix/T-13-maintenance-leader-lock` | merged | `146619b` | api 277 passed (implementer), test_maintenance 11 passed on integration; review approved (0 Important); Minors: PgBouncer transaction pooling breaks session advisory locks (document), unlock-failure path untested |
 | 15 | T-15 | B | `feat/T-15-ca-bundle` | in progress | | |
-| 16 | T-17 | A | `chore/T-17-openapi-freshness` | in progress | | |
+| 16 | T-17 | A | `chore/T-17-openapi-freshness` | merged | `71b5216` | test green on integration; contract was not stale; tripwire shown (edited version string -> FAIL); test-only change of 49 lines reviewed by the orchestrator instead of a separate reviewer (saving usage) |
 | 17 | T-19 | - | | pending | | |
 | 18 | T-25 | - | | pending | | |
 | 19 | T-26 | - | | pending | | |
@@ -50,3 +50,4 @@ lane C = independent tasks.
 - 02:33 T-09 and T-18 merged; T-04b and T-05 in review; T-11 dispatched.
 - 02:36 T-05 merged; T-04b back to the implementer; T-13 dispatched.
 - 02:43 T-13 and T-04b merged; T-11 back to the implementer; T-17 (lane A) and T-15 (lane B) dispatched.
+- 02:45 T-11 and T-17 merged; T-06 (lane A) and T-10 (lane C) dispatched; disk ~490 MB free after removing the integration mypy cache.
