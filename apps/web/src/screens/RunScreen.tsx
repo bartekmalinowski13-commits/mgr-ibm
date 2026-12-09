@@ -243,7 +243,10 @@ export function RunScreen() {
   };
 
   const tracks: ViaTrack[] = pairs.map(({ run: r }) => ({
-    label: t(`variants.${r.variant}`, { defaultValue: r.variant }),
+    // outside research mode the track is named by the run, not by its variant
+    label: researchMode
+      ? t(`variants.${r.variant}`, { defaultValue: r.variant })
+      : `#${r.id.slice(0, 8)}`,
     tone: r.variant === "A" ? "llm" : "rule",
     steps: (states.get(r.id) ?? []).map((s) => ({
       name: t(`run.stages.${s.stage}`),
@@ -328,7 +331,14 @@ export function RunScreen() {
               label: t("titleBlock.project"),
               value: `${project?.name ?? "—"} · ${revisionName(run.data.revision_label, t)}`,
             },
-            { label: t("titleBlock.variant"), value: pairs.map((p) => p.run.variant).join(" + ") },
+            ...(researchMode
+              ? [
+                  {
+                    label: t("titleBlock.variant"),
+                    value: pairs.map((p) => p.run.variant).join(" + "),
+                  },
+                ]
+              : []),
             { label: t("titleBlock.model"), value: modelLabel(run.data.model_id) },
             { label: t("titleBlock.runtime"), value: run.data.runtime },
             {
@@ -355,6 +365,7 @@ export function RunScreen() {
                   error: p.run.error,
                   states: states.get(p.run.id) ?? [],
                 })),
+                !researchMode,
               )}
             </h2>
             <p className="mt-4 max-w-[62ch] text-[17px] text-muted">
@@ -391,7 +402,10 @@ export function RunScreen() {
               {pairs
                 .map((p) => {
                   const now = currentStage(states.get(p.run.id) ?? []);
-                  return now ? `${p.run.variant}: ${t(`run.stages.${now}`)}` : "";
+                  if (!now) return "";
+                  return researchMode
+                    ? `${p.run.variant}: ${t(`run.stages.${now}`)}`
+                    : t(`run.stages.${now}`);
                 })
                 .filter(Boolean)
                 .join("; ")}
@@ -401,7 +415,9 @@ export function RunScreen() {
           <InputFiles files={run.data.input_files ?? []} />
 
           <Counters
+            showVariant={researchMode}
             rows={pairs.map((p) => ({
+              id: p.run.id,
               variant: p.run.variant,
               usage:
                 (TERMINAL.has(p.live.status ?? p.run.status) ? p.run.usage : p.live.live?.usage) ??
@@ -412,6 +428,7 @@ export function RunScreen() {
         </div>
 
         <Events
+          showVariant={researchMode}
           pairs={pairs.map((p) => ({
             run: p.run,
             trace: p.live.trace,
@@ -453,6 +470,7 @@ type TFn = ReturnType<typeof useTranslation>["t"];
 function headline(
   t: TFn,
   runs: { variant: string; status: string; error: string | null; states: StageState[] }[],
+  neutral = false,
 ): string {
   const phrase = (s: Stage | undefined, status: string) =>
     status === "completed"
@@ -464,6 +482,11 @@ function headline(
           : status === "running"
             ? t("run.phrase.finishing")
             : t(`run.phrase.${status === "failed" ? "failed" : "stopped"}`);
+  const rankOf = (r: (typeof runs)[number]) =>
+    r.status === "completed" ? 10 : r.states.filter((s) => s.state === "done").length;
+  // no variant vocabulary: speak about the run that is furthest behind (all done = done)
+  if (neutral && runs.length > 1)
+    runs = [[...runs].sort((a, b) => rankOf(a) - rankOf(b))[0] as (typeof runs)[number]];
   if (runs.length === 1) {
     const [r] = runs;
     if (!r) return "";
@@ -472,13 +495,14 @@ function headline(
     if (r.status === "failed") return t("run.headline.failed");
     if (r.status === "budget_exceeded") return t("run.headline.budget");
     if (r.status === "queued") return t("run.headline.queued");
+    if (neutral)
+      return t("run.headline.oneNeutral", { phrase: phrase(currentStage(r.states), r.status) });
     return t("run.headline.one", {
       variant: r.variant,
       phrase: phrase(currentStage(r.states), r.status),
     });
   }
-  const rank = (r: (typeof runs)[number]) =>
-    r.status === "completed" ? 10 : r.states.filter((s) => s.state === "done").length;
+  const rank = rankOf;
   const [lead, lag] = [...runs].sort((a, b) => rank(b) - rank(a)) as [
     (typeof runs)[number],
     (typeof runs)[number],
@@ -491,7 +515,13 @@ function headline(
   return t("run.headline.lead", { lead: lead.variant, leadPhrase, lag: lag.variant, lagPhrase });
 }
 
-function Counters({ rows }: { rows: { variant: string; usage: Record<string, unknown> }[] }) {
+function Counters({
+  rows,
+  showVariant,
+}: {
+  rows: { id: string; variant: string; usage: Record<string, unknown> }[];
+  showVariant: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const n = (u: Record<string, unknown>, k: string) => Number(u[k] ?? 0);
@@ -514,19 +544,26 @@ function Counters({ rows }: { rows: { variant: string; usage: Record<string, unk
           // phones: variant on its own line, then the four figures 2 by 2
           return (
             <div
-              key={r.variant}
+              key={r.id}
               className="grid grid-cols-2 border-t border-line-soft sm:grid-cols-[22%_repeat(4,minmax(0,1fr))]"
             >
               <h3
                 className={cn(
                   "col-span-2 py-3 pr-4 text-[17px] font-semibold sm:col-span-1 sm:py-4",
-                  r.variant === "A" ? "text-llm" : r.variant === "B" ? "text-rule" : "",
+                  showVariant &&
+                    (r.variant === "A" ? "text-llm" : r.variant === "B" ? "text-rule" : ""),
                 )}
               >
-                <span className="inline-flex items-center gap-2">
-                  <ProvenanceGlyph kind={r.variant === "A" ? "agent" : "rule"} />
-                  {t("run.variant", { variant: r.variant })}
-                </span>
+                {showVariant ? (
+                  <span className="inline-flex items-center gap-2">
+                    <ProvenanceGlyph kind={r.variant === "A" ? "agent" : "rule"} />
+                    {t("run.variant", { variant: r.variant })}
+                  </span>
+                ) : (
+                  <span className="font-data text-[14px] font-normal text-muted">
+                    #{r.id.slice(0, 8)}
+                  </span>
+                )}
               </h3>
               {cells.map((c) => (
                 <dl
@@ -564,7 +601,9 @@ interface EventRow {
  */
 function Events({
   pairs,
+  showVariant,
 }: {
+  showVariant: boolean;
   pairs: { run: Run; trace: TraceStep[]; seen: { step: string; at: number }[]; status: string }[];
 }) {
   const { t, i18n } = useTranslation();
@@ -609,9 +648,11 @@ function Events({
         seq: Number.MAX_SAFE_INTEGER,
         label: time.format(Date.parse(run.finished_at)),
         variant: run.variant,
-        text: t(`run.events.end_${status === "completed" ? "ok" : "stopped"}`, {
-          variant: run.variant,
-        }),
+        text: showVariant
+          ? t(`run.events.end_${status === "completed" ? "ok" : "stopped"}`, {
+              variant: run.variant,
+            })
+          : t(`run.events.end_${status === "completed" ? "ok" : "stopped"}_plain`),
       });
   }
   // timed rows first (newest first), then trace steps from the latest back
@@ -633,17 +674,22 @@ function Events({
           {rows.map((r) => (
             <li
               key={r.key}
-              className="grid grid-cols-[92px_auto_1fr] gap-x-3 border-b border-line-soft py-3 text-[15px]"
+              className={cn(
+                "grid gap-x-3 border-b border-line-soft py-3 text-[15px]",
+                showVariant ? "grid-cols-[92px_auto_1fr]" : "grid-cols-[92px_1fr]",
+              )}
             >
               <span className="font-data text-[12.5px] leading-6 text-muted">
                 {r.at === undefined ? <span className="sr-only">{t("run.stepTook")} </span> : null}
                 {r.label}
               </span>
-              <ProvenanceGlyph
-                kind={r.variant === "A" ? "agent" : "rule"}
-                label={t("run.variant", { variant: r.variant })}
-                className="mt-[7px]"
-              />
+              {showVariant ? (
+                <ProvenanceGlyph
+                  kind={r.variant === "A" ? "agent" : "rule"}
+                  label={t("run.variant", { variant: r.variant })}
+                  className="mt-[7px]"
+                />
+              ) : null}
               <span>{r.text}</span>
             </li>
           ))}

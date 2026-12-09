@@ -368,6 +368,7 @@
     },
     "headline": {
       "one": "Wariant {{variant}} {{phrase}}.",
+      "oneNeutral": "Przebieg {{phrase}}.",
       "lead": "{{lead}} {{leadPhrase}}, {{lag}} wciąż {{lagPhrase}}.",
       "same": "{{a}} i {{b}} {{phrase}}.",
       "bothDone": "Oba warianty skończyły. Zestawienia czekają na porównanie.",
@@ -389,7 +390,9 @@
       "assemble": "Generator: złożono BOM",
       "other": "Zakończono krok {{node}}",
       "end_ok": "Wariant {{variant}}: przebieg zakończony, zestawienie zapisane",
-      "end_stopped": "Wariant {{variant}}: przebieg przerwany"
+      "end_ok_plain": "Przebieg zakończony, zestawienie zapisane",
+      "end_stopped": "Wariant {{variant}}: przebieg przerwany",
+      "end_stopped_plain": "Przebieg przerwany"
     },
     "stepTook": "krok trwał"
   },

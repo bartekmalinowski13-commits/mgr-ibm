@@ -354,6 +354,7 @@
     },
     "headline": {
       "one": "Variant {{variant}} {{phrase}}.",
+      "oneNeutral": "The run {{phrase}}.",
       "lead": "{{lead}} {{leadPhrase}}, {{lag}} still {{lagPhrase}}.",
       "same": "{{a}} and {{b}} {{phrase}}.",
       "bothDone": "Both variants have finished. The BOMs are ready to compare.",
@@ -375,7 +376,9 @@
       "assemble": "Generator: assembled the BOM",
       "other": "Finished step {{node}}",
       "end_ok": "Variant {{variant}}: run finished, BOM saved",
-      "end_stopped": "Variant {{variant}}: run stopped"
+      "end_ok_plain": "Run finished, BOM saved",
+      "end_stopped": "Variant {{variant}}: run stopped",
+      "end_stopped_plain": "Run stopped"
     },
     "stepTook": "step took"
   },
