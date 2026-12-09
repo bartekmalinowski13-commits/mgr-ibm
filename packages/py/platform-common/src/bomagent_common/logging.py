@@ -8,7 +8,9 @@ careless ``log.info("x", prompt=...)`` cannot leak data.
 from __future__ import annotations
 
 import logging
+import re
 import sys
+import threading
 from collections.abc import MutableMapping
 from typing import Any
 
@@ -40,6 +42,43 @@ MASKED_SUFFIXES = ("_token", "_secret", "_password", "_key", "-key", "_dsn", "_u
 MASK = "***"
 
 
+_SECRETS: set[str] = set()
+_SECRETS_LOCK = threading.Lock()
+MIN_SECRET_LENGTH = 8
+_URL_USERINFO = re.compile(r"(://)[^/\s@]+@")
+_KEY_VALUE = re.compile(
+    r"""(?i)\b(password|passwd|pwd|secret|token|api_key|apikey)(["']?\s*[=:]\s*["']?)[^\s,;&"'}]+"""
+)
+_BEARER = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+")
+
+
+def register_secret(value: str) -> None:
+    """Remember a secret value so ``scrub_text`` masks it everywhere (min length 8)."""
+    if len(value) >= MIN_SECRET_LENGTH:
+        with _SECRETS_LOCK:
+            _SECRETS.add(value)
+
+
+def scrub_text(text: str) -> str:
+    """Mask credentials in free text (log messages, exception tracebacks)."""
+    with _SECRETS_LOCK:
+        secrets = sorted(_SECRETS, key=len, reverse=True)
+    for secret in secrets:
+        text = text.replace(secret, MASK)
+    text = _URL_USERINFO.sub(r"\1***@", text)
+    text = _KEY_VALUE.sub(rf"\1\2{MASK}", text)
+    return _BEARER.sub(rf"\1{MASK}", text)
+
+
+def scrub_event(_: Any, __: str, event_dict: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
+    """structlog processor scrubbing the message and the rendered exception/stack text."""
+    for key in ("event", "exception", "stack"):
+        value = event_dict.get(key)
+        if isinstance(value, str):
+            event_dict[key] = scrub_text(value)
+    return event_dict
+
+
 def redact(_: Any, __: str, event_dict: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
     """structlog processor removing sensitive values (recursively for nested dicts)."""
 
@@ -64,6 +103,16 @@ def redact(_: Any, __: str, event_dict: MutableMapping[str, Any]) -> MutableMapp
     return _clean(event_dict)
 
 
+def rename_logger_name(
+    _: Any, __: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    """Expose the name given to ``get_logger`` as ``logger`` (stdlib records already have it)."""
+    name = event_dict.pop("logger_name", None)
+    if name is not None:
+        event_dict.setdefault("logger", name)
+    return event_dict
+
+
 def add_context(_: Any, __: str, event_dict: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
     """Attach trace/span ids and tenant id for log ↔ trace correlation."""
     span_ctx = trace.get_current_span().get_span_context()
@@ -77,27 +126,52 @@ def add_context(_: Any, __: str, event_dict: MutableMapping[str, Any]) -> Mutabl
 
 
 def configure_logging(service_name: str, *, level: str = "INFO", json: bool = True) -> None:
-    """Configure structlog + stdlib logging once per process."""
+    """Configure structlog + stdlib logging once per process.
+
+    Every stdlib logger (uvicorn, sqlalchemy, httpx, ...) propagates to the root logger, whose
+    handler renders through structlog's ``ProcessorFormatter``: one record per line, JSON by
+    default. Exceptions are rendered without frame locals and scrubbed (``scrub_text``).
+    """
     renderer: Any = structlog.processors.JSONRenderer() if json else structlog.dev.ConsoleRenderer()
-    processors: list[Any] = [
+    shared: list[Any] = [
         structlog.contextvars.merge_contextvars,
         structlog.processors.add_log_level,
+        rename_logger_name,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         add_context,
         redact,
+    ]
+    tail: list[Any] = [
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
+        scrub_event,
         renderer,
     ]
     structlog.configure(
-        processors=processors,
+        processors=[*shared, *tail],
         wrapper_class=structlog.make_filtering_bound_logger(logging.getLevelName(level)),
         logger_factory=structlog.PrintLoggerFactory(),  # resolves sys.stdout per call
         cache_logger_on_first_use=False,
     )
     structlog.contextvars.bind_contextvars(service=service_name)
-    logging.basicConfig(level=level, stream=sys.stdout, format="%(message)s")
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(
+        structlog.stdlib.ProcessorFormatter(
+            foreign_pre_chain=[structlog.stdlib.add_logger_name, *shared],
+            processors=[
+                structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+                *tail,
+            ],
+        )
+    )
+    root = logging.getLogger()
+    for old in list(root.handlers):
+        root.removeHandler(old)
+    root.addHandler(handler)
+    root.setLevel(level)
 
 
 def get_logger(name: str | None = None) -> Any:
-    return structlog.get_logger(name)
+    if name:
+        return structlog.get_logger(name, logger_name=name)  # stays lazy (capture_logs works)
+    return structlog.get_logger()
