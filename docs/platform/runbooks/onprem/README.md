@@ -16,6 +16,7 @@ needs a running stack says "not yet verified". Treat them as a reviewed draft an
 | [backup-restore.md](backup-restore.md) | back up database, files and audit anchors; restore; the known anchor gap |
 | [tls-and-secrets.md](tls-and-secrets.md) | certificates, a private CA, rotating secrets |
 | [diagnostics.md](diagnostics.md) | health checks, logs, the support bundle |
+| [audit-export.md](audit-export.md) | forward the audit log to a SIEM as JSON lines or syslog |
 | [airgap.md](airgap.md) | operate without internet: models, images, advisories, malware signatures |
 | [sizing.md](sizing.md) | hardware, with the limits that exist in code (nothing measured) |
 

@@ -211,7 +211,9 @@ def audit_export(
         typer.Option("--since", help="ISO 8601 time; used for organisations without state"),
     ] = None,
     fmt: Annotated[str, typer.Option("--format", help="jsonl or syslog (RFC 5424)")] = "jsonl",
-    output: Annotated[str, typer.Option("--output", help="file to append to, or - for stdout")] = "-",
+    output: Annotated[
+        str, typer.Option("--output", help="file to append to, or - for stdout")
+    ] = "-",
     org: Annotated[
         list[str] | None, typer.Option("--org", help="organisation id; repeat; default all")
     ] = None,
@@ -266,7 +268,7 @@ async def _run(
         if output == "-":
             return await export_events(source, state, sys.stdout, fmt=fmt, since=since, orgs=orgs)
         fd = os.open(output, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        with open(fd, "a", encoding="utf-8", newline="\n") as handle:
+        with open(fd, "a", encoding="utf-8", newline="\n") as handle:  # noqa: ASYNC230 - one local file
             return await export_events(source, state, handle, fmt=fmt, since=since, orgs=orgs)
     finally:
         await source.close()

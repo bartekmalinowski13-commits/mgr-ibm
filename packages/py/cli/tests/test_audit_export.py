@@ -1,4 +1,5 @@
 """``bomagent-ops audit-export`` (ONP-14): JSON lines / RFC 5424 syslog for a SIEM."""
+# ruff: noqa: PT011, PT018, ASYNC240
 
 from __future__ import annotations
 
@@ -60,24 +61,26 @@ def _event(tenant: uuid.UUID, seq: int, **kw: Any) -> dict[str, Any]:
 
 class FakeSource:
     def __init__(self, events: dict[uuid.UUID, list[dict[str, Any]]]) -> None:
-        self.events = events
+        self.data = events
         self.calls: list[tuple[uuid.UUID, int | None, datetime | None]] = []
 
     async def tenants(self) -> list[uuid.UUID]:
-        return sorted(self.events)
+        return sorted(self.data)
 
     async def events(
         self, tenant: uuid.UUID, after_seq: int | None, since: datetime | None, limit: int
     ) -> list[dict[str, Any]]:
         self.calls.append((tenant, after_seq, since))
-        rows = [e for e in self.events[tenant] if after_seq is None or e["seq"] > after_seq]
+        rows = [e for e in self.data[tenant] if after_seq is None or e["seq"] > after_seq]
         if after_seq is None and since is not None:
             rows = [e for e in rows if datetime.fromisoformat(e["occurred_at"]) >= since]
         return sorted(rows, key=lambda e: e["seq"])[:limit]
 
 
 async def test_jsonl_export_from_state(tmp_path: Path):
-    source = FakeSource({T1: [_event(T1, s) for s in (1, 2, 3)], T2: [_event(T2, 1), _event(T2, 2)]})
+    source = FakeSource(
+        {T1: [_event(T1, s) for s in (1, 2, 3)], T2: [_event(T2, 1), _event(T2, 2)]}
+    )
     state = tmp_path / "state.json"
     state.write_text(json.dumps({str(T1): 2}))
     out = io.StringIO()
@@ -96,7 +99,9 @@ async def test_jsonl_export_from_state(tmp_path: Path):
 
 
 async def test_since_applies_only_to_tenants_without_state(tmp_path: Path):
-    source = FakeSource({T1: [_event(T1, s) for s in (1, 2, 3)], T2: [_event(T2, s) for s in (1, 2, 3)]})
+    source = FakeSource(
+        {T1: [_event(T1, s) for s in (1, 2, 3)], T2: [_event(T2, s) for s in (1, 2, 3)]}
+    )
     state = tmp_path / "state.json"
     state.write_text(json.dumps({str(T1): 1}))
     out = io.StringIO()
@@ -228,7 +233,15 @@ async def test_export_reads_each_tenant_under_rls(
     # --org restricts the export; new events only after the saved state
     await _seed(app_engine, t1, 1, "alpha-new")
     out2 = tmp_path / "again.jsonl"
-    args2 = ["audit-export", "--state", str(state), "--output", str(out2), "--org", str(t1.tenant_id)]
+    args2 = [
+        "audit-export",
+        "--state",
+        str(state),
+        "--output",
+        str(out2),
+        "--org",
+        str(t1.tenant_id),
+    ]
     result = await asyncio.to_thread(runner.invoke, app, args2)
     assert result.exit_code == 0, result.output
     new = [json.loads(x) for x in out2.read_text().splitlines()]

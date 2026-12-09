@@ -89,3 +89,15 @@ only (`bomagent record --model <id>` first).
 B (BOM JSON Schema), C (reproduction steps) and the RQ -> metric -> code -> test table into
 `RUN_DIR/appendices/`; `bomagent experiment status RUN_DIR` writes a static `status.html`
 (progress, models, primary metrics) from the run's manifest and tables. Code: `thesis_assets.py`.
+
+## Audit export for a SIEM (`bomagent-ops audit-export`, ONP-14)
+`bomagent-ops audit-export --state FILE [--since ISO8601] [--format jsonl|syslog]
+[--output PATH|-] [--org ID ...]` writes new `audit.events` rows as JSON lines or RFC 5424
+syslog (`<110>1`, facility 13, severity 6) to a file (appended, mode 0600) or stdout; it sends
+nothing over the network. Each organisation is read inside `tenant_transaction` with the
+application role (`BOMAGENT_DATABASE_URL`, RLS applies, no extra policy); organisations are
+listed with the platform role (`BOMAGENT_PLATFORM_DATABASE_URL`, may read `tenancy.tenants`) or
+given with `--org`. Only stored columns are exported (no `before`/`after` diffs). The state file
+`{tenant_id: last_seq}` is replaced atomically after each flushed batch; `--since` only applies to
+organisations without state. Failures print the exception type only. Code: `audit_export.py`;
+runbook: `docs/platform/runbooks/onprem/audit-export.md`.
