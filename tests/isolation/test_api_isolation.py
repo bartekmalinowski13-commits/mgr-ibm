@@ -116,8 +116,8 @@ async def _drain(queue: Queue, handler: Callable[..., Any]) -> None:
         assert await process_one(queue, item, handler)
 
 
-@pytest.fixture(scope="module")
-async def world(app_engine: Any, platform_engine: Any) -> World:
+async def _build(app_engine: Any, platform_engine: Any) -> World:
+    """Two tenants (A, B) through the API; B owns one object of every kind."""
     store = InMemoryObjectStore(enforce_tenant=False)
     queues: dict[str, Queue] = {
         "ingest": InMemoryQueue(),
@@ -135,12 +135,17 @@ async def world(app_engine: Any, platform_engine: Any) -> World:
     )
     c = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api")
     s = uuid.uuid4().hex[:8]
-    a = await _org(c, await _login(c, f"iso-a-{s}"), f"iso-a-{s}")
-    b = await _org(c, await _login(c, f"iso-b-{s}"), f"iso-b-{s}")
+    a = await _org(c, await _login(c, f"iso-http-a-{s}"), f"iso-http-a-{s}")
+    b = await _org(c, await _login(c, f"iso-http-b-{s}"), f"iso-http-b-{s}")
     w = World(app=app, client=c, a=a, b=b)
     w.ids["org_id"] = b["X-Org-Id"]
-    w.ids["user_sub"] = f"iso-b-{s}"
-    w.names += [f"BSECRET Project {s}", f"iso-b-{s}", f"bsecret-key-{s}", f"bsecret-{s}.example"]
+    w.ids["user_sub"] = f"iso-http-b-{s}"
+    w.names += [
+        f"BSECRET Project {s}",
+        f"iso-http-b-{s}",
+        f"bsecret-key-{s}",
+        f"bsecret-{s}.example",
+    ]
 
     # A has a project of its own (a valid parent for the cross-tenant revision id case)
     own = await c.post("/v1/projects", headers=a, json={"name": f"A project {s}"})
@@ -220,7 +225,25 @@ async def world(app_engine: Any, platform_engine: Any) -> World:
     assert dom.status_code == 201, dom.text
     w.ids["domain"] = f"bsecret-{s}.example"
     w.ids["body"] = s
+    sso = await c.put(
+        "/v1/sso",
+        headers=b,
+        json={"protocol": "saml", "metadata_url": f"https://idp-{s}.example/metadata"},
+    )
+    assert sso.status_code == 200, sso.text
+    w.ids["sso_provider"] = sso.json()["connection"]["provider_name"]
     return w
+
+
+@pytest.fixture(scope="module")
+async def world(app_engine: Any, platform_engine: Any) -> World:
+    return await _build(app_engine, platform_engine)
+
+
+@pytest.fixture(scope="module")
+async def control(app_engine: Any, platform_engine: Any) -> World:
+    """A separate tenant with the same kinds of objects, destroyed by the write controls."""
+    return await _build(app_engine, platform_engine)
 
 
 # --------------------------------------------------------------------------- case table
@@ -247,8 +270,8 @@ def _params_body(query: dict[str, Any]) -> Callable[[World], dict[str, Any]]:
     return lambda w: {"params": query}
 
 
-def _file(name: str, content: bytes) -> Callable[[World], dict[str, Any]]:
-    return lambda w: {"files": {"reference" if name == "ref.csv" else "file": (name, content)}}
+def _file(field_name: str, name: str, content: bytes) -> Callable[[World], dict[str, Any]]:
+    return lambda w: {"files": {field_name: (name, content)}}
 
 
 #: Bodies of the write routes: valid, so the request reaches the tenant check (a 422 would hide
@@ -256,18 +279,18 @@ def _file(name: str, content: bytes) -> Callable[[World], dict[str, Any]]:
 BODIES: dict[tuple[str, str], Callable[[World], dict[str, Any]]] = {
     ("PATCH", "/v1/members/{user_sub}"): _json({"roles": ["viewer"]}),
     ("PATCH", "/v1/projects/{project_id}"): _json({"name": "hijacked", "description": "hijacked"}),
-    ("POST", "/v1/projects/{project_id}/files"): _file("evil.kicad_pcb", b"(kicad_pcb)"),
+    ("POST", "/v1/projects/{project_id}/files"): _file("file", "evil.kicad_pcb", b"(kicad_pcb)"),
     ("POST", "/v1/projects/{project_id}/revisions"): _json({"label": "hijack", "note": "x"}),
     ("PATCH", "/v1/projects/{project_id}/revisions/{revision_id}"): _json(
         {"label": "hijacked", "note": "hijacked"}
     ),
     ("POST", "/v1/projects/{project_id}/revisions/{revision_id}/files"): _file(
-        "evil.kicad_pcb", b"(kicad_pcb)"
+        "file", "evil.kicad_pcb", b"(kicad_pcb)"
     ),
     ("POST", "/v1/runs"): lambda w: {
         "json": {"project_id": w.ids["project_id"], "variant": "B"},
     },
-    ("POST", "/v1/runs/{run_id}/evaluation"): _file("ref.csv", b"refdes,mpn\nR1,X\n"),
+    ("POST", "/v1/runs/{run_id}/evaluation"): _file("reference", "ref.csv", b"refdes,mpn\nR1,X\n"),
     ("PATCH", "/v1/runs/{run_id}/bom/items/{line}"): _json(
         {"mpn": "HIJACK-1", "manufacturer": "Hijack", "reason": "hijack"}
     ),
@@ -429,9 +452,6 @@ async def before(world: World) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- tests
 
-#: statuses seen per case, for the report (printed with -s, asserted in the summary test)
-SEEN: dict[str, int] = {}
-
 
 def test_every_route_is_accounted_for() -> None:
     """A new route must be probed (path ids named like the existing ones, a valid body in
@@ -460,11 +480,9 @@ async def test_route_refuses_other_tenants_ids(
     assert resp.status_code in case.allowed, (
         f"{case.method} {path} answered {resp.status_code}: {resp.text[:400]}"
     )
-    assert resp.status_code != 200 or case.method == "GET"
     if case.label == "project_id filter of B":
         assert resp.json()["items"] == []
     _assert_no_b_data(w, resp, path + json.dumps(_request_kwargs(case, w), default=str))
-    SEEN[case.id] = resp.status_code
 
 
 @pytest.mark.parametrize("case", _CASES, ids=[c.id for c in _CASES])
@@ -535,7 +553,182 @@ async def test_zz_tenant_b_is_unchanged(world: World, before: dict[str, Any]) ->
     assert (await w.client.get(f"/v1/runs/{w.ids['run_id']}/bom", headers=w.b)).json()[
         "version"
     ] == 2
-    for case_id, status in SEEN.items():
-        print(f"ROUTE {status} {case_id}")
-    # the suite really reached the tenant check on writes
-    assert sum(1 for c in _CASES if c.method != "GET" and SEEN.get(c.id) == 404) >= 10
+
+
+# --------------------------------------------------------------------------- positive controls
+# A 404 for A only proves a tenant refusal if the very same request is accepted for the owner.
+
+#: GET probes that are not a plain 200 for the owner. The export job is unfinished (no worker
+#: runs in this suite): the documented 409 means "exists, not ready".
+OWNER_GET_STATUS: dict[str, set[int]] = {
+    "/v1/organizations/{org_id}/export/{job_id}/download": {409},
+}
+
+
+def _get_cases() -> list[Case]:
+    return [c for c in _CASES if c.method == "GET" and c.allowed == frozenset({404})]
+
+
+@pytest.mark.parametrize("case", _get_cases(), ids=[c.id for c in _get_cases()])
+async def test_control_owner_reads_the_same_request(world: World, case: Case) -> None:
+    w = world
+    path = _fill(case.template, w.ids)
+    resp = await w.client.request(case.method, path, headers=w.b, **_request_kwargs(case, w))
+    ok = OWNER_GET_STATUS.get(case.template, {200})
+    assert resp.status_code in ok, (
+        f"owner {case.method} {path}: {resp.status_code} {resp.text[:300]}"
+    )
+
+
+async def test_control_owner_writes_the_same_requests(control: World) -> None:
+    """Every write case of the probe table, replayed with the owner's headers on a throwaway
+    tenant (same request shapes as the probes; B itself stays untouched)."""
+    w = control
+    c, h, i = w.client, w.b, w.ids
+    exercised: set[tuple[str, str]] = set()
+    s = i["body"]
+
+    async def do(method: str, template: str, ok: set[int], **kw: Any) -> httpx.Response:
+        ids = dict(i)
+        ids.update(kw.pop("ids", {}))
+        resp = await c.request(method, _fill(template, ids), headers=h, **kw)
+        assert resp.status_code in ok, f"{method} {template}: {resp.status_code} {resp.text[:300]}"
+        exercised.add((method, template))
+        return resp
+
+    def shape(method: str, template: str) -> dict[str, Any]:
+        """The request kwargs of the probe case (so the control uses the same body)."""
+        case = next(c for c in _CASES if (c.method, c.template) == (method, template))
+        return _request_kwargs(case, w)
+
+    # runs: correct a BOM line, evaluate, start another, rerun, cancel
+    await do(
+        "PATCH",
+        "/v1/runs/{run_id}/bom/items/{line}",
+        {200},
+        **shape("PATCH", "/v1/runs/{run_id}/bom/items/{line}"),
+    )
+    await do(
+        "POST",
+        "/v1/runs/{run_id}/evaluation",
+        {200},
+        **shape("POST", "/v1/runs/{run_id}/evaluation"),
+    )
+    await do("POST", "/v1/runs", {202}, **shape("POST", "/v1/runs"))
+    rerun = await do("POST", "/v1/runs/{run_id}/rerun", {202})
+    await do("POST", "/v1/runs/{run_id}/cancel", {200}, ids={"run_id": rerun.json()["id"]})
+
+    # projects: a throwaway project for the file, revision and project writes
+    made = await c.post("/v1/projects", headers=h, json={"name": f"throwaway {s}"})
+    assert made.status_code == 201, made.text
+    pid = made.json()["id"]
+    await do(
+        "PATCH",
+        "/v1/projects/{project_id}",
+        {200},
+        ids={"project_id": pid},
+        **shape("PATCH", "/v1/projects/{project_id}"),
+    )
+    up = await do(
+        "POST",
+        "/v1/projects/{project_id}/files",
+        {201},
+        ids={"project_id": pid},
+        **shape("POST", "/v1/projects/{project_id}/files"),
+    )
+    await do(
+        "DELETE",
+        "/v1/projects/{project_id}/files/{file_id}",
+        {204},
+        ids={"project_id": pid, "file_id": up.json()["id"]},
+    )
+    # the upload opened a draft revision: revise it, add and remove a file in it
+    rid = (await c.get(f"/v1/projects/{pid}/revisions", headers=h)).json()["items"][0]["id"]
+    await do(
+        "PATCH",
+        "/v1/projects/{project_id}/revisions/{revision_id}",
+        {200},
+        ids={"project_id": pid, "revision_id": rid},
+        **shape("PATCH", "/v1/projects/{project_id}/revisions/{revision_id}"),
+    )
+    rfile = await do(
+        "POST",
+        "/v1/projects/{project_id}/revisions/{revision_id}/files",
+        {201},
+        ids={"project_id": pid, "revision_id": rid},
+        **shape("POST", "/v1/projects/{project_id}/revisions/{revision_id}/files"),
+    )
+    await do(
+        "DELETE",
+        "/v1/projects/{project_id}/revisions/{revision_id}/files/{file_id}",
+        {204},
+        ids={"project_id": pid, "revision_id": rid, "file_id": rfile.json()["id"]},
+    )
+    # a project whose draft was frozen by a run takes a new revision
+    await do(
+        "POST",
+        "/v1/projects/{project_id}/revisions",
+        {201},
+        **shape("POST", "/v1/projects/{project_id}/revisions"),
+    )
+    await do("DELETE", "/v1/projects/{project_id}", {204}, ids={"project_id": pid})
+
+    # api keys and invitations
+    await do("POST", "/v1/api-keys/{key_id}/rotate", {201})
+    key = await c.post("/v1/api-keys", headers=h, json={"name": f"k-{s}", "roles": ["viewer"]})
+    await do("DELETE", "/v1/api-keys/{key_id}", {204}, ids={"key_id": key.json()["id"]})
+    await do("DELETE", "/v1/invitations/{invitation_id}", {204})
+
+    # members: a second member joins by invitation, then is changed and removed
+    sub = f"iso-http-m-{s}"
+    inv = await c.post(
+        "/v1/invitations", headers=h, json={"email": f"{sub}@x.eu", "roles": ["viewer"]}
+    )
+    assert inv.status_code == 201, inv.text
+    joiner = await _login(c, sub)
+    joined = await c.post(
+        "/v1/invitations/accept", headers=joiner, json={"token": inv.json()["token"]}
+    )
+    assert joined.status_code == 200, joined.text
+    await do(
+        "PATCH",
+        "/v1/members/{user_sub}",
+        {200},
+        ids={"user_sub": sub},
+        **shape("PATCH", "/v1/members/{user_sub}"),
+    )
+    await do("DELETE", "/v1/members/{user_sub}", {204}, ids={"user_sub": sub})
+
+    # SSO domain: verification without a DNS record answers (not 404), removal is 204
+    verify = await c.post(f"/v1/sso/domains/{i['domain']}/verify", headers=h)
+    assert verify.status_code != 404, verify.text
+    exercised.add(("POST", "/v1/sso/domains/{domain}/verify"))
+    await do("DELETE", "/v1/sso/domains/{domain}", {204})
+
+    # organisation export of the owner's own organisation (the job exists from the build)
+    await do("POST", "/v1/organizations/{org_id}/export", {202, 429, 409})
+
+    writes = {(c.method, c.template) for c in _CASES if c.method != "GET"}
+    assert writes <= exercised, (
+        f"write routes without an owner control: {sorted(writes - exercised)}"
+    )
+
+
+async def test_sso_writes_of_a_never_touch_the_connection_of_b(
+    world: World, before: dict[str, Any]
+) -> None:
+    """PUT/DELETE /v1/sso act on the caller's own tenant: A's calls leave B's provider alone."""
+    w = world
+    s = w.ids["body"]
+    sso_before = (await w.client.get("/v1/sso", headers=w.b)).json()
+    assert sso_before["connection"]["provider_name"] == w.ids["sso_provider"]
+    put = await w.client.put(
+        "/v1/sso",
+        headers=w.a,
+        json={"protocol": "saml", "metadata_url": f"https://idp-a-{s}.example/metadata"},
+    )
+    assert put.status_code == 200, put.text
+    assert put.json()["connection"]["provider_name"] != w.ids["sso_provider"]
+    _assert_no_b_data(w, put, "")
+    assert (await w.client.delete("/v1/sso", headers=w.a)).status_code == 204
+    assert (await w.client.get("/v1/sso", headers=w.b)).json() == sso_before
