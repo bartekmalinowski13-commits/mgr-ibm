@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, ClassVar, Literal, Self
 
@@ -107,8 +108,16 @@ class Settings(ServiceSettings):
     audit_anchor_bucket: str | None = None
     audit_anchor_endpoint_url: str | None = None  # S3-compatible stores (Supabase Storage)
     #: edge header that carries the client address (``Fly-Client-IP``,
-    #: ``CloudFront-Viewer-Address``); never X-Forwarded-For. Unset = socket peer.
+    #: ``CloudFront-Viewer-Address``); X-Forwarded-For only together with ``trusted_proxies``.
+    #: Unset = socket peer.
     client_ip_header: str | None = None
+    #: CIDRs of the reverse proxies in front of the API, comma separated (a bare address is a
+    #: host). Set: ``client_ip_header`` is honoured only when the socket peer is inside one of
+    #: them, and ``X-Forwarded-For`` yields its right-most untrusted entry. Unset = the header
+    #: is trusted as configured (today's behaviour). The peer is the real socket peer: the
+    #: service entrypoint then runs uvicorn with ``proxy_headers=False``, whatever
+    #: ``FORWARDED_ALLOW_IPS`` says.
+    trusted_proxies: str = ""
     #: ``eu`` (default, today's behaviour) or ``local-only`` (air-gapped, ADR-0024): only local
     #: models and endpoints inside the customer's network; start-up fails otherwise
     egress_policy: EgressPolicy = "eu"
@@ -150,6 +159,26 @@ class Settings(ServiceSettings):
     smtp_implicit_tls: bool = False
     invite_base_url: str | None = None
 
+    @field_validator("trusted_proxies")
+    @classmethod
+    def _valid_cidrs(cls, value: str) -> str:
+        for entry in (e.strip() for e in value.split(",")):
+            if not entry:
+                continue
+            try:
+                net = ipaddress.ip_network(entry, strict=True)
+            except ValueError as exc:
+                raise ValueError(
+                    f"BOMAGENT_TRUSTED_PROXIES: {entry!r} is not an IP address or a CIDR "
+                    "without host bits"
+                ) from exc
+            if net.prefixlen == 0:
+                raise ValueError(
+                    f"BOMAGENT_TRUSTED_PROXIES: {entry!r} would trust everyone; "
+                    "list the proxies' addresses"
+                )
+        return value
+
     @field_validator("oidc_algorithms")
     @classmethod
     def _asymmetric_only(cls, value: list[str]) -> list[str]:
@@ -163,6 +192,13 @@ class Settings(ServiceSettings):
         "oidc_userinfo_url",
         "s3_endpoint_url",
     )
+
+    @property
+    def trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        """``trusted_proxies`` parsed (validated at load; empty = no proxy restriction)."""
+        return tuple(
+            ipaddress.ip_network(e.strip()) for e in self.trusted_proxies.split(",") if e.strip()
+        )
 
     @property
     def egress_hosts(self) -> list[str]:
@@ -571,8 +607,24 @@ def _install_metrics(app: FastAPI, settings: Settings) -> None:
 
 def _install_guards(app: FastAPI, settings: Settings) -> None:
     """URL/upload guards, per-IP limits and security headers on every response."""
-    install_origin(app, header=settings.client_ip_header, audit_ip_mode=settings.audit_ip_mode)
-    install_ip_limits(app, enabled=settings.ip_limits_on, header=settings.client_ip_header)
+    proxies = settings.trusted_proxy_networks
+    install_origin(
+        app,
+        header=settings.client_ip_header,
+        audit_ip_mode=settings.audit_ip_mode,
+        trusted_proxies=proxies,
+    )
+    install_ip_limits(
+        app,
+        enabled=settings.ip_limits_on,
+        header=settings.client_ip_header,
+        trusted_proxies=proxies,
+    )
+    if proxies and not settings.client_ip_header:
+        log.warning(
+            "trusted_proxies_without_client_ip_header",
+            note="BOMAGENT_TRUSTED_PROXIES has no effect without BOMAGENT_CLIENT_IP_HEADER",
+        )
     if not settings.client_ip_header and settings.environment not in {"local", "test"}:
         # behind a proxy the socket peer is the proxy: the per-IP limits stay off and audit
         # events record the proxy's address

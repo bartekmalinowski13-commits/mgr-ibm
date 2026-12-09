@@ -4,6 +4,10 @@
 	admin off
 	servers {
 		protocols h1 h2
+		# Behind your own load balancer: uncomment and list ITS address (one host, /32), so
+		# {client_ip} below is the address the balancer reports in X-Forwarded-For. Never
+		# list a whole LAN range: every address in it could then choose the client address.
+		# trusted_proxies static 192.0.2.10/32
 	}
 }
 
@@ -35,8 +39,9 @@
 
 	reverse_proxy web:8000 {
 		# the application trusts exactly this header (BOMAGENT_CLIENT_IP_HEADER): it is
-		# overwritten here, so a client cannot choose its own address
-		header_up X-Real-IP {remote_host}
+		# overwritten here, so a client cannot choose its own address ({client_ip} is the
+		# TCP peer unless the peer is a trusted_proxies entry above)
+		header_up X-Real-IP {client_ip}
 		# never pass a client-supplied forwarding chain on as truth
 		header_up -X-Forwarded-For
 		health_uri /healthz
