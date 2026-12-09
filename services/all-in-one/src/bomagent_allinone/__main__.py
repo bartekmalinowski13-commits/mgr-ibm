@@ -16,6 +16,7 @@ import sys
 from typing import Any
 
 from bomagent_common import shutdown
+from bomagent_common.ca_bundle import apply_ca_bundle
 
 COMMANDS = {"serve", "migrate", "bootstrap", "seed-kb"}
 
@@ -25,6 +26,7 @@ def main(argv: list[str] | None = None) -> None:
     command = args[0] if args else "serve"
     if command not in COMMANDS:
         raise SystemExit(f"usage: python -m bomagent_allinone [{'|'.join(sorted(COMMANDS))}]")
+    apply_ca_bundle()  # BOMAGENT_CA_BUNDLE: before any outbound TLS client is created
     if command in {"migrate", "bootstrap"}:
         import bomagent_migrations
 
