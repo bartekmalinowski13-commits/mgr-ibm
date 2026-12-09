@@ -97,15 +97,19 @@ def _csp_origin(entry: str) -> str | None:
 
 
 def _issuer_origin(issuer: str | None) -> str | None:
-    """``scheme://host[:port]`` of the OIDC issuer (never its path), or ``None``."""
+    """``scheme://host[:port]`` of the OIDC issuer (never its path), or ``None`` when the
+    issuer is empty or its origin is not an acceptable CSP source (same rule as the extras)."""
     if not issuer:
         return None
-    parts = urlsplit(issuer)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    try:
+        parts = urlsplit(issuer)
+        host, port = parts.hostname, parts.port
+    except ValueError:  # bad port or bracketed host
         return None
-    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
-    port = parts.port
-    return f"{parts.scheme}://{host}" + (f":{port}" if port else "")
+    if not host or parts.scheme not in ("http", "https"):
+        return None
+    host = f"[{host}]" if ":" in host else host
+    return _csp_origin(f"{parts.scheme}://{host}" + (f":{port}" if port else ""))
 
 
 class Settings(ApiSettings):
@@ -188,6 +192,30 @@ class Settings(ApiSettings):
             if origin and origin not in out:
                 out.append(origin)
         return out
+
+    @model_validator(mode="after")
+    def _oidc_sign_in(self) -> Self:
+        if (
+            self.auth_mode == "oidc"
+            and self.oidc_issuer
+            and _issuer_origin(self.oidc_issuer) is None
+        ):
+            raise ValueError(  # never echo the value
+                "BOMAGENT_OIDC_ISSUER must be an https:// URL (http:// only for a private host) "
+                "without spaces or special characters in its host"
+            )
+        if (
+            self.auth_mode == "oidc"
+            and self.oidc_client_id
+            and not self.supabase_url
+            and not self.oidc_redirect_uri
+            and self.environment not in ("local", "test")
+        ):
+            raise ValueError(
+                "BOMAGENT_OIDC_REDIRECT_URI is required outside local/test when "
+                "BOMAGENT_OIDC_CLIENT_ID is set"
+            )
+        return self
 
     @model_validator(mode="after")
     def _csp_extra_origins(self) -> Self:
@@ -350,6 +378,12 @@ def create_app(
         readiness=readiness,
     )
     app.state.workers = workers
+    if settings.supabase_url and (settings.oidc_client_id or settings.oidc_redirect_uri):
+        log.warning(
+            "oidc_sign_in_ignored",
+            reason="BOMAGENT_SUPABASE_URL is set, so /config.json serves Supabase sign-in; "
+            "BOMAGENT_OIDC_CLIENT_ID / BOMAGENT_OIDC_REDIRECT_URI are ignored",
+        )
 
     @app.middleware("http")
     async def security_headers(
@@ -358,7 +392,7 @@ def create_app(
         """The SPA's and the API's responses (errors included) carry the same hardening headers."""
         response = await call_next(request)
         for name, value in SECURITY_HEADERS.items():
-            response.headers[name] = value
+            response.headers.setdefault(name, value)
         return response
 
     fake = isinstance(default_chat, FakeChat)

@@ -185,3 +185,53 @@ async def test_security_headers_present_on_spa_and_api(app_engine, platform_engi
         "connect-src 'self' https://login.example-idp.test:8443;"
         in (responses["spa"].headers["content-security-policy"])
     )
+
+
+@pytest.mark.parametrize(
+    "issuer",
+    [
+        "https://a.test;script-src 'unsafe-eval'/x",
+        "https://a.test * /x",
+        "https://a.test:99999/realms/x",
+        "https://a.test:abc/realms/x",
+        "http://public.example.com/realms/x",
+        "https://[::1/x",
+    ],
+)
+def test_an_issuer_that_is_not_a_clean_origin_fails_startup(issuer):
+    with pytest.raises(ValidationError, match="BOMAGENT_OIDC_ISSUER") as err:
+        _oidc(oidc_issuer=issuer)
+    assert "unsafe-eval" not in str(err.value).replace("must be", "")
+
+
+def test_a_private_http_issuer_is_allowed():
+    assert _oidc(oidc_issuer="http://keycloak:8080/realms/x").csp_connect_origins == [
+        "http://keycloak:8080"
+    ]
+
+
+def test_redirect_uri_is_required_outside_local_and_test():
+    with pytest.raises(ValidationError, match="BOMAGENT_OIDC_REDIRECT_URI"):
+        _oidc(environment="prod", oidc_redirect_uri=None, allow_fake_llm=True)
+    _oidc(environment="prod", allow_fake_llm=True)  # set: fine
+    _oidc(environment="test", oidc_redirect_uri=None)  # local/test keep the fallback
+
+
+@pytest.mark.integration
+async def test_config_json_is_never_cached(app_engine, platform_engine):
+    app = _app(_oidc(), app_engine, platform_engine)
+    async with running(app) as client:
+        resp = await client.get("/config.json")
+    assert resp.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.integration
+async def test_supabase_winning_over_oidc_settings_is_logged(app_engine, platform_engine, capsys):
+    _app(
+        _oidc(supabase_url="https://abcdefghijklmnop.supabase.co", supabase_anon_key="anon"),
+        app_engine,
+        platform_engine,
+    )
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if "oidc_sign_in_ignored" in ln]
+    assert len(lines) == 1
+    assert "BOMAGENT_OIDC_CLIENT_ID" in lines[0]
