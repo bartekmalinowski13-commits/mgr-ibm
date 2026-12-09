@@ -45,7 +45,7 @@ def _environment(service: dict[str, Any]) -> dict[str, str]:
 
 def test_the_bundle_has_the_expected_services_and_profiles() -> None:
     assert {"postgres", "migrate", "web", "worker", "proxy"} <= set(SERVICES)
-    assert set(_app_services()) == {"migrate", "web", "worker"}
+    assert set(_app_services()) == {"migrate", "web", "worker", "parser"}
     profiles = {n: s.get("profiles") for n, s in SERVICES.items() if s.get("profiles")}
     assert profiles == {  # clamav is part of the default stack: scanning is required
         "ollama": ["ollama"],
@@ -54,6 +54,7 @@ def test_the_bundle_has_the_expected_services_and_profiles() -> None:
     }
     assert _environment(SERVICES["web"])["BOMAGENT_ROLE"] == "web"
     assert _environment(SERVICES["worker"])["BOMAGENT_ROLE"] == "worker"
+    assert _environment(SERVICES["parser"])["BOMAGENT_ROLE"] == "parser"
 
 
 def test_a_real_malware_scanner_is_required_and_part_of_the_default_stack() -> None:
@@ -129,7 +130,7 @@ def test_secrets_come_from_files() -> None:
 def test_only_the_proxy_publishes_ports() -> None:
     for name, service in SERVICES.items():
         assert not service.get("ports") or name == "proxy", name
-        assert "network_mode" not in service, name
+        assert "network_mode" not in service or name == "parser", name
     published = [str(p) for p in SERVICES["proxy"]["ports"]]
     assert sorted(p.split(":")[-1].split("/")[0] for p in published) == ["443", "80"]
     # workers and the database never sit on the network that reaches the LAN
@@ -332,7 +333,11 @@ def test_the_catalogue_override_is_shipped_and_mounted_read_only() -> None:
 
 
 def test_the_image_prepares_the_data_directories_for_the_app_user() -> None:
-    for path in ("/var/lib/bomagent/objects", "/var/lib/bomagent/anchors"):
+    for path in (
+        "/var/lib/bomagent/objects",
+        "/var/lib/bomagent/anchors",
+        "/var/lib/bomagent/spool",
+    ):
         assert re.search(rf"install -d[^\n]*-o 10001[^\n]*{re.escape(path)}", DOCKERFILE), path
 
 
@@ -341,3 +346,88 @@ def test_the_readme_does_not_pull_models_on_the_internal_network() -> None:
     assert "exec ollama ollama pull" not in readme
     for needle in ("offline", "connected machine", "one-time", "BOMAGENT_CATALOG_OVERRIDE"):
         assert needle.lower() in readme.lower(), needle
+
+
+# ------------------------------------------------------------ parser service (T-07, ADR-0026)
+SECCOMP = BUNDLE / "seccomp" / "parser.json"
+
+
+def test_the_parser_service_has_no_network_secrets_or_privileges() -> None:
+    parser = SERVICES["parser"]
+    assert parser["network_mode"] == "none"
+    assert not parser.get("networks")
+    assert not parser.get("secrets")
+    assert not parser.get("ports")
+    assert parser["read_only"] is True
+    assert parser["cap_drop"] == ["ALL"]
+    assert not parser.get("cap_add")
+    assert "no-new-privileges:true" in parser["security_opt"]
+    assert "seccomp=./seccomp/parser.json" in parser["security_opt"]
+    assert parser["pids_limit"] <= 512
+    assert parser["mem_limit"]
+    assert "/tmp" in parser["tmpfs"]
+    # nothing but the spool volume: no objects, no catalogue, no certificates
+    assert parser["volumes"] == ["spool:/var/lib/bomagent/spool"]
+    env = _environment(parser)
+    assert set(env) <= {
+        "BOMAGENT_ROLE",
+        "BOMAGENT_PARSER_SPOOL_DIR",
+        "BOMAGENT_PARSE_MEMORY_MB",
+        "BOMAGENT_PARSE_CPU_SECONDS",
+        "BOMAGENT_PARSE_TIMEOUT_SECONDS",
+    }
+    assert env["BOMAGENT_PARSER_SPOOL_DIR"] == "/var/lib/bomagent/spool"
+
+
+def test_the_worker_parses_through_the_parser_service() -> None:
+    env = _environment(SERVICES["worker"])
+    assert env["BOMAGENT_PARSER_MODE"] == "spool"
+    assert env["BOMAGENT_PARSER_SPOOL_DIR"] == "/var/lib/bomagent/spool"
+    assert "spool:/var/lib/bomagent/spool" in SERVICES["worker"]["volumes"]
+    assert SERVICES["worker"]["depends_on"]["parser"] == {"condition": "service_healthy"}
+    assert "spool" in COMPOSE["volumes"]
+    for name, service in SERVICES.items():  # only these two ever see the spool
+        mounted = [v for v in service.get("volumes", []) if str(v).startswith("spool:")]
+        assert bool(mounted) == (name in {"worker", "parser"}), name
+    assert _environment(SERVICES["web"]).get("BOMAGENT_PARSER_MODE") in (None, "inprocess")
+
+
+def test_the_seccomp_profile_is_valid_and_blocks_network_sockets_and_escapes() -> None:
+    import json
+
+    profile = json.loads(SECCOMP.read_text(encoding="utf-8"))
+    assert profile["defaultAction"] in {"SCMP_ACT_ALLOW", "SCMP_ACT_ERRNO"}
+    denied: set[str] = set()
+    socket_rules = []
+    for rule in profile["syscalls"]:
+        assert rule["action"] in {"SCMP_ACT_ERRNO", "SCMP_ACT_KILL_PROCESS", "SCMP_ACT_ALLOW"}
+        if rule["action"] != "SCMP_ACT_ALLOW":
+            denied |= set(rule["names"])
+            if "socket" in rule["names"]:
+                socket_rules.append(rule)
+    for syscall in (
+        "ptrace", "mount", "umount2", "pivot_root", "chroot", "setns", "unshare", "bpf",
+        "io_uring_setup", "kexec_load", "perf_event_open", "userfaultfd", "keyctl",
+        "process_vm_readv", "process_vm_writev", "reboot", "init_module", "finit_module",
+        "open_by_handle_at", "add_key", "request_key", "swapon",
+    ):  # fmt: skip
+        assert syscall in denied, syscall
+    # AF_INET (2), AF_INET6 (10), AF_NETLINK (16), AF_PACKET (17) sockets are refused even if a
+    # network namespace were ever shared; AF_UNIX (1) stays usable
+    families = {arg["value"] for rule in socket_rules for arg in rule["args"] if arg["index"] == 0}
+    assert {2, 10, 16, 17} <= families
+    assert 1 not in families
+
+
+def test_the_ci_stack_waits_for_the_parser_and_the_smoke_script_proves_it_has_no_network() -> None:
+    up = (BUNDLE / "ci" / "up.sh").read_text(encoding="utf-8")
+    assert "parser:" in up
+    smoke = (BUNDLE / "ci" / "smoke.sh").read_text(encoding="utf-8")
+    assert "exec -T parser" in smoke
+    assert "/sys/class/net" in smoke
+
+
+def test_the_parser_is_documented() -> None:
+    readme = (BUNDLE / "README.md").read_text(encoding="utf-8")
+    assert "`parser`" in readme
+    assert "network_mode: none" in readme

@@ -13,6 +13,7 @@ from bomagent_cad.sandbox import (
     SandboxLimits,
     child_env,
     killed_error,
+    netns_required,
     parse_files_sandboxed,
 )
 from bomagent_testing.data import KICAD_FIXTURES, kicad_project_paths
@@ -182,6 +183,8 @@ def test_child_cannot_gain_privileges_and_has_small_file_limits(tmp_path):
 def test_child_loses_the_network_when_the_kernel_allows_a_new_namespace(tmp_path):
     out = _probe(tmp_path)
     if not out["report"]["network_isolated"]:
+        if netns_required():  # BOMAGENT_REQUIRE_NETNS=1 (CI): isolation must be proven, not skipped
+            pytest.fail("BOMAGENT_REQUIRE_NETNS is set but unshare(CLONE_NEWNET) is not allowed")
         pytest.skip("this environment forbids unshare(CLONE_NEWNET); the limit is best effort")
     assert out["connected"] is False
 

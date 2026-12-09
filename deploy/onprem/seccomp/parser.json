@@ -1,0 +1,140 @@
+{
+  "defaultAction": "SCMP_ACT_ALLOW",
+  "comment": "ADR-0026 parser container: Docker-style deny list on top of the container's dropped capabilities and empty network namespace. Refuses IP, netlink and raw sockets (AF_UNIX stays) and escape-prone syscalls. Tighten to an allow list from an strace of the CI parse once the compose job runs.",
+  "architectures": [
+    "SCMP_ARCH_X86_64",
+    "SCMP_ARCH_X86",
+    "SCMP_ARCH_X32",
+    "SCMP_ARCH_AARCH64",
+    "SCMP_ARCH_ARM"
+  ],
+  "syscalls": [
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 97,
+      "args": [
+        {
+          "index": 0,
+          "value": 2,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "AF_INET"
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 97,
+      "args": [
+        {
+          "index": 0,
+          "value": 10,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "AF_INET6"
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 97,
+      "args": [
+        {
+          "index": 0,
+          "value": 16,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "AF_NETLINK"
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 97,
+      "args": [
+        {
+          "index": 0,
+          "value": 17,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "AF_PACKET"
+    },
+    {
+      "names": [
+        "ptrace",
+        "process_vm_readv",
+        "process_vm_writev",
+        "mount",
+        "umount",
+        "umount2",
+        "pivot_root",
+        "chroot",
+        "setns",
+        "unshare",
+        "bpf",
+        "io_uring_setup",
+        "io_uring_enter",
+        "io_uring_register",
+        "kexec_load",
+        "kexec_file_load",
+        "perf_event_open",
+        "userfaultfd",
+        "keyctl",
+        "add_key",
+        "request_key",
+        "reboot",
+        "swapon",
+        "swapoff",
+        "init_module",
+        "finit_module",
+        "delete_module",
+        "open_by_handle_at",
+        "name_to_handle_at",
+        "acct",
+        "settimeofday",
+        "clock_settime",
+        "clock_adjtime",
+        "adjtimex",
+        "mbind",
+        "set_mempolicy",
+        "move_pages",
+        "migrate_pages",
+        "lookup_dcookie",
+        "quotactl",
+        "iopl",
+        "ioperm",
+        "personality",
+        "vm86",
+        "vm86old",
+        "syslog",
+        "sethostname",
+        "setdomainname",
+        "nfsservctl",
+        "fanotify_init",
+        "create_module",
+        "get_kernel_syms",
+        "query_module",
+        "uselib",
+        "ustat",
+        "sysfs",
+        "_sysctl",
+        "kcmp",
+        "pidfd_getfd",
+        "modify_ldt"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1,
+      "comment": "privileged or escape-prone calls the parser never needs"
+    }
+  ]
+}

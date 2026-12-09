@@ -23,6 +23,7 @@ from bomagent_common.service import Lifespan, create_service_app
 from bomagent_common.shutdown import shutdown_of
 from bomagent_common.telemetry import shutdown_telemetry
 from bomagent_ingest import __version__
+from bomagent_ingest.parser_spool import ParserMode, client_from_settings, ensure_parser_configured
 from bomagent_ingest.scanner import ensure_real_scanner, ensure_scanner_configured
 
 log = get_logger(__name__)
@@ -42,6 +43,16 @@ class Settings(ServiceSettings):
     #: ``BOMAGENT_MALWARE_SCAN_CLAMD_ADDR`` (also read by the scanner factory from the env)
     malware_scan_clamd_addr: str | None = None
 
+    #: ``inprocess`` (default) parses in a child of this process; ``spool`` hands the files to
+    #: the separate ``parser`` process through ``BOMAGENT_PARSER_SPOOL_DIR`` (ADR-0026)
+    parser_mode: ParserMode = "inprocess"
+    parser_spool_dir: str | None = None
+
+    @model_validator(mode="after")
+    def _parser_configured(self) -> Settings:
+        ensure_parser_configured(self.parser_mode, self.parser_spool_dir)
+        return self
+
     @model_validator(mode="after")
     def _scanner_required(self) -> Settings:
         ensure_scanner_configured(
@@ -57,7 +68,11 @@ def build_handler(settings: Settings) -> Handler:
     if settings.database_url is None:
         raise RuntimeError("BOMAGENT_DATABASE_URL is required")
     store = make_object_store(settings, settings.files_bucket)
-    worker = IngestWorker(make_engine(settings.database_url), store)
+    worker = IngestWorker(
+        make_engine(settings.database_url),
+        store,
+        parser=client_from_settings(settings.parser_mode, settings.parser_spool_dir),
+    )
     if settings.malware_scan_required:
         ensure_real_scanner(worker.scanner)
     return worker.handle

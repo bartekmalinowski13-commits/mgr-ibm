@@ -29,3 +29,4 @@ Format: Context → Decision → Consequences → Alternatives considered. Statu
 | [0023](0023-identity-provider-on-prem.md) | Identity on-prem: the customer's OIDC provider, optional bundled Keycloak (proposed) |
 | [0024](0024-local-llm-serving-egress-policy.md) | Local LLM serving and an egress policy for model calls (proposed) |
 | [0025](0025-air-gapped-distribution-updates.md) | Air-gapped distribution, supply-chain evidence, updates and secrets on-prem (proposed) |
+| [0026](0026-parser-isolation-service.md) | Parser isolation service without network (proposed) |

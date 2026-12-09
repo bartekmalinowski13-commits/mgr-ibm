@@ -42,3 +42,21 @@ event `project.file_malware_detected` records the file names and signatures, and
   A malware rejection counts as a failed parse (`file.rejected`) in the parse metric.
 - Tests: `services/ingest-worker/tests/test_scanner.py` (EICAR + fake clamd, no database) and
   `test_ingest_malware.py` (PostgreSQL, `integration`).
+
+## Parser service (T-07, ADR-0026)
+
+`BOMAGENT_PARSER_MODE=inprocess` (default) parses in a resource-limited child of the worker, as before.
+`spool` (needs `BOMAGENT_PARSER_SPOOL_DIR`) moves the parse to a separate process without network or secrets:
+`bomagent_ingest.parser_spool` has `SpoolClient` (worker side) and `SpoolServer` (the `parser` role, started by
+`BOMAGENT_ROLE=parser python -m bomagent_allinone`, or `python -m bomagent_ingest.parser_spool`).
+
+- Layout: `<spool>/<tenant>/<32 hex job>/` (all 0700) with `manifest.json`, `files/<n>`, `claimed`, `result.json`.
+  Jobs are written as `.tmp-<job>` and renamed; the answer is written to a temp file and renamed.
+- The server runs the same `parse_files_sandboxed`, so outputs are identical to `inprocess`. The worker validates
+  the answer like the subprocess reply (`ParsedDesign`, `MAX_REPLY_BYTES`, the answer must name its tenant and job),
+  waits for the sandbox deadline plus 30 s pick-up time (`parse.timeout`) and always deletes the job.
+- Symlinks are refused everywhere (`O_NOFOLLOW`, regular files only); file names with `..`, an absolute path, NUL or
+  a backslash are refused with `file.invalid_name`; stored files are numbered, so a name never becomes a path.
+- The parser refuses to start when `BOMAGENT_*` database, password, key, secret, token, clamd or gateway
+  variables are present (names only are printed). Stale jobs (older than 1 h) are removed by the parser.
+- Tests: `tests/test_parser_spool.py` (no database), `tests/test_ingest_spool.py` (PostgreSQL, `integration`).
