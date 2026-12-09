@@ -10,6 +10,8 @@
 #     metrics_path: /metrics
 #     authorization: { credentials_file: /etc/prometheus/bomagent-metrics-token }
 #     static_configs: [{ targets: ["app:8080"] }]
+# With BOMAGENT_ROLE=web / worker (split deployment) list every web AND worker instance as a
+# target: run and LLM metrics come from the workers, queue depth from the leading web process.
 groups:
   - name: bomagent
     rules:

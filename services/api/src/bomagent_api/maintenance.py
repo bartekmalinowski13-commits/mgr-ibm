@@ -245,7 +245,11 @@ async def expire_rate_windows(
     return int(result.rowcount or 0)
 
 
-async def publish_queue_depth(platform_engine: AsyncEngine, queues: Mapping[str, Queue]) -> None:
+async def publish_queue_depth(
+    platform_engine: AsyncEngine,
+    queues: Mapping[str, Queue],
+    ttl_s: float = metrics.QUEUE_DEPTH_TTL_S,
+) -> None:
     """Queue depth for ``/metrics`` (platform role, leader only, no tenant label). Best effort:
     a failing read must not stop the sweep. Known queues with no rows report zero, so a
     drained queue does not keep its last non-zero value."""
@@ -254,10 +258,13 @@ async def publish_queue_depth(platform_engine: AsyncEngine, queues: Mapping[str,
             depths = {d.queue: d for d in await read_queue_depth(conn)}
     except Exception as exc:
         log.warning("queue_depth_unavailable", error=type(exc).__name__)
+        metrics.clear_queue_depth()  # never keep exporting a number that may be stale
         return
     for name in sorted(set(depths) | set(queues)):
         depth = depths.get(name)
-        metrics.set_queue_depth(name, depth.ready if depth else 0, depth.dead if depth else 0)
+        metrics.set_queue_depth(
+            name, depth.ready if depth else 0, depth.dead if depth else 0, ttl_s=ttl_s
+        )
 
 
 async def sweep(
@@ -268,6 +275,7 @@ async def sweep(
     run_timeout_s: float,
     outbox_grace_s: float = OUTBOX_GRACE_S,
     anchor_sink: AnchorSink | None = None,
+    interval_s: float = 30.0,
 ) -> dict[str, int]:
     """One maintenance pass, only while this process holds the leader lock. Returns the
     totals (all zero when another replica holds the lock and this sweep was skipped)."""
@@ -282,6 +290,7 @@ async def sweep(
         ).scalar_one()
         if not got:
             log.debug("maintenance_sweep_skipped_not_leader")
+            metrics.clear_queue_depth()  # only the leader exports the (platform-wide) depth
             return _empty_totals()
         try:
             return await _sweep(
@@ -291,6 +300,7 @@ async def sweep(
                 run_timeout_s=run_timeout_s,
                 outbox_grace_s=outbox_grace_s,
                 anchor_sink=anchor_sink,
+                interval_s=interval_s,
             )
         finally:
             try:
@@ -325,11 +335,12 @@ async def _sweep(
     run_timeout_s: float,
     outbox_grace_s: float,
     anchor_sink: AnchorSink | None,
+    interval_s: float,
 ) -> dict[str, int]:
     async with platform_transaction(platform_engine) as conn:
         tenants = (await conn.execute(text("SELECT id FROM tenancy.tenants"))).scalars().all()
     totals = _empty_totals()
-    await publish_queue_depth(platform_engine, queues)
+    await publish_queue_depth(platform_engine, queues, 3 * interval_s)
     totals["stale_documents"] = await fail_stale_global_documents(platform_engine)
     now = datetime.now(UTC)
     today = now.date()
@@ -401,6 +412,7 @@ def lifespan(  # type: ignore[no-untyped-def]
                         app.state.queues,
                         run_timeout_s=run_timeout_s,
                         anchor_sink=anchor_sink,
+                        interval_s=interval_s,
                     )
                 except Exception:
                     log.exception("maintenance_sweep_failed")

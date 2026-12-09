@@ -98,3 +98,33 @@ def test_label_values_are_escaped_and_names_sanitised():
     assert PrometheusReader.escape_label('a"b\\c\nd') == 'a\\"b\\\\c\\nd'
     assert PrometheusReader.sanitise_name("http.server.duration") == "http_server_duration"
     assert PrometheusReader.sanitise_name("9lives") == "_9lives"
+
+
+def test_queue_depth_expires_and_can_be_cleared(monkeypatch: pytest.MonkeyPatch):
+    clock = [1000.0]
+    monkeypatch.setattr(metrics, "_now", lambda: clock[0])
+    metrics.clear_queue_depth()
+    metrics.set_queue_depth("runs", ready=4, dead=1, ttl_s=90)
+    assert 'bomagent_queue_messages{queue="runs",state="ready"} 4' in prometheus_reader().render()
+    clock[0] += 91  # nobody refreshed it: the series disappears instead of freezing
+    assert "bomagent_queue_messages" not in prometheus_reader().render()
+    metrics.set_queue_depth("runs", ready=4, dead=1, ttl_s=90)
+    metrics.clear_queue_depth()
+    assert "bomagent_queue_messages" not in prometheus_reader().render()
+
+
+def test_only_bomagent_families_are_exported():
+    from opentelemetry import metrics as otel
+
+    otel.get_meter("third.party").create_counter("db.client.pool_hits").add(1, {"pool": "x"})
+    otel.get_meter("third.party").create_counter("bomagent_but_foreign").add(1)
+    metrics.record_run("completed", "A", duration_s=1.0)
+    text = prometheus_reader().render()
+    assert "db_client_pool_hits" not in text
+    assert "pool" not in text
+    assert "bomagent_runs_total" in text
+
+
+def test_label_names_starting_with_a_digit_are_prefixed():
+    reader = PrometheusReader()
+    assert reader._labels({"1st": "a", "ok": "b"}) == (("_1st", "a"), ("ok", "b"))

@@ -188,3 +188,9 @@ Other organisation ids answer 404. Tests: `services/api/tests/test_org_export.py
 ## Prometheus `/metrics` (T-33)
 
 Off by default (`404`). `BOMAGENT_METRICS_ENABLED=true` serves the Prometheus text format outside tenant authentication; `BOMAGENT_METRICS_TOKEN` (or `BOMAGENT_METRICS_TOKEN_FILE`) requires `Authorization: Bearer <token>` (constant-time compare, `401` otherwise). Responses are `Cache-Control: no-store`, set no cookie, carry no tenant label and are not part of the OpenAPI document. In `prod` the all-in-one posture line counts "enabled without token" as weak. Example alert rules: `deploy/onprem/prometheus/alerts.yaml`.
+
+Split deployments (`BOMAGENT_ROLE=web` and `worker`): run and LLM metrics are recorded in the
+worker process, the queue depth in the web process that holds the maintenance lock. Both roles
+serve `/metrics`; every web and worker instance must be a scrape target of job `bomagent`, or the
+run-failure and LLM-latency alerts see only part of the picture. The all-in-one process (`all`)
+needs one target.

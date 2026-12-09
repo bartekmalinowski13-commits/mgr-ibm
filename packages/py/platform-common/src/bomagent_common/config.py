@@ -157,6 +157,20 @@ class ServiceSettings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _metrics_token_not_empty(self) -> Self:
+        # an empty secret must never mean "no authentication": fail closed at load
+        if (
+            self.metrics_enabled
+            and self.metrics_token is not None
+            and not self.metrics_token.strip()
+        ):
+            raise ValueError(
+                "BOMAGENT_METRICS_TOKEN (or BOMAGENT_METRICS_TOKEN_FILE) is empty; set a token"
+                " or leave it unset to serve /metrics without one"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _compose_database_url(self) -> Self:
         if self.database_url is None and self.database_host and self.database_password:
             self.database_url = postgres_url(

@@ -26,6 +26,9 @@ from opentelemetry.sdk.metrics.export import (
 
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 #: attribute keys never exported (tenant identity)
+#: only the platform's own families are exported: third-party instrumentation (SQL pools, HTTP
+#: clients) carries infrastructure detail and unbounded names
+EXPORTED_PREFIX = "bomagent_"
 DROPPED_LABELS = frozenset({"tenant", "tenant.id", "tenant_id"})
 
 _INVALID = re.compile(r"[^a-zA-Z0-9_:]")
@@ -87,6 +90,8 @@ class PrometheusReader(MetricReader):
             return self._last
 
     def _add(self, families: dict[str, dict[str, Any]], metric: Any) -> None:
+        if not str(metric.name).startswith(EXPORTED_PREFIX):
+            return
         data: Any = metric.data
         base = self.sanitise_name(metric.name)
         if isinstance(data, Histogram):
@@ -136,11 +141,16 @@ class PrometheusReader(MetricReader):
 
     def _labels(self, attributes: Mapping[str, Any] | None) -> Labels:
         items = {
-            _INVALID_LABEL.sub("_", str(k)): str(v)
+            _label_name(str(k)): str(v)
             for k, v in (attributes or {}).items()
             if str(k) not in DROPPED_LABELS
         }
         return tuple(sorted(items.items()))
+
+
+def _label_name(key: str) -> str:
+    cleaned = _INVALID_LABEL.sub("_", key)
+    return f"_{cleaned}" if cleaned[:1].isdigit() else cleaned
 
 
 def _escape_help(text: str) -> str:

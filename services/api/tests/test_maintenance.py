@@ -516,3 +516,41 @@ async def test_sweep_publishes_the_queue_depth_gauge(app_engine, platform_engine
     # a known queue without rows reports zero rather than being absent
     assert 'bomagent_queue_messages{queue="never-used-queue",state="ready"} 0' in text
     assert 'bomagent_queue_messages{queue="never-used-queue",state="dead"} 0' in text
+
+
+async def test_queue_gauge_is_cleared_without_leadership_and_on_a_failed_read(
+    app_engine, platform_engine, monkeypatch
+):
+    from bomagent_common import metrics
+    from bomagent_common.config import ServiceSettings
+    from bomagent_common.telemetry import configure_telemetry, prometheus_reader
+
+    configure_telemetry(ServiceSettings(service_name="test", environment="test"))
+    queues = {"gauge-queue": InMemoryQueue()}
+
+    def present() -> bool:
+        return "bomagent_queue_messages" in prometheus_reader().render()
+
+    # leader: fresh values are present
+    await sweep(app_engine, platform_engine, queues, run_timeout_s=3600, interval_s=30)
+    assert present()
+    # lost leadership (another session holds the lock): this process exports nothing
+    async with platform_engine.connect() as leader:
+        await leader.execute(text("SELECT pg_advisory_lock(:k)"), {"k": MAINTENANCE_LOCK_KEY})
+        try:
+            await sweep(app_engine, platform_engine, queues, run_timeout_s=3600, interval_s=30)
+            assert not present()
+        finally:
+            await leader.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": MAINTENANCE_LOCK_KEY})
+            await leader.rollback()
+    # a failed read clears values that were fresh a moment ago
+    await maintenance.publish_queue_depth(platform_engine, queues)
+    assert present()
+
+    async def broken(_conn):
+        raise ConnectionError("db down")
+
+    monkeypatch.setattr(maintenance, "read_queue_depth", broken)
+    await maintenance.publish_queue_depth(platform_engine, queues)
+    assert not present()
+    metrics.clear_queue_depth()

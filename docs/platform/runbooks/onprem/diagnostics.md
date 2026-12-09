@@ -35,3 +35,13 @@ The bundle zip lists the four files and no `<redacted>` where you expect a mode 
 Verified by: `packages/py/cli/tests/test_ops_bundle.py` (bundle content, redaction, no leak of the connection string, no tenant
 data) and `packages/py/cli/tests/test_ops.py` (air-gap classification and exit code). Running them against a live install:
 not yet verified.
+
+## Prometheus metrics (optional)
+
+Set `BOMAGENT_METRICS_ENABLED=true` and, unless the network is private, `BOMAGENT_METRICS_TOKEN_FILE`
+(an empty token is refused at startup). Scrape `/metrics` with the bearer token; example alert rules
+are in `deploy/onprem/prometheus/alerts.yaml`. In a split deployment (`BOMAGENT_ROLE=web` and
+`worker`) scrape every web and worker instance as job `bomagent`: run and LLM metrics come from the
+workers, queue depth from the web process holding the maintenance lock. Queue depth series vanish
+when no process has refreshed them for three sweep intervals (the `BomagentScrapeAbsent` alert and
+the maintenance logs then tell why).

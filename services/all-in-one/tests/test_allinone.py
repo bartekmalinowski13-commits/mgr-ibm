@@ -605,3 +605,19 @@ async def test_metrics_endpoint_is_inherited_and_not_swallowed_by_the_spa(
     else:
         assert resp.status_code == 404
         assert "<title>" not in resp.text  # the SPA fallback must not answer for it
+
+
+@pytest.mark.integration
+async def test_worker_role_serves_metrics_too(app_engine, platform_engine):
+    """Run and LLM metrics are recorded in the worker process: it must be a scrape target."""
+    app = create_app(
+        _settings(role="worker", queue_wait_seconds=1, metrics_enabled=True, metrics_token="tok"),
+        engine=app_engine,
+        platform_engine=platform_engine,
+        store=InMemoryObjectStore(),
+    )
+    async with running(app) as client:
+        assert (await client.get("/metrics")).status_code == 401
+        ok = await client.get("/metrics", headers={"Authorization": "Bearer tok"})
+    assert ok.status_code == 200
+    assert ok.headers["content-type"].startswith("text/plain; version=0.0.4")

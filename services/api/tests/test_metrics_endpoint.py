@@ -62,3 +62,25 @@ def test_metrics_token_can_come_from_a_file(tmp_path: Path, monkeypatch: pytest.
 def test_metrics_is_not_in_the_openapi_document():
     with _client(metrics_enabled=True) as client:
         assert "/metrics" not in client.get("/openapi.json").json()["paths"]
+
+
+@pytest.mark.parametrize("empty", ["", "  \n"])
+def test_an_empty_token_fails_closed_at_settings_load(empty: str, tmp_path: Path):
+    with pytest.raises(ValueError, match="BOMAGENT_METRICS_TOKEN"):
+        Settings(environment="test", auth_mode="local", metrics_enabled=True, metrics_token=empty)
+    with pytest.raises(ValueError, match="BOMAGENT_METRICS_TOKEN"):
+        create_app(
+            Settings(
+                environment="test", auth_mode="local", metrics_enabled=True, metrics_token=empty
+            )
+        )
+    # disabled: nothing is served, so an empty value is harmless
+    Settings(environment="test", auth_mode="local", metrics_token=empty)
+
+
+def test_an_empty_token_file_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    f = tmp_path / "token"
+    f.write_text("\n")
+    monkeypatch.setenv("BOMAGENT_METRICS_TOKEN_FILE", str(f))
+    with pytest.raises(ValueError, match="BOMAGENT_METRICS_TOKEN"):
+        Settings(environment="test", auth_mode="local", metrics_enabled=True)

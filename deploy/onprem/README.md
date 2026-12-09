@@ -169,3 +169,9 @@ config` and a start were not run when it was written.
 `/metrics` on the API. It is off in this bundle. `prometheus/alerts.yaml` holds example alert rules
 (queue backlog, dead letters, run failure ratio, LLM p95 latency, scrape absent); check them with
 `promtool check rules`.
+
+Split deployments (`BOMAGENT_ROLE=web` and `worker`): run and LLM metrics are recorded in the
+worker process, the queue depth in the web process that holds the maintenance lock. Both roles
+serve `/metrics`; every web and worker instance must be a scrape target of job `bomagent`, or the
+run-failure and LLM-latency alerts see only part of the picture. The all-in-one process (`all`)
+needs one target.
