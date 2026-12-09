@@ -28,6 +28,8 @@ event `project.file_malware_detected` records the file names and signatures, and
 - ClamAV: set `BOMAGENT_MALWARE_SCAN_CLAMD_ADDR` to `tcp://host[:3310]` or
   `unix:///path/to/clamd.sock` (optional `BOMAGENT_MALWARE_SCAN_TIMEOUT_S`, default 30).
   Unset = off. Running clamd is a deployment concern; this repository does not ship it.
+- `BOMAGENT_MALWARE_SCAN_REQUIRED=true` (default `false`): the worker (and the all-in-one `worker`/`all` roles) refuse to
+  start unless `BOMAGENT_MALWARE_SCAN_CLAMD_ADDR` is set, so the EICAR-only fallback cannot stand in on-prem.
 - Fail closed: if clamd is unreachable, times out or errors, nothing is parsed and the
   queue message is retried / dead-lettered (the API's maintenance sweep then fails the files
   with `ingest.timeout`). A file clamd can never scan (`size limit exceeded`, i.e. larger

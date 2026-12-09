@@ -17,7 +17,7 @@ Runbooks for your IT (install, upgrade, backup and restore, TLS and secrets, dia
 | `worker` | ingest, agent and KB consumers (parses design files) | backend, db (internal) | no |
 | `postgres` | PostgreSQL 16 + pgvector | db (internal) | no |
 | `migrate` | creates roles/database, runs migrations, then exits | db | no |
-| `clamav` (profile `clamd`) | malware scan of uploads | edge, backend | no |
+| `clamav` | malware scan of uploads | edge, backend | no |
 | `ollama` / `vllm` (profiles) | local models (CPU / NVIDIA GPU) | backend (internal) | no |
 | `keycloak` (profile `keycloak`) | optional identity provider (evaluation) | backend | no |
 
@@ -80,9 +80,11 @@ for the secret and was not run while this bundle was written: treat it as unveri
 
 ## Optional services
 
-- Malware scan: `COMPOSE_PROFILES=clamd` and `BOMAGENT_MALWARE_SCAN_CLAMD_ADDR=tcp://clamav:3310`.
-  Without ClamAV only the EICAR test signature is blocked. Signature updates need internet; in an
-  air gap run a private mirror and set `DatabaseMirror` in the freshclam config of the container.
+- Malware scan: `clamav` is part of the default stack and `BOMAGENT_MALWARE_SCAN_REQUIRED=true`
+  (`web` and `worker` wait for it to be healthy; the worker refuses to start without
+  `BOMAGENT_MALWARE_SCAN_CLAMD_ADDR`, default `tcp://clamav:3310`). While clamd is down uploads
+  wait and are never treated as clean. Signature updates need internet; in an air gap copy the
+  `.cvd` files in or use a private mirror: `docs/platform/runbooks/onprem/airgap.md`.
 - Local models: `COMPOSE_PROFILES=ollama` (Ollama) with `BOMAGENT_LLM_GATEWAY_URL=http://ollama:11434`.
   The platform only uses models enabled in `catalog-override.yaml` (mounted read-only into `web`
   and `worker`, `BOMAGENT_CATALOG_OVERRIDE`): hosted entries are switched off there, as the
