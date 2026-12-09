@@ -36,7 +36,7 @@ from bomagent_api.services import revisions
 from bomagent_api.services.outbox import deliver_now
 from bomagent_api.services.projects import get_project
 from bomagent_bom.diff import diff_versions
-from bomagent_bom.export import to_csv, to_xlsx
+from bomagent_bom.export import ExportAbout, to_csv, to_xlsx
 from bomagent_bom.model import BomVersion, Provenance, ProvenanceKind, Requirements
 from bomagent_common.audit import AuditEvent, emit_audit
 from bomagent_common.db import tenant_transaction
@@ -465,9 +465,15 @@ async def evaluate_bom(engine: AsyncEngine, run_id: uuid.UUID, raw_reference: by
 
 
 async def export_bom(
-    engine: AsyncEngine, run_id: uuid.UUID, fmt: Literal["csv", "xlsx"], *, demo: bool
+    engine: AsyncEngine,
+    run_id: uuid.UUID,
+    fmt: Literal["csv", "xlsx"],
+    *,
+    demo: bool,
+    columns: tuple[str, ...] | None = None,
 ) -> ExportedBom:
-    """Render the latest BOM as CSV or XLSX (carrying the run's KB snapshot id) and audit it."""
+    """Render the latest BOM as CSV or XLSX (carrying the run's KB snapshot id) and audit it.
+    ``columns`` (validated export column ids) selects and orders the columns."""
     async with tenant_transaction(engine) as conn:
         _, version, bom = await latest_bom(conn, run_id)
         run = await get_run(conn, run_id)
@@ -481,6 +487,8 @@ async def export_bom(
         }
         if fmt == "xlsx":
             after["format"] = "xlsx"
+        if columns is not None:
+            after["columns"] = list(columns)
         await emit_audit(
             conn,
             AuditEvent(
@@ -491,9 +499,20 @@ async def export_bom(
             ),
         )
     content: str | bytes = (
-        to_xlsx(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision)
+        to_xlsx(
+            bom,
+            demo=demo,
+            kb_snapshot_id=snapshot,
+            revision=revision,
+            columns=columns,
+            about=ExportAbout(
+                run_id=str(run_id),
+                kb_snapshot_id=snapshot,
+                design_revision=str(run["revision_id"]) if run["revision_id"] else None,
+            ),
+        )
         if fmt == "xlsx"
-        else to_csv(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision)
+        else to_csv(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision, columns=columns)
     )
     return ExportedBom(version=version, kb_snapshot_id=snapshot, content=content)
 

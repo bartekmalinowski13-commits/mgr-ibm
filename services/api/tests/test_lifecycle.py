@@ -275,3 +275,63 @@ async def test_bom_versions_diff_and_xlsx(env) -> None:
     with zipfile.ZipFile(io.BytesIO(xlsx.content)) as zf:
         assert b"NEW" in zf.read("xl/worksheets/sheet1.xml")
     assert "bom.exported" in await env.actions(h)
+
+
+async def test_export_columns_select_order_and_reject_unknown(env) -> None:
+    s = uniq()
+    h = await env.org(f"o-{s}", f"cols-{s}")
+    pid, _ = await env.project_with_file(h)
+    run = await env.run(h, pid)
+    await env.add_versions(h, run["id"])
+    url = f"/v1/runs/{run['id']}/bom.csv"
+    default = await env.c.get(url, headers=h)
+    picked = await env.c.get(url, headers=h, params={"columns": "mpn,line"})
+    assert picked.status_code == 200
+    assert picked.text.splitlines()[0] == "MPN,Line"
+    assert picked.text.splitlines()[1] == "NEW,1"
+    assert default.text.splitlines()[0].startswith("Line,Qty,RefDes")
+    bad = await env.c.get(url, headers=h, params={"columns": "mpn,bogus"})
+    assert bad.status_code == 422
+    assert bad.headers["content-type"].startswith("application/problem+json")
+    assert "bogus" in bad.json()["detail"]
+    assert "refdes" in bad.json()["detail"]  # lists the valid ids
+    bad_x = await env.c.get(
+        f"/v1/runs/{run['id']}/bom.xlsx", headers=h, params={"columns": "bogus"}
+    )
+    assert bad_x.status_code == 422
+
+
+async def test_xlsx_export_has_an_about_sheet(env) -> None:
+    s = uniq()
+    h = await env.org(f"o-{s}", f"about-{s}")
+    pid, _ = await env.project_with_file(h)
+    run = await env.run(h, pid)
+    await env.add_versions(h, run["id"])
+    xlsx = await env.c.get(f"/v1/runs/{run['id']}/bom.xlsx", headers=h, params={"columns": "mpn"})
+    assert xlsx.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(xlsx.content)) as zf:
+        assert b'name="About"' in zf.read("xl/workbook.xml")
+        about = zf.read("xl/worksheets/sheet2.xml").decode()
+        bom_sheet = zf.read("xl/worksheets/sheet1.xml").decode()
+    assert "Generated with AI assistance" in about
+    assert run["id"] in about
+    assert "<t>MPN</t>" in bom_sheet
+    assert "<t>Line</t>" not in bom_sheet
+
+
+async def test_export_columns_reject_duplicates_and_bound_the_detail(env) -> None:
+    s = uniq()
+    h = await env.org(f"o-{s}", f"dup-{s}")
+    pid, _ = await env.project_with_file(h)
+    run = await env.run(h, pid)
+    await env.add_versions(h, run["id"])
+    url = f"/v1/runs/{run['id']}/bom.csv"
+    dup = await env.c.get(url, headers=h, params={"columns": "line,mpn,line"})
+    assert dup.status_code == 422
+    assert "duplicate" in dup.json()["detail"]
+    assert "line" in dup.json()["detail"]
+    many = ",".join("z" * 200 + str(i) for i in range(30))
+    big = await env.c.get(url, headers=h, params={"columns": many})
+    assert big.status_code == 422
+    assert "and 20 more" in big.json()["detail"]
+    assert len(big.json()["detail"]) < 800
