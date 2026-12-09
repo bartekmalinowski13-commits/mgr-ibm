@@ -399,6 +399,16 @@
       "parser": "Plik projektu",
       "user": "Użytkownik"
     },
+    "shortcuts": {
+      "title": "Skróty klawiszowe",
+      "button": "Skróty",
+      "dismiss": "Zamknij",
+      "next": "Następna linia",
+      "previous": "Poprzednia linia",
+      "open": "Otwórz linię w panelu",
+      "close": "Zamknij panel",
+      "help": "Pokaż tę pomoc"
+    },
     "dnp": "Nie montować",
     "empty": "To zestawienie nie ma pozycji.",
     "noMatches": "Żadna linia nie pasuje do filtrów.",

@@ -387,6 +387,16 @@
       "parser": "Design file",
       "user": "Person"
     },
+    "shortcuts": {
+      "title": "Keyboard shortcuts",
+      "button": "Shortcuts",
+      "dismiss": "Close",
+      "next": "Next line",
+      "previous": "Previous line",
+      "open": "Open the line in the panel",
+      "close": "Close the panel",
+      "help": "Show this help"
+    },
     "dnp": "Do not place",
     "empty": "This BOM has no lines.",
     "noMatches": "No line matches the filters.",

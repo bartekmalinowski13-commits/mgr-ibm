@@ -80,4 +80,97 @@ describe("BomTable", () => {
       3,
     );
   });
+
+  describe("keyboard navigation", () => {
+    const five = {
+      items: [1, 2, 3, 4, 5].map((n) => mk(n, `v${n}`)),
+      findings: [],
+    } as never;
+    const selectedLines = () =>
+      dataRows()
+        .filter((r) => r.getAttribute("aria-selected") === "true")
+        .map((r) => r.getAttribute("data-line"));
+    const press = (key: string, init: Partial<KeyboardEventInit> = {}) =>
+      fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
+
+    it("j three times selects the fourth line", async () => {
+      await i18n.changeLanguage("en");
+      render(<BomTable bom={five} onSelect={() => undefined} />);
+      dataRows()[0]?.focus();
+      press("j");
+      press("j");
+      press("j");
+      expect(selectedLines()).toEqual(["4"]);
+      expect(document.activeElement?.getAttribute("data-line")).toBe("4");
+    });
+
+    it("ArrowDown and ArrowUp move the selection like j and k", async () => {
+      await i18n.changeLanguage("en");
+      render(<BomTable bom={five} onSelect={() => undefined} />);
+      dataRows()[0]?.focus();
+      press("ArrowDown");
+      press("ArrowDown");
+      expect(selectedLines()).toEqual(["3"]);
+      press("ArrowUp");
+      expect(selectedLines()).toEqual(["2"]);
+    });
+
+    it("k does not go above the first line, j does not pass the last", async () => {
+      await i18n.changeLanguage("en");
+      render(<BomTable bom={five} onSelect={() => undefined} />);
+      dataRows()[0]?.focus();
+      press("k");
+      press("k");
+      expect(selectedLines()).toEqual(["1"]);
+      for (let i = 0; i < 9; i++) press("j");
+      expect(selectedLines()).toEqual(["5"]);
+    });
+
+    it("Enter opens the panel for the selected line", async () => {
+      await i18n.changeLanguage("en");
+      const onSelect = vi.fn();
+      render(<BomTable bom={five} onSelect={onSelect} />);
+      dataRows()[0]?.focus();
+      press("j");
+      press("Enter");
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onSelect).toHaveBeenCalledWith(2);
+    });
+
+    it("keys are ignored while typing in an input", async () => {
+      await i18n.changeLanguage("en");
+      const onSelect = vi.fn();
+      render(<BomTable bom={five} onSelect={onSelect} />);
+      dataRows()[0]?.focus();
+      const box = screen.getByRole("searchbox");
+      box.focus();
+      fireEvent.keyDown(box, { key: "j" });
+      fireEvent.keyDown(box, { key: "Enter" });
+      fireEvent.keyDown(box, { key: "?" });
+      expect(selectedLines()).toEqual([]);
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("ignores keys pressed with Ctrl, Meta or Alt", async () => {
+      await i18n.changeLanguage("en");
+      render(<BomTable bom={five} onSelect={() => undefined} />);
+      dataRows()[0]?.focus();
+      press("j", { ctrlKey: true });
+      press("j", { metaKey: true });
+      press("j", { altKey: true });
+      expect(selectedLines()).toEqual([]);
+    });
+
+    it("? opens an accessible shortcuts help and Escape closes it", async () => {
+      await i18n.changeLanguage("en");
+      render(<BomTable bom={five} onSelect={() => undefined} />);
+      dataRows()[0]?.focus();
+      press("?");
+      const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+      expect(within(dialog).getByText(/next line/i)).not.toBeNull();
+      press("Escape");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
 });
