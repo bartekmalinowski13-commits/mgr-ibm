@@ -47,4 +47,4 @@ lane C = independent tasks.
   restart the task). Next: read the reviews, fix Important findings, gate, merge T-09 and T-03; then T-04b (lane B),
   T-05 (lane A), and the remaining tasks per `03_TASKS.md`.
 - 02:21 usage limit reset; resumed. Disk down to ~530 MB free (macOS update snapshot); `uv cache prune` run. T-03 merged 02:26; T-18 in review; T-04b dispatched.
-- 02:45 T-09 and T-18 merged; T-04b and T-05 in review; T-11 dispatched.
+- 02:33 T-09 and T-18 merged; T-04b and T-05 in review; T-11 dispatched.
