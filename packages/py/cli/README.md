@@ -1,26 +1,42 @@
-Local operator helpers (`bomagent-ops`): `env` (BOMAGENT_* settings, secrets hidden) and
-`queries [NAME]` (read-only SQL for stuck outbox rows and dead-lettered queue messages, to run
-inside one tenant's context) touch no database. Requeue/purge are not provided yet: they must
-run under RLS with an audit event.
+# bomagent-cli (`bomagent`)
+
+```bash
+uv run bomagent parse evals/fixtures/kicad/ecg-frontend --summary
+uv run bomagent bom evals/fixtures/kicad/ecg-frontend --format json --out /tmp/bom.json
+uv run bomagent eval /tmp/bom.json evals/fixtures/kicad/ecg-frontend/reference_bom.csv
+```
+`bom` is the deterministic pipeline (parser + grouping + rules, no LLM). `run --variant A|B`
+(agents, M3) and `experiment run` (M8) are added in later milestones.
+
+## `bomagent-ops` (OPS-03, read-only)
+Local operator helpers, no cloud or database access: `bomagent-ops env` (BOMAGENT_* settings,
+secrets hidden) and `bomagent-ops queries [NAME]` (read-only SQL for stuck outbox rows and
+dead-lettered queue messages, to run inside one tenant's context). Requeue/purge are not
+provided yet: they must run under RLS with an audit event.
 
 ### Support bundle (`bomagent-ops bundle --out support.zip [--url https://host] [--force]`)
 A zip for a support ticket, safe to hand over: `versions.json` (Python, platform, package
-versions), `settings.json` (every `BOMAGENT_*` variable name; values redacted unless clearly
-harmless: names with PASSWORD/KEY/SECRET/TOKEN/USERNAME/EMAIL/SENDER/TENANT... are always
-hidden, URLs keep scheme/host/path but lose userinfo and query, free text is hidden, `*_FILE`
-keeps its path, never the content), `database.json` (alembic head in code vs the database, PostgreSQL and
+versions), `settings.json`, `database.json` (alembic head in code vs the database, PostgreSQL and
 pgvector versions, per queue: message count, dead count, oldest age; counts only, read-only
-transaction with `BOMAGENT_PLATFORM_DATABASE_URL`/parts) and `readyz.json` (with `--url`).
-Failures report only the exception type, never a message that could carry a connection string.
-The platform role cannot read `public.alembic_version`, so `alembic_current` is `unreadable`
-unless that URL names a role that may (e.g. the migrator).
+transaction with `BOMAGENT_PLATFORM_DATABASE_URL`/parts) and `readyz.json` (with `--url`; only
+booleans, numbers and status words survive). `settings.json` is deny-by-default: every
+`BOMAGENT_*` name is listed, but the value is shown only for an explicit allowlist of non-secret
+settings (modes, switches, ports, regions, ...) and for URLs, reduced to `scheme://host[:port]`
+(no userinfo, path or query); everything else, every unknown variable included, is
+`<redacted>`. `*_FILE` variables keep their path, never the content. Failures report only the
+exception type. The platform role cannot read `public.alembic_version`, so `alembic_current` is
+`unreadable` unless that URL names a role that may (e.g. the migrator).
 
 ### Air-gap check (`bomagent-ops airgap-check [--strict]`)
-Table of every configured outbound destination (LLM gateway, OTLP, S3 and AWS endpoints, OIDC
-issuer/JWKS/userinfo, Supabase, SMTP host, clamd address, audit-anchor endpoint) as `private`,
-`public` or `unset`, classified by `bomagent_llm.eu_guard.is_private_endpoint` with
-`BOMAGENT_EGRESS_ALLOWED_HOSTS` as the extra allowlist. `--strict` exits 1 when any is
-`public`. Credentials in URLs are never printed.
+Table (`name destination status`) of every outbound destination, classified `private`, `public`
+or `unset` by `bomagent_llm.eu_guard.is_private_endpoint`, with `BOMAGENT_EGRESS_ALLOWED_HOSTS`
+as the extra allowlist: LLM gateway, OTLP, OIDC issuer/JWKS/userinfo, Supabase, SMTP host, clamd
+(`BOMAGENT_MALWARE_SCAN_CLAMD_ADDR`), the SQS queue URLs (`BOMAGENT_INGEST_QUEUE_URL`,
+`RUNS_QUEUE_URL`, `KB_QUEUE_URL`, `BOMAGENT_QUEUE_URL`). Implicit AWS defaults are `public`
+with destination `AWS default`: `BOMAGENT_QUEUE_BACKEND` sqs (the API default; unset counts as
+sqs), S3 without an endpoint and without `BOMAGENT_OBJECT_STORE_DIR`, an audit-anchor bucket
+without an endpoint; `BOMAGENT_AWS_ENDPOINT_URL` (private) overrides them. `--strict` exits 1
+when any row is `public`. Only `scheme://host[:port]` is printed, never credentials or paths.
 
 Testing: `uv run pytest packages/py/cli`.
 

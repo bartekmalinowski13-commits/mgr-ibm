@@ -86,10 +86,36 @@ def test_bundle_redacts_secrets(tmp_path, monkeypatch):
     assert settings["BOMAGENT_DATABASE_PASSWORD"] == "<redacted>"
     assert settings["BOMAGENT_UNKNOWN_FREE_TEXT"] == "<redacted>"
     # the host stays for diagnostics, the userinfo does not
-    assert settings["BOMAGENT_DATABASE_URL"] == "postgresql://<redacted>@db.internal:5432/x"
+    assert settings["BOMAGENT_DATABASE_URL"] == "postgresql://db.internal:5432"
     assert "db.internal" in settings["BOMAGENT_PLATFORM_DATABASE_URL"]
     # a *_FILE variable keeps its path (a path is not a secret), never the content
     assert settings["BOMAGENT_DATABASE_PASSWORD_FILE"] == str(secret_file)
+
+
+def test_bundle_redacts_unknown_and_unlisted_settings(tmp_path, monkeypatch):
+    leaks = {
+        "BOMAGENT_SMTP_PASS": "hunter",
+        "BOMAGENT_ADMIN_PW": "abc",
+        "BOMAGENT_X_AUTH": "bearer",
+        "BOMAGENT_PEPPER": "verysecretletters",
+        "BOMAGENT_FOO": "plainword",
+        "BOMAGENT_LICENSE": "abcdefgh",
+        "BOMAGENT_FOO_NUMBER": "424242",
+    }
+    for name, value in leaks.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("BOMAGENT_LLM_GATEWAY_URL", "https://gw.example/v1/tok_abc123/x?k=1#frag")
+    monkeypatch.setenv("BOMAGENT_QUEUE_BACKEND", "postgres")
+    monkeypatch.setenv("BOMAGENT_DATABASE_PORT", "5432")
+    files = _bundle(tmp_path)
+    settings = json.loads(files["settings.json"])
+    for name, value in leaks.items():
+        assert settings[name] == "<redacted>", name
+        assert value not in files["settings.json"]
+    assert settings["BOMAGENT_LLM_GATEWAY_URL"] == "https://gw.example"
+    assert "tok_abc123" not in files["settings.json"]
+    assert settings["BOMAGENT_QUEUE_BACKEND"] == "postgres"  # allowlisted
+    assert settings["BOMAGENT_DATABASE_PORT"] == "5432"
 
 
 def test_bundle_failures_do_not_leak_the_connection_string(tmp_path, monkeypatch):
@@ -198,7 +224,15 @@ def _table(output: str) -> dict[str, str]:
     return rows
 
 
+@pytest.fixture
+def onprem_baseline(monkeypatch):
+    monkeypatch.setenv("BOMAGENT_QUEUE_BACKEND", "postgres")
+    monkeypatch.setenv("BOMAGENT_OBJECT_STORE_DIR", "/var/lib/bomagent")
+
+
+@pytest.mark.usefixtures("onprem_baseline")
 def test_airgap_check_classifies_endpoints(monkeypatch):
+    monkeypatch.delenv("BOMAGENT_OBJECT_STORE_DIR")  # it would take precedence over S3
     monkeypatch.setenv("BOMAGENT_LLM_GATEWAY_URL", "http://litellm:4000")
     monkeypatch.setenv("BOMAGENT_OTEL_EXPORTER_OTLP_ENDPOINT", "http://10.0.0.5:4318")
     monkeypatch.setenv("BOMAGENT_S3_ENDPOINT_URL", "https://s3.amazonaws.com")
@@ -225,13 +259,16 @@ def test_airgap_check_classifies_endpoints(monkeypatch):
     assert "abc.supabase.co" in result.output
 
 
+@pytest.mark.usefixtures("onprem_baseline")
 def test_airgap_check_does_not_print_credentials(monkeypatch):
+    monkeypatch.delenv("BOMAGENT_OBJECT_STORE_DIR")
     monkeypatch.setenv("BOMAGENT_S3_ENDPOINT_URL", f"https://key:{URL_SECRET}@s3.example.com")
     result = runner.invoke(app, ["airgap-check"])
     assert URL_SECRET not in result.output
     assert "s3.example.com" in result.output
 
 
+@pytest.mark.usefixtures("onprem_baseline")
 def test_airgap_check_strict_exit_code(monkeypatch):
     monkeypatch.setenv("BOMAGENT_LLM_GATEWAY_URL", "http://litellm:4000")
     assert runner.invoke(app, ["airgap-check", "--strict"]).exit_code == 0
@@ -242,3 +279,36 @@ def test_airgap_check_strict_exit_code(monkeypatch):
     assert result.exit_code == 1
     assert _table(result.output)["anchor"] == "public"
     assert runner.invoke(app, ["airgap-check"]).exit_code == 0
+
+
+def test_airgap_check_flags_implicit_aws_destinations(monkeypatch):
+    monkeypatch.delenv("BOMAGENT_QUEUE_BACKEND", raising=False)
+    result = runner.invoke(app, ["airgap-check", "--strict"])
+    rows = _table(result.output)
+    assert result.exit_code == 1
+    assert rows["queue-backend"] == "public"  # sqs by default, no private AWS endpoint
+    assert rows["s3"] == "public"  # no endpoint and no object store dir: AWS S3
+    assert "AWS default" in result.output
+
+
+@pytest.mark.usefixtures("onprem_baseline")
+def test_airgap_check_lists_sqs_queue_urls(monkeypatch):
+    monkeypatch.setenv("BOMAGENT_INGEST_QUEUE_URL", "https://sqs.eu-central-1.amazonaws.com/1/q")
+    monkeypatch.setenv("BOMAGENT_RUNS_QUEUE_URL", "http://elasticmq:9324/q")
+    monkeypatch.setenv("BOMAGENT_KB_QUEUE_URL", "http://elasticmq:9324/kb")
+    monkeypatch.setenv("BOMAGENT_QUEUE_URL", "http://elasticmq:9324/w")
+    rows = _table(runner.invoke(app, ["airgap-check"]).output)
+    assert rows["ingest-queue"] == "public"
+    assert rows["runs-queue"] == "private"
+    assert rows["kb-queue"] == "private"
+    assert rows["worker-queue"] == "private"
+
+
+@pytest.mark.usefixtures("onprem_baseline")
+def test_airgap_check_anchor_bucket_without_endpoint_is_aws(monkeypatch):
+    monkeypatch.setenv("BOMAGENT_AUDIT_ANCHOR_BUCKET", "anchors")
+    result = runner.invoke(app, ["airgap-check", "--strict"])
+    assert result.exit_code == 1
+    assert _table(result.output)["anchor"] == "public"
+    monkeypatch.setenv("BOMAGENT_AWS_ENDPOINT_URL", "http://minio:9000")
+    assert _table(runner.invoke(app, ["airgap-check"]).output)["anchor"] == "private"

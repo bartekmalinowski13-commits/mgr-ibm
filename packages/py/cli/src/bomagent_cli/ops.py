@@ -24,7 +24,7 @@ import zipfile
 from importlib import metadata
 from pathlib import Path
 from typing import Annotated, Any
-from urllib.parse import SplitResult, urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 import typer
 from sqlalchemy import Connection, create_engine, text
@@ -90,70 +90,119 @@ def queries(name: Annotated[str | None, typer.Argument()] = None) -> None:
 
 # ---------------------------------------------------------------- support bundle (ONP-11)
 
-#: Variable names whose value is never written to a bundle. Matching is by substring, so
-#: when in doubt a variable is hidden: a bundle goes to a third party.
+#: Deny by default: a setting's value appears in a bundle only when its name is listed here
+#: (non-secret by construction: modes, switches, numbers, regions, host/port, local paths) or
+#: when it is a URL, which is reduced to ``scheme://host[:port]``. Everything else, including
+#: every unknown or future variable, becomes ``<redacted>``; a bundle goes to a third party.
+_BUNDLE_PLAIN_SETTINGS = frozenset(
+    f"BOMAGENT_{name}"
+    for name in [
+        "ENVIRONMENT",
+        "SERVICE_NAME",
+        "ROLE",
+        "LOG_LEVEL",
+        "LOG_JSON",
+        "AUTH_MODE",
+        "QUEUE_BACKEND",
+        "QUEUE_NAME",
+        "QUEUE_POLL_INTERVAL_S",
+        "QUEUE_WAIT_SECONDS",
+        "EGRESS_POLICY",
+        "AUDIT_IP_MODE",
+        "START_WORKERS",
+        "USE_DOCLING",
+        "ALLOW_FAKE_LLM",
+        "DB_POOL_SIZE",
+        "DATABASE_HOST",
+        "DATABASE_PORT",
+        "DATABASE_NAME",
+        "AWS_REGION",
+        "S3_REGION",
+        "S3_FORCE_PATH_STYLE",
+        "OTEL_CONSOLE_EXPORTER",
+        "SMTP_HOST",
+        "SMTP_PORT",
+        "SMTP_IMPLICIT_TLS",
+        "OBJECT_STORE_DIR",
+        "AUDIT_ANCHOR_DIR",
+        "OIDC_ALGORITHMS",
+        "SSO_MAX_AUTH_AGE_S",
+        "RUN_TRACE_MAX_BYTES",
+        "DEAD_LETTER_RETENTION_S",
+    ]
+)
+#: names that stay hidden even when the value is a URL
 _BUNDLE_SECRET_MARKERS = (
     "PASSWORD",
     "PASSWD",
+    "PASS",
+    "PWD",
+    "PW",
     "KEY",
     "SECRET",
     "TOKEN",
     "CREDENTIAL",
+    "AUTH",
     "DSN",
     "SALT",
+    "PEPPER",
     "PRIVATE",
     "SIGNING",
+    "COOKIE",
+    "SESSION",
+    "BEARER",
+    "CERT",
     "USERNAME",
     "EMAIL",
     "SENDER",
     "TENANT",
 )
 REDACTED = "<redacted>"
-_NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
-_WORD = re.compile(r"^[A-Za-z][A-Za-z_-]{0,30}$")  # booleans, enums, log levels
-_HOSTNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
-_IDENTIFIER_PACKAGES = ("sqlalchemy", "alembic", "pydantic", "fastapi", "psycopg", "typer")
+_PLAIN_VALUE = re.compile(r"^[A-Za-z0-9._/:, -]{0,200}$")
+#: answers of /readyz that are status words, not data
+_READYZ_WORDS = frozenset(
+    {"ok", "ready", "up", "down", "fail", "failed", "error", "degraded", "unavailable", "none"}
+)
+_PACKAGES_OF_INTEREST = ("sqlalchemy", "alembic", "pydantic", "fastapi", "psycopg", "typer")
 _NETWORK_TIMEOUT_S = 5
 
 
-def _strip_url(value: str) -> str:
-    """Host, port and path of a URL; userinfo and query (may carry a password) are removed."""
+def _origin(value: str) -> str:
+    """``scheme://host[:port]`` of a URL: no userinfo, path, query or fragment."""
     try:
         parts = urlsplit(value)
-        host = parts.netloc.rpartition("@")[2]
-        has_userinfo = "@" in parts.netloc
+        host = parts.hostname or ""
+        port = parts.port
     except ValueError:
         return REDACTED
-    netloc = f"{REDACTED}@{host}" if has_userinfo else host
-    query = "<query redacted>" if parts.query else ""
-    return urlunsplit(SplitResult(parts.scheme, netloc, parts.path, "", "")) + (
-        f"?{query}" if query else ""
-    )
+    if not parts.scheme or not host:
+        return REDACTED
+    host = f"[{host}]" if ":" in host else host
+    return f"{parts.scheme}://{host}" + (f":{port}" if port else "")
 
 
 def scrub_value(name: str, value: str) -> str:
-    """The value of a setting as it may appear in a support bundle (allowlist mindset)."""
+    """The value of a setting as it may appear in a support bundle (deny by default)."""
     upper = name.upper()
     if upper.endswith("_FILE"):  # a path is not a secret; the content is never read
         return value
+    if upper in _BUNDLE_PLAIN_SETTINGS:
+        return value if _PLAIN_VALUE.match(value) else REDACTED
     if any(marker in upper for marker in _BUNDLE_SECRET_MARKERS):
         return REDACTED
     if "://" in value:
-        return _strip_url(value)
-    if _NUMBER.match(value) or _WORD.match(value):
-        return value
-    if upper.endswith(("_HOST", "_HOSTS")) and _HOSTNAME.match(value):
-        return value
+        return _origin(value)
     return REDACTED
 
 
 def _scrub_json(value: Any) -> Any:
+    """``/readyz`` body: booleans, numbers and status words survive, nothing else."""
     if isinstance(value, dict):
         return {str(k): _scrub_json(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_scrub_json(v) for v in value]
     if isinstance(value, str):
-        return scrub_value("", value)
+        return value if value.lower() in _READYZ_WORDS else REDACTED
     return value if isinstance(value, bool | int | float) or value is None else REDACTED
 
 
@@ -161,7 +210,7 @@ def _versions() -> dict[str, Any]:
     packages: dict[str, str] = {}
     for dist in metadata.distributions():
         name = dist.metadata["Name"] or ""
-        if name.lower().startswith("bomagent") or name.lower() in _IDENTIFIER_PACKAGES:
+        if name.lower().startswith("bomagent") or name.lower() in _PACKAGES_OF_INTEREST:
             packages[name.lower()] = dist.version
     return {
         "python": platform.python_version(),
@@ -300,16 +349,19 @@ def bundle(
 _DESTINATIONS: tuple[tuple[str, str, str], ...] = (
     ("llm-gateway", "BOMAGENT_LLM_GATEWAY_URL", ""),
     ("otlp", "BOMAGENT_OTEL_EXPORTER_OTLP_ENDPOINT", ""),
-    ("s3", "BOMAGENT_S3_ENDPOINT_URL", ""),
-    ("aws", "BOMAGENT_AWS_ENDPOINT_URL", ""),
     ("oidc-issuer", "BOMAGENT_OIDC_ISSUER", ""),
     ("oidc-jwks", "BOMAGENT_OIDC_JWKS_URL", ""),
     ("oidc-userinfo", "BOMAGENT_OIDC_USERINFO_URL", ""),
     ("supabase", "BOMAGENT_SUPABASE_URL", ""),
     ("smtp", "BOMAGENT_SMTP_HOST", "smtp://"),
+    # the real name, see bomagent_ingest.scanner.ENV_CLAMD_ADDR
     ("clamd", "BOMAGENT_MALWARE_SCAN_CLAMD_ADDR", "tcp://"),
-    ("anchor", "BOMAGENT_AUDIT_ANCHOR_ENDPOINT_URL", ""),
+    ("ingest-queue", "BOMAGENT_INGEST_QUEUE_URL", ""),
+    ("runs-queue", "BOMAGENT_RUNS_QUEUE_URL", ""),
+    ("kb-queue", "BOMAGENT_KB_QUEUE_URL", ""),
+    ("worker-queue", "BOMAGENT_QUEUE_URL", ""),
 )
+AWS_DEFAULT = "AWS default"
 
 
 def _env_value(var: str) -> str | None:
@@ -331,7 +383,41 @@ def classify_destination(value: str | None, scheme: str, allowed: list[str]) -> 
         value = scheme + value
     if value.startswith("unix:"):
         return "private", value
-    return ("private" if is_private_endpoint(value, allowed) else "public"), _strip_url(value)
+    return ("private" if is_private_endpoint(value, allowed) else "public"), _origin(value)
+
+
+def _aws_destinations(allowed: list[str]) -> list[tuple[str, str, str]]:
+    """Destinations that are AWS unless an endpoint says otherwise (boto's defaults)."""
+    aws_endpoint = _env_value("BOMAGENT_AWS_ENDPOINT_URL")
+    rows = [("aws-endpoint", *classify_destination(aws_endpoint, "", allowed))]
+
+    def implicit(label: str, endpoint: str | None) -> tuple[str, str, str]:
+        if endpoint is not None:
+            return (label, *classify_destination(endpoint, "", allowed))
+        if aws_endpoint is not None:  # boto falls back to the shared endpoint
+            return (label, *classify_destination(aws_endpoint, "", allowed))
+        return (label, "public", AWS_DEFAULT)
+
+    if (_env_value("BOMAGENT_QUEUE_BACKEND") or "sqs") == "postgres":
+        rows.append(("queue-backend", "private", "postgres"))
+    else:  # sqs (the API default) is AWS SQS
+        rows.append(implicit("queue-backend", None))
+    if os.environ.get("BOMAGENT_OBJECT_STORE_DIR"):
+        rows.append(("s3", "private", "filesystem"))
+    else:
+        rows.append(implicit("s3", _env_value("BOMAGENT_S3_ENDPOINT_URL")))
+    if _env_value("BOMAGENT_AUDIT_ANCHOR_BUCKET"):
+        rows.append(implicit("anchor", _env_value("BOMAGENT_AUDIT_ANCHOR_ENDPOINT_URL")))
+    else:
+        rows.append(
+            (
+                "anchor",
+                *classify_destination(
+                    _env_value("BOMAGENT_AUDIT_ANCHOR_ENDPOINT_URL"), "", allowed
+                ),
+            )
+        )
+    return rows
 
 
 @app.command("airgap-check")
@@ -349,16 +435,11 @@ def airgap_check(
     rows = [
         (label, *classify_destination(_env_value(var), scheme, allowed))
         for label, var, scheme in _DESTINATIONS
-    ]
+    ] + _aws_destinations(allowed)
     width = max(len(label) for label, _, _ in rows)
     shown = max(len(dest) for _, _, dest in rows)
     for label, status, dest in rows:
         typer.echo(f"{label:<{width}}  {dest:<{shown}}  {status}")
-    if not os.environ.get("BOMAGENT_OBJECT_STORE_DIR") and _env_value(_DESTINATIONS[2][1]) is None:
-        typer.echo(
-            "note: no S3 endpoint and no BOMAGENT_OBJECT_STORE_DIR: objects would go to AWS S3",
-            err=True,
-        )
     public = [label for label, status, _ in rows if status == "public"]
     if strict and public:
         typer.echo(f"public destinations: {', '.join(public)}", err=True)
