@@ -75,6 +75,7 @@ async def test_config_json_oidc_mode(app_engine, platform_engine):
         "mode": "demo",
         "llm": "fake",
         "embeddings": "fake",
+        "research_mode": True,
     }
 
 

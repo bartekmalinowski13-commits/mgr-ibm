@@ -174,3 +174,46 @@ describe("BomTable", () => {
     });
   });
 });
+
+describe("BomTable review queue", () => {
+  const rev = [
+    mk(1, "10k", "B"), // complete
+    mk(2, "1k", "C"), // warning finding
+    { ...mk(3, "100k", ""), manufacturer: "" }, // empty mpn and manufacturer
+    mk(4, "", "D"), // empty value
+    mk(5, "2k", "E"), // complete
+  ];
+  const queue = {
+    items: rev,
+    findings: [{ rule_id: "r", line: 2, message: "m", severity: "warning" }],
+  } as never;
+  const press = (key: string) => {
+    const el = document.activeElement ?? document.body;
+    fireEvent.keyDown(el, { key });
+  };
+
+  it("filters to the lines that need review and shows their count on the button", async () => {
+    await i18n.changeLanguage("en");
+    render(<BomTable bom={queue} onSelect={() => undefined} />);
+    const button = screen.getByRole("button", { name: /Needs review/ });
+    expect(within(button).getByText("3")).toBeTruthy();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(lines()).toEqual(["2", "3", "4"]);
+  });
+
+  it("j and k move within the filtered lines only", async () => {
+    await i18n.changeLanguage("en");
+    render(<BomTable bom={queue} onSelect={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: /Needs review/ }));
+    dataRows()[0]?.focus();
+    press("j");
+    expect(document.activeElement?.getAttribute("data-line")).toBe("3");
+    press("j");
+    expect(document.activeElement?.getAttribute("data-line")).toBe("4");
+    press("j"); // line 5 is complete: not part of the queue
+    expect(document.activeElement?.getAttribute("data-line")).toBe("4");
+    press("k");
+    expect(document.activeElement?.getAttribute("data-line")).toBe("3");
+  });
+});

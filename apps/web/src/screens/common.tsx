@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { Schemas } from "../lib/api";
 import { api, call, problemMessage } from "../lib/api";
 import { formatDate } from "../lib/format";
-import { useModelLabel } from "../lib/queries";
+import { useModelLabel, useResearchMode } from "../lib/queries";
 import { useToast } from "../lib/toast";
 
 const RUN_STATUS: Record<string, Status> = {
@@ -40,6 +40,7 @@ export function RunTable({
 }) {
   const { t, i18n } = useTranslation();
   const modelLabel = useModelLabel();
+  const researchMode = useResearchMode();
   const number = (r: Schemas["Run"]) => (
     <Link
       to="/runs/$runId"
@@ -49,12 +50,13 @@ export function RunTable({
       #{r.id.slice(0, 8)}
     </Link>
   );
-  const variant = (r: Schemas["Run"]) => (
-    <VariantChip
-      variant={r.variant === "A" ? "A" : "B"}
-      label={t(`variants.${r.variant}`, { defaultValue: r.variant })}
-    />
-  );
+  const variant = (r: Schemas["Run"]) =>
+    researchMode ? (
+      <VariantChip
+        variant={r.variant === "A" ? "A" : "B"}
+        label={t(`variants.${r.variant}`, { defaultValue: r.variant })}
+      />
+    ) : null;
   return (
     <>
       <ul className="flex flex-col gap-3 md:hidden">

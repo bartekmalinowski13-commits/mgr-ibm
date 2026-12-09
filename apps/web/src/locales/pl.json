@@ -226,6 +226,19 @@
     "uploaded_many": "Wgrano {{count}} plików",
     "uploaded_other": "Wgrano {{count}} pliku"
   },
+  "parseReport": {
+    "title": "Raport z analizy",
+    "format": "Format",
+    "components": "Komponenty",
+    "confidence": "Pewność",
+    "limitations": "Ograniczenia",
+    "noLimitations": "Brak zgłoszonych ograniczeń.",
+    "more_one": "i jeszcze {{count}} niewyświetlone",
+    "more_few": "i jeszcze {{count}} niewyświetlone",
+    "more_many": "i jeszcze {{count}} niewyświetlonych",
+    "more_other": "i jeszcze {{count}} niewyświetlonych",
+    "failed": "Nie udało się odczytać tego pliku. Sprawdź, czy to obsługiwany, nieuszkodzony plik projektu, i wgraj go ponownie."
+  },
   "newRun": {
     "title": "Nowy przebieg",
     "lead": "Wybierz projekt, wariant systemu i model. Wynik zobaczysz na żywo.",
@@ -265,7 +278,8 @@
     "sampleNote": "Projekt przykładowy: wymagania urządzenia są już ustawione, możesz je zmienić.",
     "version": "Wersja",
     "versionHint": "Przebieg czyta dokładnie pliki tej wersji.",
-    "notReady": "niegotowa"
+    "notReady": "niegotowa",
+    "leadSimple": "Wybierz projekt i model. Wynik zobaczysz na żywo."
   },
   "run": {
     "title": "Przebieg",
@@ -354,6 +368,7 @@
     },
     "headline": {
       "one": "Wariant {{variant}} {{phrase}}.",
+      "oneNeutral": "Przebieg {{phrase}}.",
       "lead": "{{lead}} {{leadPhrase}}, {{lag}} wciąż {{lagPhrase}}.",
       "same": "{{a}} i {{b}} {{phrase}}.",
       "bothDone": "Oba warianty skończyły. Zestawienia czekają na porównanie.",
@@ -375,7 +390,9 @@
       "assemble": "Generator: złożono BOM",
       "other": "Zakończono krok {{node}}",
       "end_ok": "Wariant {{variant}}: przebieg zakończony, zestawienie zapisane",
-      "end_stopped": "Wariant {{variant}}: przebieg przerwany"
+      "end_ok_plain": "Przebieg zakończony, zestawienie zapisane",
+      "end_stopped": "Wariant {{variant}}: przebieg przerwany",
+      "end_stopped_plain": "Przebieg przerwany"
     },
     "stepTook": "krok trwał"
   },
@@ -425,7 +442,8 @@
       "label": "Filtr pozycji",
       "all": "Wszystkie",
       "findings": "Z uwagami",
-      "agent": "Decyzje LLM"
+      "agent": "Decyzje LLM",
+      "review": "Do przeglądu"
     },
     "legend": {
       "parser": "z pliku",

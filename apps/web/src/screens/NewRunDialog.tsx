@@ -15,7 +15,7 @@ import { useTranslation } from "react-i18next";
 import { api, call, problemMessage, type Schemas } from "../lib/api";
 import { useIntentKeys } from "../lib/idempotency";
 import type { NewRunPreset } from "../lib/layout";
-import { useModels, useProjects, useRevisions } from "../lib/queries";
+import { useModels, useProjects, useResearchMode, useRevisions } from "../lib/queries";
 import { revisionName } from "../lib/revisions";
 import { useToast } from "../lib/toast";
 import { isSampleKey, SAMPLE_DEVICES } from "./samples";
@@ -61,6 +61,8 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
   const queryClient = useQueryClient();
   const projects = useProjects();
   const models = useModels();
+  // outside research mode there is no A/B choice: runs use the hybrid variant B
+  const researchMode = useResearchMode();
   const start = preset.sample ? SAMPLE_DEVICES[preset.sample] : undefined;
   const [projectId, setProjectId] = useState(preset.projectId ?? "");
   const [variant, setVariant] = useState<Choice>("B");
@@ -117,7 +119,11 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
       // the agents write their rationale and findings in the language the user works in
       output_language: (i18n.language.startsWith("pl") ? "pl" : "en") as "pl" | "en",
     };
-    const variants: ("A" | "B")[] = variant === "both" ? ["A", "B"] : [variant];
+    const variants: ("A" | "B")[] = !researchMode
+      ? ["B"]
+      : variant === "both"
+        ? ["A", "B"]
+        : [variant];
     try {
       const runs = [];
       for (const v of variants) {
@@ -174,7 +180,7 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         title={t("newRun.title")}
-        description={t("newRun.lead")}
+        description={t(researchMode ? "newRun.lead" : "newRun.leadSimple")}
         closeLabel={t("common.close")}
       >
         <form onSubmit={submit}>
@@ -234,42 +240,44 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
             </Field>
           ) : null}
 
-          <fieldset className="grid gap-2 py-2 sm:grid-cols-[180px_1fr] sm:gap-6">
-            <legend className="sr-only">{t("newRun.variant")}</legend>
-            <span aria-hidden className="pt-2 text-[15px] font-medium">
-              {t("newRun.variant")}
-            </span>
-            <div className="grid gap-3 sm:grid-cols-3">
-              {VARIANTS.map((v) => (
-                <label
-                  key={v.id}
-                  className={cn(
-                    "flex cursor-pointer flex-col gap-2 rounded-control border p-3",
-                    "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink",
-                    variant === v.id
-                      ? "border-ink bg-vellum/60"
-                      : "border-line hover:border-ink/40",
-                  )}
-                >
-                  <input
-                    type="radio"
-                    name="variant"
-                    value={v.id}
-                    checked={variant === v.id}
-                    onChange={() => setVariant(v.id)}
-                    className="sr-only"
-                  />
-                  <PipelineSketch steps={v.steps} />
-                  <span className="font-medium">
-                    {t(`newRun.variant${v.id === "both" ? "Both" : v.id}`)}
-                  </span>
-                  <span className="text-sm text-muted">
-                    {t(`newRun.variant${v.id === "both" ? "Both" : v.id}Hint`)}
-                  </span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          {researchMode ? (
+            <fieldset className="grid gap-2 py-2 sm:grid-cols-[180px_1fr] sm:gap-6">
+              <legend className="sr-only">{t("newRun.variant")}</legend>
+              <span aria-hidden className="pt-2 text-[15px] font-medium">
+                {t("newRun.variant")}
+              </span>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {VARIANTS.map((v) => (
+                  <label
+                    key={v.id}
+                    className={cn(
+                      "flex cursor-pointer flex-col gap-2 rounded-control border p-3",
+                      "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink",
+                      variant === v.id
+                        ? "border-ink bg-vellum/60"
+                        : "border-line hover:border-ink/40",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="variant"
+                      value={v.id}
+                      checked={variant === v.id}
+                      onChange={() => setVariant(v.id)}
+                      className="sr-only"
+                    />
+                    <PipelineSketch steps={v.steps} />
+                    <span className="font-medium">
+                      {t(`newRun.variant${v.id === "both" ? "Both" : v.id}`)}
+                    </span>
+                    <span className="text-sm text-muted">
+                      {t(`newRun.variant${v.id === "both" ? "Both" : v.id}Hint`)}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : null}
 
           <Field label={t("newRun.model")} required>
             {(id) => (

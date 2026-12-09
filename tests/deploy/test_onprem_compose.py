@@ -148,6 +148,8 @@ def test_the_application_settings_are_the_on_prem_ones() -> None:
         assert env["BOMAGENT_AUTH_MODE"] == "oidc"
         assert env["BOMAGENT_OBJECT_STORE_DIR"] == "/var/lib/bomagent/objects"
         assert env["BOMAGENT_CLIENT_IP_HEADER"] == "X-Real-IP"
+    # the on-prem UI offers no A/B variant choice (the thesis experiment is not a product feature)
+    assert _environment(SERVICES["web"])["BOMAGENT_RESEARCH_MODE"] == "false"
     assert _environment(SERVICES["web"])["BOMAGENT_AUDIT_ANCHOR_DIR"] == "/var/lib/bomagent/anchors"
     assert "X-Real-IP" in (BUNDLE / "Caddyfile").read_text(encoding="utf-8")
 

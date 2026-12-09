@@ -30,6 +30,11 @@ test("new run from a sample tile -> live progress -> BOM -> provenance -> correc
   await page.waitForURL("**/projects/*");
   await page.getByTestId("file-input").setInputFiles(FILES.map((f) => path.join(FIXTURE, f)));
   await expect(page.getByText("Gotowy")).toHaveCount(FILES.length, { timeout: 120_000 });
+  // every parsed file carries a collapsible parse report (format, components, limitations)
+  const report = page.getByTestId("parse-report").first();
+  await report.getByText("Raport z analizy").click();
+  await expect(report.getByText("Komponenty")).toBeVisible();
+  await expect(report.getByText("Ograniczenia")).toBeVisible();
   await expectAccessible(page);
 
   await page.getByRole("link", { name: "Start" }).click();
@@ -53,6 +58,12 @@ test("new run from a sample tile -> live progress -> BOM -> provenance -> correc
   await expect(page.getByText("F1 pozycji")).toBeVisible();
   await expect(page.getByText(/rozbieżnoś/)).toBeVisible();
   await expectAccessible(page);
+
+  // the review queue narrows the table to the lines that need a person; "all" brings it back
+  const queue = page.getByRole("button", { name: /^Do przeglądu/ });
+  await queue.click();
+  await expect(queue).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: /^Wszystkie/ }).click();
 
   const row = page.locator("tbody tr").filter({ hasText: "C4" });
   await row.click();

@@ -81,9 +81,19 @@ describe("runtime info from /config.json", () => {
       mode: "demo",
       llm: "fake",
       embeddings: "fake",
+      researchMode: true,
     });
     expect(parseRuntime({ mode: "live" }).mode).toBe("live");
     expect(parseRuntime(undefined).mode).toBe("live"); // local dev: no config.json
+  });
+});
+
+describe("research mode from /config.json", () => {
+  it("is on unless the deployment switches it off", () => {
+    expect(parseRuntime(undefined).researchMode).toBe(true);
+    expect(parseRuntime({ mode: "live" }).researchMode).toBe(true);
+    expect(parseRuntime({ mode: "live", research_mode: true }).researchMode).toBe(true);
+    expect(parseRuntime({ mode: "live", research_mode: false }).researchMode).toBe(false);
   });
 });
 

@@ -26,6 +26,7 @@ import {
   type CsvColumn,
   compressRefdes,
   matchesQuery,
+  needsReview,
   ruleLabel,
   validationOf,
 } from "../lib/bomView";
@@ -38,7 +39,7 @@ export function findingsFor(item: BomItem, findings: Schemas["Finding"][]): Sche
 }
 
 const ROW_HEIGHT = 40;
-type Filter = "all" | "findings" | "agent";
+type Filter = "all" | "review" | "findings" | "agent";
 const FALLBACK_HEIGHT = 600;
 const SHORTCUTS: { keys: string[]; label: string }[] = [
   { keys: ["j", "↓"], label: "bom.shortcuts.next" },
@@ -92,7 +93,18 @@ export function BomTable({
     () => bom.items.filter((i) => lineProvenance(i) === "agent"),
     [bom.items],
   );
-  const data = filter === "findings" ? withFindings : filter === "agent" ? byAgent : bom.items;
+  const toReview = useMemo(
+    () => bom.items.filter((i) => needsReview(i, findingsFor(i, findings))),
+    [bom.items, findings],
+  );
+  const data =
+    filter === "review"
+      ? toReview
+      : filter === "findings"
+        ? withFindings
+        : filter === "agent"
+          ? byAgent
+          : bom.items;
   const columns = useMemo<ColumnDef<BomItem>[]>(
     () => [
       {
@@ -307,6 +319,7 @@ export function BomTable({
   const filtered = filter !== "all" || query.trim() !== "";
   const filters: { id: Filter; label: string; count: number; glyph?: Provenance }[] = [
     { id: "all", label: t("bom.filters.all"), count: bom.items.length },
+    { id: "review", label: t("bom.filters.review"), count: toReview.length },
     { id: "findings", label: t("bom.filters.findings"), count: withFindings.length },
     { id: "agent", label: t("bom.filters.agent"), count: byAgent.length, glyph: "agent" },
   ];

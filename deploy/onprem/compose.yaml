@@ -39,6 +39,7 @@ x-app-env: &app-env
   BOMAGENT_CATALOG_OVERRIDE: /etc/bomagent/catalog-override.yaml
   BOMAGENT_ALLOW_ORGANIZATION_CREATION: "false" # the operator creates organisations
   BOMAGENT_API_KEY_MAX_DAYS: "365"
+  BOMAGENT_RESEARCH_MODE: "false" # no A/B variant choice in the UI: runs use the hybrid variant
   BOMAGENT_EGRESS_ALLOWED_HOSTS: "${BOMAGENT_EGRESS_ALLOWED_HOSTS-}"
   BOMAGENT_LLM_GATEWAY_URL: "${BOMAGENT_LLM_GATEWAY_URL:?set the local model endpoint in .env}"
   BOMAGENT_LLM_GATEWAY_KEY_FILE: /run/secrets/llm_gateway_key
