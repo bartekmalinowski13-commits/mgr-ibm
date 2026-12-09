@@ -59,24 +59,49 @@ COLUMN_IDS = tuple(COLUMN_LABELS)
 _BASE_IDS = COLUMN_IDS[:11]
 
 
-class UnknownColumnError(ValueError):
-    """``columns`` named an id that is not an export column."""
+_MAX_SHOWN = 10
+_MAX_ID_LEN = 40
 
-    def __init__(self, unknown: list[str]) -> None:
+
+class UnknownColumnError(ValueError):
+    """``columns`` named an id that is not an export column, or repeated one."""
+
+    def __init__(self, unknown: list[str], duplicates: list[str] | None = None) -> None:
         self.unknown = unknown
-        super().__init__(
-            f"unknown column id(s): {', '.join(unknown) or '(empty)'}; "
-            f"valid ids: {', '.join(COLUMN_IDS)}"
-        )
+        self.duplicates = duplicates or []
+        parts = []
+        if unknown or not self.duplicates:
+            shown = [u[:_MAX_ID_LEN] for u in unknown[:_MAX_SHOWN]]
+            more = f" and {len(unknown) - _MAX_SHOWN} more" if len(unknown) > _MAX_SHOWN else ""
+            parts.append(f"unknown column id(s): {', '.join(shown) or '(empty)'}{more}")
+        if self.duplicates:
+            dups = [d[:_MAX_ID_LEN] for d in self.duplicates[:_MAX_SHOWN]]
+            more = (
+                f" and {len(self.duplicates) - _MAX_SHOWN} more"
+                if len(self.duplicates) > _MAX_SHOWN
+                else ""
+            )
+            parts.append(f"duplicate column id(s): {', '.join(dups)}{more}")
+        super().__init__("; ".join(parts) + f"; valid ids: {', '.join(COLUMN_IDS)}")
+
+
+def _validate(ids: Sequence[str]) -> tuple[str, ...]:
+    unknown = [i for i in ids if i not in COLUMN_LABELS]
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for i in ids:
+        if i in seen and i not in duplicates:
+            duplicates.append(i)
+        seen.add(i)
+    if unknown or duplicates or not ids:
+        raise UnknownColumnError(unknown, [d for d in duplicates if d in COLUMN_LABELS])
+    return tuple(ids)
 
 
 def parse_columns(raw: str) -> tuple[str, ...]:
-    """Split a comma-separated ``columns`` value, keep the order, reject unknown ids."""
-    ids = [part.strip() for part in raw.split(",")]
-    unknown = [i for i in ids if i not in COLUMN_LABELS]
-    if unknown:
-        raise UnknownColumnError(unknown)
-    return tuple(ids)
+    """Split a comma-separated ``columns`` value, keep the order, reject unknown or
+    repeated ids."""
+    return _validate([part.strip() for part in raw.split(",")])
 
 
 def _default_columns(
@@ -143,10 +168,7 @@ def to_csv(
 
 
 def _check(columns: Sequence[str]) -> tuple[str, ...]:
-    unknown = [c for c in columns if c not in COLUMN_LABELS]
-    if unknown or not columns:
-        raise UnknownColumnError(unknown)
-    return tuple(columns)
+    return _validate(columns)
 
 
 _XML_ILLEGAL = dict.fromkeys(c for c in range(32) if c not in (9, 10, 13))

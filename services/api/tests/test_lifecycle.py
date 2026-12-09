@@ -317,3 +317,21 @@ async def test_xlsx_export_has_an_about_sheet(env) -> None:
     assert run["id"] in about
     assert "<t>MPN</t>" in bom_sheet
     assert "<t>Line</t>" not in bom_sheet
+
+
+async def test_export_columns_reject_duplicates_and_bound_the_detail(env) -> None:
+    s = uniq()
+    h = await env.org(f"o-{s}", f"dup-{s}")
+    pid, _ = await env.project_with_file(h)
+    run = await env.run(h, pid)
+    await env.add_versions(h, run["id"])
+    url = f"/v1/runs/{run['id']}/bom.csv"
+    dup = await env.c.get(url, headers=h, params={"columns": "line,mpn,line"})
+    assert dup.status_code == 422
+    assert "duplicate" in dup.json()["detail"]
+    assert "line" in dup.json()["detail"]
+    many = ",".join("z" * 200 + str(i) for i in range(30))
+    big = await env.c.get(url, headers=h, params={"columns": many})
+    assert big.status_code == 422
+    assert "and 20 more" in big.json()["detail"]
+    assert len(big.json()["detail"]) < 800

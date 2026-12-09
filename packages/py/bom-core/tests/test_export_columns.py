@@ -101,3 +101,26 @@ def test_xlsx_has_about_sheet():
     assert ["KB snapshot id", "kbs_9"] in rows
     assert ["Design revision", "-"] in rows
     assert "xl/worksheets/sheet2.xml" in zipfile.ZipFile(io.BytesIO(data)).namelist()
+
+
+def test_duplicate_column_ids_are_rejected_and_named():
+    with pytest.raises(UnknownColumnError) as err:
+        parse_columns("line,mpn,line")
+    assert "duplicate" in str(err.value)
+    assert "line" in str(err.value)
+    with pytest.raises(UnknownColumnError):
+        to_csv(_bom(), columns=["mpn", "mpn"])
+    with pytest.raises(UnknownColumnError):
+        to_xlsx(_bom(), columns=["mpn", "mpn"])
+
+
+def test_unknown_ids_in_the_message_are_bounded():
+    many = ",".join(f"x{i}" + "y" * 100 for i in range(25))
+    with pytest.raises(UnknownColumnError) as err:
+        parse_columns(many)
+    msg = str(err.value)
+    assert "and 15 more" in msg
+    assert "y" * 41 not in msg
+    assert "x9" in msg
+    assert "x10" not in msg
+    assert len(msg) < 800
