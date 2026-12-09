@@ -351,3 +351,106 @@ async def test_audit_ip_mode_minimises_the_origin_but_not_the_limiter_address():
         assert (await c.get("/who", headers={"Fly-Client-IP": "203.0.113.9"})).json() == {
             "ip": None
         }
+
+
+# ---------------------------------------------------------------- trusted proxies (T-36)
+
+
+def _nets(*cidrs: str):
+    import ipaddress
+
+    return tuple(ipaddress.ip_network(c) for c in cidrs)
+
+
+def test_spoofed_header_from_untrusted_peer_is_ignored():
+    from bomagent_api.ip_limits import raw_client_ip
+
+    nets = _nets("10.0.0.0/8")
+    req = _request({"X-Forwarded-For": "6.6.6.6"}, peer="198.51.100.20")
+    assert raw_client_ip(req, "X-Forwarded-For", nets) == "198.51.100.20"
+    assert client_ip(req, "X-Forwarded-For", nets) == "198.51.100.20"
+    real = _request({"X-Real-IP": "6.6.6.6"}, peer="198.51.100.20")
+    assert raw_client_ip(real, "X-Real-IP", nets) == "198.51.100.20"
+    # the same header from a trusted peer is honoured
+    ok = _request({"X-Real-IP": "203.0.113.9"}, peer="10.1.2.3")
+    assert raw_client_ip(ok, "X-Real-IP", nets) == "203.0.113.9"
+
+
+def test_xff_chain_takes_rightmost_untrusted():
+    from bomagent_api.ip_limits import raw_client_ip
+
+    nets = _nets("10.0.0.0/8", "192.0.2.0/24", "2001:db8:ffff::/48")
+    chain = "6.6.6.6, 203.0.113.9, 192.0.2.5, 10.9.9.9"
+    req = _request({"X-Forwarded-For": chain}, peer="10.1.2.3")
+    assert raw_client_ip(req, "X-Forwarded-For", nets) == "203.0.113.9"
+    # malformed entries are ignored, a port is stripped
+    messy = _request({"X-Forwarded-For": "203.0.113.9:4000, garbage, 10.9.9.9, "}, peer="10.1.2.3")
+    assert raw_client_ip(messy, "X-Forwarded-For", nets) == "203.0.113.9"
+    # several header lines are one chain
+    req2 = _request({"X-Forwarded-For": "6.6.6.6, 198.51.100.4"}, peer="10.1.2.3")
+    assert raw_client_ip(req2, "X-Forwarded-For", nets) == "198.51.100.4"
+    # every entry trusted or invalid: fall back to the peer
+    only_proxies = _request({"X-Forwarded-For": "10.2.2.2, nope"}, peer="10.1.2.3")
+    assert raw_client_ip(only_proxies, "X-Forwarded-For", nets) == "10.1.2.3"
+    v6 = _request({"X-Forwarded-For": "2001:db8::7, 2001:db8:ffff::1"}, peer="10.1.2.3")
+    assert raw_client_ip(v6, "X-Forwarded-For", nets) == "2001:db8::7"
+
+
+def test_default_without_trusted_proxies_is_unchanged():
+    from bomagent_api.ip_limits import raw_client_ip
+
+    req = _request({"Fly-Client-IP": "203.0.113.9", "X-Forwarded-For": "6.6.6.6"})
+    assert raw_client_ip(req, "Fly-Client-IP") == "203.0.113.9"
+    assert raw_client_ip(req, "Fly-Client-IP", ()) == "203.0.113.9"
+    assert raw_client_ip(_request({"X-Forwarded-For": "6.6.6.6"}), None) == "10.1.2.3"
+    # a chain is not a single address: ignored exactly as before
+    assert raw_client_ip(_request({"X-Forwarded-For": "1.1.1.1, 2.2.2.2"}), "X-Forwarded-For") == (
+        "10.1.2.3"
+    )
+
+
+def test_invalid_cidr_fails_at_startup():
+    import ipaddress
+
+    from pydantic import ValidationError
+
+    from bomagent_api.app import Settings
+
+    with pytest.raises(ValidationError, match=r"BOMAGENT_TRUSTED_PROXIES.*10\.0\.0\.0/99"):
+        Settings(environment="test", auth_mode="local", trusted_proxies="10.0.0.0/8, 10.0.0.0/99")
+    s = Settings(
+        environment="test", auth_mode="local", trusted_proxies="10.0.0.0/8, 192.0.2.1,2001:db8::/32"
+    )
+    assert s.trusted_proxy_networks == (
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("192.0.2.1/32"),
+        ipaddress.ip_network("2001:db8::/32"),
+    )
+    assert Settings(environment="test", auth_mode="local").trusted_proxy_networks == ()
+
+
+@pytest.mark.anyio
+async def test_middleware_buckets_use_the_resolved_address():
+    app = FastAPI()
+    install_problem_handlers(app)
+    install_ip_limits(
+        app,
+        enabled=True,
+        header="X-Forwarded-For",
+        rules=[Rule("d", per_minute=1, burst=1, path="/v1/sso/discover")],
+        clock=Clock(),
+        trusted_proxies=_nets("127.0.0.0/8", "10.0.0.0/8"),
+    )
+
+    @app.post("/v1/sso/discover")
+    async def discover() -> dict[str, bool]:
+        return {"sso": False}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1)), base_url="http://t"
+    ) as c:
+        a = {"X-Forwarded-For": "6.6.6.6, 203.0.113.1, 10.0.0.2"}
+        b = {"X-Forwarded-For": "6.6.6.6, 203.0.113.2, 10.0.0.2"}
+        assert (await c.post("/v1/sso/discover", headers=a)).status_code == 200
+        assert (await c.post("/v1/sso/discover", headers=a)).status_code == 429
+        assert (await c.post("/v1/sso/discover", headers=b)).status_code == 200

@@ -95,6 +95,15 @@ regenerate with `just openapi`; a test fails when it drifts).
 - **SSO without Cognito:** outside local/test, a deployment without Cognito settings (the
   Supabase pilot) uses `UnavailableIdentityProviders`: saving a connection is stored as
   `status: failed` with the reason, never reported as active.
+- **Client address (SEC-03/04, T-36):** `BOMAGENT_CLIENT_IP_HEADER` names the edge header that
+  carries the caller's address (`Fly-Client-IP`, `CloudFront-Viewer-Address`, `X-Real-IP`); unset =
+  socket peer. `BOMAGENT_TRUSTED_PROXIES` (comma-separated CIDRs or bare addresses, default unset)
+  restricts that header to requests whose socket peer is inside a listed range; any other peer is
+  identified by its own address, so a spoofed header is ignored. With it set,
+  `BOMAGENT_CLIENT_IP_HEADER=X-Forwarded-For` is allowed and resolved right to left (the client
+  is the right-most entry that is not a trusted proxy; malformed entries are skipped). Without it
+  `X-Forwarded-For` chains are never parsed. Per-IP rate limits and the audit `source_ip` use the
+  same resolved address. An invalid CIDR fails at start-up naming the setting.
 - Secret settings (`smtp_password`, `oidc_userinfo_apikey`, `llm_gateway_key`, DB URLs) use
   `Field(repr=False)`.
 - **Sample seeding** runs under the new organisation's tenant scope (`seed_samples` enters

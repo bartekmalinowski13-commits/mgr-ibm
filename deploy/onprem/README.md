@@ -117,6 +117,13 @@ API keys expire after at most 365 days (`BOMAGENT_API_KEY_MAX_DAYS`). `postgres`
 but without `read_only`/`cap_drop`/non-root user (their entrypoints need root to start); only the
 application services and the proxy carry the full hardening.
 
+## Behind a customer load balancer
+
+The bundled Caddy passes `X-Real-IP` to the API. If your own load balancer or proxy sits in front of
+Caddy, set `BOMAGENT_TRUSTED_PROXIES` to the CIDRs of the hops that may set the client-address header
+(for example `10.0.0.0/8`). A request from any other peer is then rated and audited under its own
+address, and a forged header is ignored. Leave it unset when Caddy is the only entry point.
+
 ## Operate
 
 ```bash
