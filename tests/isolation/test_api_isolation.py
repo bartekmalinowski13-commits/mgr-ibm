@@ -206,7 +206,9 @@ async def _build(app_engine: Any, platform_engine: Any) -> World:
     w.ids["invitation_id"] = inv.json()["id"]
     w.names.append(f"bsecret-{s}@b.eu")
     key = await c.post(
-        "/v1/api-keys", headers=b, json={"name": f"bsecret-key-{s}", "roles": ["viewer"]}
+        "/v1/api-keys",
+        headers=b,
+        json={"name": f"bsecret-key-{s}", "roles": ["viewer"], "expires_in_days": 30},
     )
     assert key.status_code == 201, key.text
     w.ids["key_id"] = key.json()["id"]
@@ -675,7 +677,11 @@ async def test_control_owner_writes_the_same_requests(control: World) -> None:
 
     # api keys and invitations
     await do("POST", "/v1/api-keys/{key_id}/rotate", {201})
-    key = await c.post("/v1/api-keys", headers=h, json={"name": f"k-{s}", "roles": ["viewer"]})
+    key = await c.post(
+        "/v1/api-keys",
+        headers=h,
+        json={"name": f"k-{s}", "roles": ["viewer"], "expires_in_days": 30},
+    )
     await do("DELETE", "/v1/api-keys/{key_id}", {204}, ids={"key_id": key.json()["id"]})
     await do("DELETE", "/v1/invitations/{invitation_id}", {204})
 

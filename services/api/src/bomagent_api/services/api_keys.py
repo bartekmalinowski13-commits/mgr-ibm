@@ -57,10 +57,27 @@ async def list_keys(engine: AsyncEngine, *, cursor: str | None, limit: int) -> P
     return Page[ApiKey](items=[ApiKey(**r) for r in rows], next_cursor=nxt)
 
 
-async def create_key(engine: AsyncEngine, ctx: TenantContext, body: ApiKeyCreate) -> ApiKeyCreated:
-    expires = (
-        datetime.now(UTC) + timedelta(days=body.expires_in_days) if body.expires_in_days else None
-    )
+async def create_key(
+    engine: AsyncEngine, ctx: TenantContext, body: ApiKeyCreate, *, max_days: int
+) -> ApiKeyCreated:
+    """A key always expires, at the latest after ``max_days`` (``BOMAGENT_API_KEY_MAX_DAYS``).
+    Existing keys are untouched; a rotation keeps the expiry of the key it replaces."""
+    days = body.expires_in_days
+    if days is None:
+        raise ProblemError(
+            422,
+            "Unprocessable Entity",
+            f"expires_in_days is required (1 to {max_days} days)",
+            slug="api-key-expiry-required",
+        )
+    if days > max_days:
+        raise ProblemError(
+            422,
+            "Unprocessable Entity",
+            f"expires_in_days must not exceed {max_days} (BOMAGENT_API_KEY_MAX_DAYS)",
+            slug="api-key-expiry-too-long",
+        )
+    expires = datetime.now(UTC) + timedelta(days=days)
     async with tenant_transaction(engine) as conn:
         created = await _insert(conn, ctx, body.name, canonical(list(body.roles)), expires)
         await emit_audit(
