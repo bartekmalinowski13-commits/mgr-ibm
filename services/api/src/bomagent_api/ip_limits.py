@@ -141,12 +141,24 @@ def _bucket_key(text: str) -> str | None:
         addr = ipaddress.ip_address(text)
     except ValueError:
         return None
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return str(addr.ipv4_mapped)
     if isinstance(addr, ipaddress.IPv6Address):
         return str(ipaddress.ip_network(f"{addr}/64", strict=False).network_address)
     return str(addr)
 
 
 Networks = Sequence[ipaddress.IPv4Network | ipaddress.IPv6Network]
+
+
+def _unmap(address: str | None) -> str | None:
+    """``::ffff:a.b.c.d`` is the IPv4 address a.b.c.d (dual-stack sockets report it so)."""
+    if address is None:
+        return None
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return str(ip.ipv4_mapped)
+    return address
 
 
 def _single_address(value: str) -> str | None:
@@ -165,11 +177,19 @@ def _is_trusted(address: str, networks: Networks) -> bool:
 
 
 def _forwarded_client(request: Request, header: str, networks: Networks) -> str | None:
-    """Right-most entry of an ``X-Forwarded-For`` chain that is not a trusted proxy."""
+    """Right-most entry of an ``X-Forwarded-For`` chain that is not a trusted proxy.
+
+    The walk goes right to left. An empty list element is skipped; any other entry that is not an
+    address ends the walk (``None``): everything left of it was written by someone we cannot
+    vouch for, so the caller falls back to the address of the hop that appended it."""
     chain = ",".join(request.headers.getlist(header))
     for entry in reversed(chain.split(",")):
-        address = _single_address(entry)
-        if address and not _is_trusted(address, networks):
+        if not entry.strip():
+            continue
+        address = _unmap(_single_address(entry))
+        if address is None:
+            return None
+        if not _is_trusted(address, networks):
             return address
     return None
 
@@ -184,15 +204,22 @@ def raw_client_ip(
 
     With ``trusted_proxies`` the header is only read when the socket peer is a trusted proxy
     (a spoofed header from anyone else is ignored); ``X-Forwarded-For`` is resolved right to
-    left. Without it the behaviour is the plain one above."""
+    left, and a single-address header that appears more than once is ambiguous (peer used).
+    The peer is ``request.client`` as the server reports it: the server must not rewrite it
+    (``bomagent_common.shutdown.server_config`` turns uvicorn's proxy headers off then).
+    Without ``trusted_proxies`` the behaviour is the plain one above."""
     peer = parse_ip(request.client.host) if request.client else None
     if not header:
         return peer
     if trusted_proxies:
+        peer = _unmap(peer)
         if peer is None or not _is_trusted(peer, trusted_proxies):
             return peer
         if header.lower() == "x-forwarded-for":
             return _forwarded_client(request, header, trusted_proxies) or peer
+        if len(request.headers.getlist(header)) > 1:
+            return peer
+        return _unmap(_single_address(request.headers.get(header, ""))) or peer
     address = _single_address(request.headers.get(header, ""))
     return address or peer
 

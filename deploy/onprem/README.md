@@ -119,10 +119,16 @@ application services and the proxy carry the full hardening.
 
 ## Behind a customer load balancer
 
-The bundled Caddy passes `X-Real-IP` to the API. If your own load balancer or proxy sits in front of
-Caddy, set `BOMAGENT_TRUSTED_PROXIES` to the CIDRs of the hops that may set the client-address header
-(for example `10.0.0.0/8`). A request from any other peer is then rated and audited under its own
-address, and a forged header is ignored. Leave it unset when Caddy is the only entry point.
+With the bundled Caddy the balancer is handled in Caddy, not in the application. In `Caddyfile`
+uncomment `trusted_proxies static <balancer address>/32` in the global `servers` block (list the
+balancer itself, not a whole LAN range). Caddy then takes the client address from the balancer's
+`X-Forwarded-For`, and `header_up X-Real-IP {client_ip}` hands it to the API, which trusts only
+that header. Without `trusted_proxies`, `{client_ip}` is the TCP peer, exactly as before.
+
+`BOMAGENT_TRUSTED_PROXIES` (CIDRs, with `BOMAGENT_CLIENT_IP_HEADER`) is for installs where the
+application sits directly behind your own proxy or ingress and there is no bundled Caddy, for
+example Kubernetes. The header is then read only from those peers, and the service starts uvicorn
+without its own proxy-header rewriting. Leave it unset with the bundled Caddy.
 
 ## Operate
 

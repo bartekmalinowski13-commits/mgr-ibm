@@ -112,7 +112,9 @@ class Settings(ServiceSettings):
     #: CIDRs of the reverse proxies in front of the API, comma separated (a bare address is a
     #: host). Set: ``client_ip_header`` is honoured only when the socket peer is inside one of
     #: them, and ``X-Forwarded-For`` yields its right-most untrusted entry. Unset = the header
-    #: is trusted as configured (today's behaviour).
+    #: is trusted as configured (today's behaviour). The peer is the real socket peer: the
+    #: service entrypoint then runs uvicorn with ``proxy_headers=False``, whatever
+    #: ``FORWARDED_ALLOW_IPS`` says.
     trusted_proxies: str = ""
     #: ``eu`` (default, today's behaviour) or ``local-only`` (air-gapped, ADR-0024): only local
     #: models and endpoints inside the customer's network; start-up fails otherwise
@@ -162,11 +164,17 @@ class Settings(ServiceSettings):
             if not entry:
                 continue
             try:
-                ipaddress.ip_network(entry, strict=False)
+                net = ipaddress.ip_network(entry, strict=True)
             except ValueError as exc:
                 raise ValueError(
-                    f"BOMAGENT_TRUSTED_PROXIES: {entry!r} is not an IP address or CIDR"
+                    f"BOMAGENT_TRUSTED_PROXIES: {entry!r} is not an IP address or a CIDR "
+                    "without host bits"
                 ) from exc
+            if net.prefixlen == 0:
+                raise ValueError(
+                    f"BOMAGENT_TRUSTED_PROXIES: {entry!r} would trust everyone; "
+                    "list the proxies' addresses"
+                )
         return value
 
     @field_validator("oidc_algorithms")
@@ -187,9 +195,7 @@ class Settings(ServiceSettings):
     def trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
         """``trusted_proxies`` parsed (validated at load; empty = no proxy restriction)."""
         return tuple(
-            ipaddress.ip_network(e.strip(), strict=False)
-            for e in self.trusted_proxies.split(",")
-            if e.strip()
+            ipaddress.ip_network(e.strip()) for e in self.trusted_proxies.split(",") if e.strip()
         )
 
     @property
@@ -575,6 +581,11 @@ def _install_guards(app: FastAPI, settings: Settings) -> None:
         header=settings.client_ip_header,
         trusted_proxies=proxies,
     )
+    if proxies and not settings.client_ip_header:
+        log.warning(
+            "trusted_proxies_without_client_ip_header",
+            note="BOMAGENT_TRUSTED_PROXIES has no effect without BOMAGENT_CLIENT_IP_HEADER",
+        )
     if not settings.client_ip_header and settings.environment not in {"local", "test"}:
         # behind a proxy the socket peer is the proxy: the per-IP limits stay off and audit
         # events record the proxy's address

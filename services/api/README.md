@@ -101,9 +101,15 @@ regenerate with `just openapi`; a test fails when it drifts).
   restricts that header to requests whose socket peer is inside a listed range; any other peer is
   identified by its own address, so a spoofed header is ignored. With it set,
   `BOMAGENT_CLIENT_IP_HEADER=X-Forwarded-For` is allowed and resolved right to left (the client
-  is the right-most entry that is not a trusted proxy; malformed entries are skipped). Without it
+  is the right-most entry that is not a trusted proxy; an empty element is skipped, a malformed entry
+  stops the walk and the hop that appended it, or the peer, is used; a single-address header that
+  appears twice is ambiguous and the peer is used). Without it
   `X-Forwarded-For` chains are never parsed. Per-IP rate limits and the audit `source_ip` use the
-  same resolved address. An invalid CIDR fails at start-up naming the setting.
+  same resolved address. The peer is the real socket peer: when the setting is set the service
+  entrypoint runs uvicorn with `proxy_headers=False` (ignoring `FORWARDED_ALLOW_IPS`). An invalid
+  CIDR, host bits (`10.0.0.1/8`) or `0.0.0.0/0` / `::/0` fail at start-up naming the setting; a
+  list without `BOMAGENT_CLIENT_IP_HEADER` logs `trusted_proxies_without_client_ip_header`.
+  IPv4-mapped IPv6 addresses count as IPv4.
 - Secret settings (`smtp_password`, `oidc_userinfo_apikey`, `llm_gateway_key`, DB URLs) use
   `Field(repr=False)`.
 - **Sample seeding** runs under the new organisation's tenant scope (`seed_samples` enters

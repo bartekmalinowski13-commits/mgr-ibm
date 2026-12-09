@@ -132,7 +132,9 @@ def test_the_application_settings_are_the_on_prem_ones() -> None:
         assert env["BOMAGENT_OBJECT_STORE_DIR"] == "/var/lib/bomagent/objects"
         assert env["BOMAGENT_CLIENT_IP_HEADER"] == "X-Real-IP"
     assert _environment(SERVICES["web"])["BOMAGENT_AUDIT_ANCHOR_DIR"] == "/var/lib/bomagent/anchors"
-    assert "X-Real-IP" in (BUNDLE / "Caddyfile").read_text(encoding="utf-8")
+    caddyfile = (BUNDLE / "Caddyfile").read_text(encoding="utf-8")
+    assert "header_up X-Real-IP {client_ip}" in caddyfile
+    assert "{remote_host}" not in caddyfile
 
 
 def test_no_aws_emulator_or_dev_only_services() -> None:
