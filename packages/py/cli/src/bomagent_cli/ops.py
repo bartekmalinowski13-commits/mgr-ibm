@@ -633,6 +633,23 @@ def _store_skip(settings: ServiceSettings) -> CheckResult:
     return _skip("object-store", "in-memory store (local/test)")
 
 
+def _check_store_creatable(root: Path) -> CheckResult:
+    """A not-yet-created store directory is healthy when the app can create it on first write
+    (``mkdir -p``): the nearest existing ancestor must be a directory we can write to."""
+    ancestor = root.parent
+    while not ancestor.exists() and ancestor != ancestor.parent:
+        ancestor = ancestor.parent
+    if ancestor.is_dir() and os.access(ancestor, os.W_OK | os.X_OK):
+        return _ok(
+            "object-store",
+            f"store directory not created yet; parent {ancestor.name or '/'} is writable",
+        )
+    return _fail(
+        "object-store",
+        f"store directory does not exist and {ancestor.name or '/'} is not a writable directory",
+    )
+
+
 def _check_object_store(settings: ServiceSettings | None) -> CheckResult:
     if settings is None:
         return _skip("object-store", "settings did not load")
@@ -640,8 +657,8 @@ def _check_object_store(settings: ServiceSettings | None) -> CheckResult:
         return _store_skip(settings)
     bucket = _env_value("BOMAGENT_FILES_BUCKET") or "bomagent-local-files"
     root = Path(settings.object_store_dir) / bucket
-    if not root.is_dir():  # the app creates it; a probe must not (owner and mode would be ours)
-        return _fail("object-store", "the store directory does not exist (not created by check)")
+    if not root.is_dir():  # the app creates it on first write; a probe must not (owner, mode)
+        return _check_store_creatable(root)
     try:
         store = make_object_store(settings, bucket, enforce_tenant=False)
         asyncio.run(_probe_store(store, f"ops-check/{uuid.uuid4().hex}.probe"))

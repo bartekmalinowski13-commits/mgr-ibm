@@ -309,20 +309,52 @@ def test_object_store_unwritable_fails(healthy, monkeypatch, tmp_path):
     assert _status(rows, "object-store") == "FAIL"
 
 
-def test_object_store_probe_neither_creates_the_root_nor_leaves_a_directory(
-    healthy, monkeypatch, tmp_path
-):
+def test_object_store_fresh_volume_is_ok_and_nothing_is_created(healthy, monkeypatch, tmp_path):
     empty = tmp_path / "fresh-volume"
     empty.mkdir()
     monkeypatch.setenv("BOMAGENT_OBJECT_STORE_DIR", str(empty))
     code, rows, _ = _check()
-    assert code == 1
-    assert _status(rows, "object-store") == "FAIL"
-    assert list(empty.iterdir()) == []  # the bucket directory was not created
-    (empty / "bomagent-local-files").mkdir()
+    assert code == 0
+    assert _status(rows, "object-store") == "OK"
+    assert "not created yet" in rows["object-store"][1]
+    assert str(tmp_path) not in rows["object-store"][1]
+    assert list(empty.iterdir()) == []  # the check created nothing
+
+
+def test_object_store_missing_nested_dir_with_writable_ancestor_is_ok(
+    healthy, monkeypatch, tmp_path
+):
+    base = tmp_path / "base"
+    base.mkdir()
+    monkeypatch.setenv("BOMAGENT_OBJECT_STORE_DIR", str(base / "a" / "b"))
     _, rows, _ = _check()
     assert _status(rows, "object-store") == "OK"
-    assert list((empty / "bomagent-local-files").iterdir()) == []  # no ops-check/ left behind
+    assert list(base.iterdir()) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+def test_object_store_missing_dir_with_read_only_parent_fails(healthy, monkeypatch, tmp_path):
+    parent = tmp_path / "ro"
+    parent.mkdir()
+    parent.chmod(0o500)
+    try:
+        monkeypatch.setenv("BOMAGENT_OBJECT_STORE_DIR", str(parent / "store"))
+        code, rows, _ = _check()
+        assert code == 1
+        assert _status(rows, "object-store") == "FAIL"
+        assert "not a writable directory" in rows["object-store"][1]
+        assert list(parent.iterdir()) == []
+    finally:
+        parent.chmod(0o700)
+
+
+def test_object_store_existing_dir_is_probed_and_cleaned(healthy, monkeypatch, tmp_path):
+    monkeypatch.setenv("BOMAGENT_OBJECT_STORE_DIR", str(tmp_path))
+    (tmp_path / "bomagent-local-files").mkdir()
+    _, rows, _ = _check()
+    assert _status(rows, "object-store") == "OK"
+    assert "probe" in rows["object-store"][1]
+    assert list((tmp_path / "bomagent-local-files").iterdir()) == []  # no ops-check/ left behind
 
 
 def test_object_store_in_memory_and_s3_are_skipped(healthy, monkeypatch):
