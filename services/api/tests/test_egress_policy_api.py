@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from bomagent_api.app import Settings, create_app
-from bomagent_llm.catalog import OVERRIDE_ENV
+from bomagent_api.app import Settings, create_app, egress_problems
+from bomagent_llm.catalog import OVERRIDE_ENV, load_catalog
 
 #: a hosted deployment on a private network: every endpoint inside the plant
 PLANT: dict[str, Any] = {
@@ -21,6 +21,7 @@ PLANT: dict[str, Any] = {
     "llm_gateway_url": "http://vllm:8000/v1",
     "llm_gateway_key": "ci-gateway-key",
     "s3_endpoint_url": "http://minio:9000",
+    "aws_endpoint_url": "http://elasticmq:9324",
     "otel_exporter_otlp_endpoint": "http://otel:4318",
     "smtp_host": "mail.plant.internal",
     "smtp_sender": "bom@plant.internal",
@@ -98,7 +99,7 @@ def test_local_only_refuses_enabled_cloud_model() -> None:
 
 def test_local_only_without_s3_endpoint_would_use_aws(local_catalog: None) -> None:
     with pytest.raises(RuntimeError, match="s3_endpoint_url"):
-        _app(s3_endpoint_url=None)
+        _app(s3_endpoint_url=None, aws_endpoint_url=None)
 
 
 def test_allowed_hosts_setting_is_honoured(local_catalog: None) -> None:
@@ -115,3 +116,46 @@ def test_allowed_hosts_setting_is_honoured(local_catalog: None) -> None:
             | {"egress_allowed_hosts": ".corp.example.com"}
         )
     )
+
+
+def test_local_only_refuses_sqs_queues_without_a_private_endpoint(local_catalog: None) -> None:
+    queues = {"runs_queue_url": "http://elasticmq:9324/000000000000/runs"}
+    with pytest.raises(RuntimeError, match=r"queue_backend.*postgres"):
+        _app(aws_endpoint_url=None, s3_endpoint_url="http://minio:9000", **queues)
+    with pytest.raises(RuntimeError, match=r"runs_queue_url: endpoint sqs\.eu-central-1"):
+        _app(
+            queue_backend="sqs",
+            aws_endpoint_url="http://elasticmq:9324",
+            runs_queue_url="https://sqs.eu-central-1.amazonaws.com/1/runs",
+        )
+    _app(**queues)
+    postgres = Settings(**(PLANT | {"queue_backend": "postgres", "aws_endpoint_url": None}))
+    assert egress_problems(postgres, load_catalog(), own_store=False) == [] or all(
+        "queue_backend" not in m for m in egress_problems(postgres, load_catalog(), own_store=False)
+    )
+
+
+def test_local_only_refuses_audit_anchor_bucket_without_a_private_endpoint(
+    local_catalog: None,
+) -> None:
+    with pytest.raises(RuntimeError, match="audit_anchor_endpoint_url"):
+        _app(audit_anchor_bucket="anchors")
+    _app(audit_anchor_bucket="anchors", audit_anchor_endpoint_url="http://minio:9000")
+    with pytest.raises(RuntimeError, match="audit_anchor_endpoint_url"):
+        _app(audit_anchor_bucket="anchors", audit_anchor_endpoint_url="https://s3.example.com")
+
+
+def test_local_only_refuses_cognito(local_catalog: None) -> None:
+    with pytest.raises(RuntimeError, match="cognito"):
+        _app(cognito_user_pool_id="eu-central-1_abc", cognito_client_id="client")
+    with pytest.raises(RuntimeError, match="cognito"):
+        _app(cognito_client_id="client")
+
+
+def test_problem_messages_never_echo_credentials_in_urls(local_catalog: None) -> None:
+    with pytest.raises(RuntimeError) as exc:
+        _app(llm_gateway_url="https://svcuser:svcpass@api.example.com/v1?k=querysecret")
+    text = str(exc.value)
+    assert "api.example.com" in text
+    for leaked in ("svcuser", "svcpass", "querysecret"):
+        assert leaked not in text

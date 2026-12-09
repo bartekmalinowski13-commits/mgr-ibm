@@ -331,6 +331,9 @@ _EGRESS_ENDPOINTS = (
     "s3_endpoint_url",
     "aws_endpoint_url",
     "audit_anchor_endpoint_url",
+    "ingest_queue_url",
+    "runs_queue_url",
+    "kb_queue_url",
     "oidc_jwks_url",
     "oidc_userinfo_url",
     "smtp_host",
@@ -354,6 +357,20 @@ def egress_problems(settings: Settings, catalog: Catalog, *, own_store: bool = T
     ):
         problems.append(
             "s3_endpoint_url: not set, so the object store would be AWS S3 (local-only policy)"
+        )
+    if settings.queue_backend == "sqs" and not settings.aws_endpoint_url:
+        problems.append(
+            "queue_backend: sqs without a private aws_endpoint_url would use AWS SQS"
+            " (use queue_backend=postgres, local-only policy)"
+        )
+    if settings.audit_anchor_bucket and not settings.audit_anchor_endpoint_url:
+        problems.append(
+            "audit_anchor_endpoint_url: not set, so the audit anchor bucket would be AWS S3"
+            " (local-only policy)"
+        )
+    if settings.cognito_user_pool_id or settings.cognito_client_id:
+        problems.append(
+            "cognito: AWS Cognito identity federation is not allowed (local-only policy)"
         )
     return problems
 
