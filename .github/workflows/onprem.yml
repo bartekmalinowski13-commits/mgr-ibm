@@ -7,8 +7,6 @@ name: onprem
 
 on:
   pull_request:
-  push:
-    branches: ["ci/**"]
   workflow_dispatch:
 
 permissions:
@@ -52,7 +50,7 @@ jobs:
         run: |
           docker run --rm --entrypoint promtool \
             -v "$PWD/deploy/onprem/prometheus:/rules:ro" \
-            prom/prometheus:v3.5.0 check rules /rules/alerts.yaml
+            prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 check rules /rules/alerts.yaml
       - name: build the all-in-one image (the tag compose.yaml names)
         run: docker build -f deploy/docker/allinone.Dockerfile -t bomagent-allinone:0.1.0 .
       - name: secrets of the bundle and the CI realm (generated here, masked)
@@ -68,10 +66,12 @@ jobs:
           envsubst '${CI_USER_A_PASSWORD} ${CI_USER_B_PASSWORD}' \
             < deploy/onprem/ci/realm.template.json > deploy/onprem/ci/realm.json
           chmod 644 deploy/onprem/ci/realm.json
+      - name: docker compose version
+        run: docker compose version
       - name: compose config
         run: deploy/onprem/ci/dc.sh config --quiet
-      - name: docker compose up --wait (profile keycloak, fake LLM provider)
-        run: deploy/onprem/ci/dc.sh up -d --wait --wait-timeout 900
+      - name: docker compose up -d, then wait for health (profile keycloak, fake LLM provider)
+        run: deploy/onprem/ci/up.sh
       - name: smoke (readyz, ops check, air-gap, egress, EICAR, isolation)
         run: deploy/onprem/ci/smoke.sh
       - if: failure()

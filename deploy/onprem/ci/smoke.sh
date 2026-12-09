@@ -16,7 +16,7 @@ for _ in $(seq 1 60); do
 done
 test -s /tmp/readyz.json || fail "/readyz did not answer 200 through Caddy"
 cat /tmp/readyz.json; echo
-grep -q '"llm":"fake"' /tmp/readyz.json || fail "readyz does not report the fake LLM provider"
+jq -e '.llm == "fake"' /tmp/readyz.json >/dev/null || fail "readyz does not report the fake LLM provider"
 
 step "bomagent-ops check"
 dc exec -T web bomagent-ops check
@@ -45,7 +45,7 @@ done
 
 step "tokens of the two organisations' users"
 token() { # token <user> <password>
-  dc exec -T -e U="$1" -e P="$2" -e REALM="$realm" web python -c '
+  U="$1" P="$2" REALM="$realm" dc exec -T -e U -e P -e REALM web python -c '
 import json, os, urllib.parse, urllib.request
 body = urllib.parse.urlencode({"grant_type": "password", "client_id": "bomagent-web",
     "username": os.environ["U"], "password": os.environ["P"]}).encode()

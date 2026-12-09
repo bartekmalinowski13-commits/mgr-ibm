@@ -3,17 +3,19 @@
 #  - organisations may be created through the API (the bundle has no operator command yet),
 #  - the bundled Keycloak imports the CI realm (two users in two organisations) and has a fixed
 #    issuer host name, so tokens fetched inside the network match BOMAGENT_OIDC_ISSUER.
-x-fake-llm: &fake-llm
-  BOMAGENT_ALLOW_FAKE_LLM: "true"
-  BOMAGENT_ALLOW_ORGANIZATION_CREATION: "true"
-  BOMAGENT_LLM_GATEWAY_URL: !reset null
-  BOMAGENT_LLM_GATEWAY_KEY_FILE: !reset null
-
 services:
   web:
-    environment: *fake-llm
+    environment:
+      BOMAGENT_ALLOW_FAKE_LLM: "true"
+      BOMAGENT_ALLOW_ORGANIZATION_CREATION: "true"
+      BOMAGENT_LLM_GATEWAY_URL: !reset null
+      BOMAGENT_LLM_GATEWAY_KEY_FILE: !reset null
   worker:
-    environment: *fake-llm
+    environment:
+      BOMAGENT_ALLOW_FAKE_LLM: "true"
+      BOMAGENT_ALLOW_ORGANIZATION_CREATION: "true"
+      BOMAGENT_LLM_GATEWAY_URL: !reset null
+      BOMAGENT_LLM_GATEWAY_KEY_FILE: !reset null
   keycloak:
     command: ["start", "--import-realm"]
     environment:
