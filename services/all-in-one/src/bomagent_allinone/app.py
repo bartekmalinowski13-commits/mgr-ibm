@@ -55,7 +55,7 @@ from bomagent_common.problems import ProblemError, problem_response
 from bomagent_common.shutdown import shutdown_of
 from bomagent_common.storage import InMemoryObjectStore, ObjectStore, make_object_store
 from bomagent_ingest.handler import IngestWorker
-from bomagent_ingest.scanner import ensure_scanner_configured
+from bomagent_ingest.scanner import ensure_real_scanner, ensure_scanner_configured
 from bomagent_kb import KnowledgeBase
 from bomagent_kb_indexer.handler import KbIndexer
 from bomagent_llm.catalog import load_catalog
@@ -361,6 +361,8 @@ def create_app(
         assert queue is not None  # postgres backend (validated in Settings)
         queues[name] = queue
     ingest = IngestWorker(engine, store)
+    if settings.malware_scan_required and settings.runs_workers:
+        ensure_real_scanner(ingest.scanner)  # the built scanner, not only the setting
     effective_chat = chat or default_chat
     handlers: dict[str, Handler] = {
         "ingest": ingest.handle,

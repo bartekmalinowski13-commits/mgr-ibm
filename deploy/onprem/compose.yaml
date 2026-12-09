@@ -115,7 +115,6 @@ services:
     restart: unless-stopped
     depends_on:
       migrate: { condition: service_completed_successfully }
-      clamav: { condition: service_healthy }
     environment:
       <<: *app-env
       BOMAGENT_ROLE: web
@@ -200,6 +199,9 @@ services:
     <<: *hardening
     image: clamav/clamav:1.4.3 # pin by digest at release
     restart: unless-stopped
+    environment:
+      # true in an air-gapped install: freshclam cannot reach the internet (airgap.md)
+      CLAMAV_NO_FRESHCLAMD: "${CLAMAV_NO_FRESHCLAMD-false}"
     volumes: ["clamav_db:/var/lib/clamav"]
     networks: [edge, backend]
     mem_limit: 4g

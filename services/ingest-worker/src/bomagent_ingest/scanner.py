@@ -162,6 +162,16 @@ def ensure_scanner_configured(*, required: bool, address: str | None) -> None:
         )
 
 
+def ensure_real_scanner(scanner: object) -> None:
+    """Second gate, on the scanner that was actually built (it is made from the process
+    environment, separately from the settings): with the requirement on it must be clamd."""
+    if not isinstance(scanner, ClamdScanner):
+        raise ScannerNotConfiguredError(
+            "BOMAGENT_MALWARE_SCAN_REQUIRED is true but the scanner built for the worker is not "
+            "clamd: set BOMAGENT_MALWARE_SCAN_CLAMD_ADDR in the process environment"
+        )
+
+
 def scanner_from_env(env: Mapping[str, str] | None = None) -> FileScanner:
     """ClamAV when ``BOMAGENT_MALWARE_SCAN_CLAMD_ADDR`` is set, else the EICAR scanner."""
     env = os.environ if env is None else env

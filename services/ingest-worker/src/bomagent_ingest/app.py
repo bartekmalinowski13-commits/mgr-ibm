@@ -23,7 +23,7 @@ from bomagent_common.service import Lifespan, create_service_app
 from bomagent_common.shutdown import shutdown_of
 from bomagent_common.telemetry import shutdown_telemetry
 from bomagent_ingest import __version__
-from bomagent_ingest.scanner import ensure_scanner_configured
+from bomagent_ingest.scanner import ensure_real_scanner, ensure_scanner_configured
 
 log = get_logger(__name__)
 
@@ -57,7 +57,10 @@ def build_handler(settings: Settings) -> Handler:
     if settings.database_url is None:
         raise RuntimeError("BOMAGENT_DATABASE_URL is required")
     store = make_object_store(settings, settings.files_bucket)
-    return IngestWorker(make_engine(settings.database_url), store).handle
+    worker = IngestWorker(make_engine(settings.database_url), store)
+    if settings.malware_scan_required:
+        ensure_real_scanner(worker.scanner)
+    return worker.handle
 
 
 def _make_lifespan(settings: Settings, queue: Queue | None, handler: Handler) -> Lifespan:

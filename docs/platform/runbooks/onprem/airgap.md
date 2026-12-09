@@ -19,8 +19,7 @@ vendor reachable from outside the plant (`SECURITY.md`).
 4. Images and updates: images arrive as archives (`docker load`). Verify SHA-256 checksums against values from the advisory
    delivered over a second channel. Signed images, a per-image SBOM and an offline release bundle are planned, not available
    (`SECURITY.md`). Upgrade with [upgrade.md](upgrade.md).
-5. Malware signatures: ClamAV updates need internet; run a private mirror and set `DatabaseMirror` in the freshclam config of
-   the container (`deploy/onprem/README.md`). Without the `clamd` profile only the EICAR test signature is blocked.
+5. Malware signatures: ClamAV always runs in the bundle and a real scanner is required; see "Malware signatures without internet" below.
 6. Private certificates: [tls-and-secrets.md](tls-and-secrets.md) section B, mode `replace`.
 7. Advisories: the product does not phone home or check for updates, so the vendor cannot see your version. Name a security
    contact when you receive the product, report your installed version with every question, and expect advisories and fixed
@@ -29,20 +28,30 @@ vendor reachable from outside the plant (`SECURITY.md`).
 
 ## Malware signatures without internet
 `BOMAGENT_MALWARE_SCAN_REQUIRED=true` (set by the bundle) makes the worker refuse to start unless `BOMAGENT_MALWARE_SCAN_CLAMD_ADDR`
-points at a clamd; without a real scanner only the EICAR test string would be blocked. The `clamav` service is part of the default stack.
-ClamAV only detects what its signature files know, so they must be refreshed by hand on a host without internet:
+points at a clamd and the scanner it built is clamd; without a real scanner only the EICAR test string would be blocked. The `clamav`
+service is part of the default stack and only `worker` waits for it (the `web` role does not scan uploads).
 
-1. On a connected machine download `main.cvd`, `daily.cvd` and `bytecode.cvd` (from the ClamAV mirrors, or from your own private mirror
-   that runs `freshclam`/`cvdupdate`). Check them there with `sigtool --info daily.cvd` and copy them over your approved transfer path.
-2. Copy the three files into the `clamav_db` volume (mounted at `/var/lib/clamav` in the `clamav` container), keeping the owner of the
-   existing files, then `sudo docker compose restart clamav`. Set `CLAMAV_NO_FRESHCLAMD=true` on the service so it does not try to
-   reach the internet; if you run a private mirror instead, set its `DatabaseMirror` in the container's `freshclam.conf`.
-3. Check the signature date: `sudo docker compose exec clamav clamscan --version` prints `ClamAV <version>/<daily number>/<date>`;
-   `sudo docker compose exec clamav sigtool --info /var/lib/clamav/daily.cvd` shows the build time. Refresh at least weekly and record
-   the date in your change log. `sudo docker compose logs worker | grep security_posture` must show `malware_scanner=clamd`.
+First start. The `clamav/clamav` image ships a signature database (as old as the image) and Docker seeds an empty named volume
+(`<project>_clamav_db`, by default `bomagent-onprem_clamav_db`, mounted at `/var/lib/clamav`) from the image on its first mount, so
+clamd starts without internet. Set `CLAMAV_NO_FRESHCLAMD=true` in `.env` for an air-gapped install: freshclam cannot reach the
+internet there and would only fail. Then bring the signatures up to date as below.
+
+Updating signatures by hand:
+1. On a connected machine download `main.cvd`, `daily.cvd` and `bytecode.cvd` (ClamAV mirrors, or your private mirror running
+   `freshclam`/`cvdupdate`) and check them with `sigtool --info daily.cvd`. Move them over your approved transfer path.
+2. In the `clamav_db` volume remove the stale `main.cld`, `daily.cld` and `bytecode.cld` (freshclam writes `.cld` after incremental
+   updates; two files for one database are ambiguous), copy the three `.cvd` files in and make them readable by the image's `clamav`
+   user (`chown clamav:clamav`, mode 644; use the numeric uid of that user in the image).
+3. Reload: `sudo docker compose exec clamav clamdscan --reload` (or `sudo docker compose restart clamav`).
+4. Check the signature date: `sudo docker compose exec clamav sigtool --info /var/lib/clamav/daily.cvd` shows the build time
+   (`clamscan --version` prints `ClamAV <version>/<daily number>/<date>`; add `-d /var/lib/clamav` if it reports another path).
+   Refresh at least weekly and record the date in your change log. `sudo docker compose logs worker | grep security_posture`
+   must show `malware_scanner=clamd`.
 
 If clamd is down or still loading signatures, the worker cannot scan: uploads wait in the queue and are retried, and a file is never
 treated as clean (fail closed). They continue by themselves once `docker compose ps` shows `clamav` healthy.
+
+Verified by: the on-prem compose CI job (planned, T-43). The commands above were not run during the audit.
 
 ## Check that it worked
 The check exits 0; `sudo docker compose logs web | grep security_posture` shows no public destination; a design file can be

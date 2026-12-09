@@ -59,13 +59,19 @@ def test_the_bundle_has_the_expected_services_and_profiles() -> None:
 def test_a_real_malware_scanner_is_required_and_part_of_the_default_stack() -> None:
     assert not SERVICES["clamav"].get("profiles")
     for name in ("web", "worker"):
-        env = _environment(SERVICES[name])
-        assert env["BOMAGENT_MALWARE_SCAN_REQUIRED"] == "true", name
-        assert "clamav" in SERVICES[name]["depends_on"], name
-        assert SERVICES[name]["depends_on"]["clamav"] == {"condition": "service_healthy"}, name
+        assert _environment(SERVICES[name])["BOMAGENT_MALWARE_SCAN_REQUIRED"] == "true", name
+    # only the worker scans uploads; the web role consumes no queue
+    assert SERVICES["worker"]["depends_on"]["clamav"] == {"condition": "service_healthy"}
+    assert "clamav" not in SERVICES["web"]["depends_on"]
+    assert (
+        _environment(SERVICES["worker"])["BOMAGENT_MALWARE_SCAN_CLAMD_ADDR"]
+        == "${BOMAGENT_MALWARE_SCAN_CLAMD_ADDR-tcp://clamav:3310}"
+    )
+    assert (
+        _environment(SERVICES["clamav"])["CLAMAV_NO_FRESHCLAMD"] == "${CLAMAV_NO_FRESHCLAMD-false}"
+    )
     example = (BUNDLE / ".env.example").read_text(encoding="utf-8")
     assert "BOMAGENT_MALWARE_SCAN_CLAMD_ADDR=tcp://clamav:3310" in example
-    assert "tcp://clamav:3310" in COMPOSE_TEXT  # the compose default
 
 
 def test_no_default_secret_values() -> None:
