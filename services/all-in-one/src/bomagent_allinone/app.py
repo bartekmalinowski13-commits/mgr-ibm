@@ -38,7 +38,7 @@ from bomagent_agents.retrieval import Retriever
 from bomagent_allinone.posture import log_security_posture, security_posture
 from bomagent_api.app import Settings as ApiSettings
 from bomagent_api.app import create_app as create_api
-from bomagent_api.app import require_https
+from bomagent_api.app import enforce_egress_policy, require_https
 from bomagent_common.config import QueueBackend
 from bomagent_common.db import make_engine
 from bomagent_common.logging import get_logger
@@ -57,6 +57,7 @@ from bomagent_common.storage import InMemoryObjectStore, ObjectStore, make_objec
 from bomagent_ingest.handler import IngestWorker
 from bomagent_kb import KnowledgeBase
 from bomagent_kb_indexer.handler import KbIndexer
+from bomagent_llm.catalog import load_catalog
 from bomagent_llm.chat import ChatClient, FakeChat, GatewayChat
 from bomagent_llm.embeddings import EmbeddingClient, GatewayEmbeddings, HashingEmbeddings
 from bomagent_llm.eu_guard import is_private_endpoint
@@ -247,9 +248,10 @@ class Settings(ApiSettings):
         if not local:
             # Supabase is reached over the internet; so is the gateway unless it is another
             # Fly app of the same organisation on the private 6PN network (``*.internal``)
-            require_https(self, (*self._HTTPS_ONLY, "supabase_url"))
+            hosts = self.private_hosts
+            require_https(self, (*self._HTTPS_ONLY, "supabase_url"), private_hosts=hosts)
             if not _is_private_network_url(self.llm_gateway_url):
-                require_https(self, ("llm_gateway_url",))
+                require_https(self, ("llm_gateway_url",), private_hosts=hosts)
         return self
 
 
@@ -330,6 +332,7 @@ def create_app(
             "BOMAGENT_DATABASE_URL (app role) and BOMAGENT_PLATFORM_DATABASE_URL (platform"
             " role) are required (or their _PASSWORD + BOMAGENT_DATABASE_HOST)"
         )
+    enforce_egress_policy(settings, load_catalog(), own_store=store is None)  # fail fast
     if store is None:
         store = (
             make_object_store(settings, settings.files_bucket)

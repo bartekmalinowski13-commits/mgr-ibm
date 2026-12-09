@@ -94,6 +94,7 @@ def test_posture_reports_demo_settings_in_local():
         "audit_anchors": "none",
         "client_ip_header": False,
         "mfa_enforced": False,
+        "egress_policy": "eu",
     }
 
 

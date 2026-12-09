@@ -36,6 +36,14 @@ package only composes them.
 
 Environment variables and secrets: `deploy/supabase/README.md`.
 
+## Egress policy (ADR-0024, proposed)
+
+`BOMAGENT_EGRESS_POLICY=local-only` (default `eu`) and `BOMAGENT_EGRESS_ALLOWED_HOSTS` come from the
+API settings (see `services/api/README.md`). Outside local/test the gateway URL (and
+`BOMAGENT_SUPABASE_URL`) normally must be `https://`; under `local-only` an `http://` URL is
+accepted when the host is private or allow-listed. Start-up fails when anything would leave the
+plant (enabled hosted model, public endpoint, no S3-compatible endpoint).
+
 ## Testing
 
 ```bash

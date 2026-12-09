@@ -58,6 +58,7 @@ def security_posture(settings: Settings, app_state: Any) -> dict[str, str | bool
         "audit_anchors": _anchors(settings),
         "client_ip_header": bool(settings.client_ip_header),
         "mfa_enforced": bool(settings.mfa_enforced),
+        "egress_policy": str(settings.egress_policy),
     }
 
 
