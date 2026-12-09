@@ -45,6 +45,16 @@ regenerate with `just openapi`; a test fails when it drifts).
   all-in-one `supabase_url`) is public, or when no S3-compatible endpoint is set outside
   local/test (the store would be AWS S3). Switch the hosted catalogue entries off with
   `disable_hosted: true` in the `BOMAGENT_CATALOG_OVERRIDE` file.
+- **On-prem switches (T-06):** `BOMAGENT_ALLOW_ORGANIZATION_CREATION=false` closes self-service
+  `POST /v1/organizations` (403 `organization-creation-disabled`; the installer / platform role
+  still creates organisations; default `true`). `BOMAGENT_API_KEY_MAX_DAYS` (unset by default = no cap, expiry optional as before; the on-prem
+  compose bundle sets it to 365) caps the lifetime of new API keys: a request without
+  `expires_in_days` gets an expiry of the cap, a longer one is refused (422
+  `api-key-expiry-too-long`), a shorter one is kept; existing keys are untouched and a rotation
+  keeps the old expiry. The request schema itself allows at most 730 days. `BOMAGENT_MAX_UPLOAD_MB` (default 64) is the largest project file (413 `file-too-large`;
+  the `Content-Length` guard uses the same value). The CAD parsers refuse files above their own
+  `MAX_FILE_BYTES` (64 MiB, not configurable), so the effective limit is capped at 64 MiB and a
+  larger value logs `upload_limit_capped` at start-up; raising it needs a parser change.
 - **Step-up MFA (SEC-06, off by default):** `BOMAGENT_MFA_ENFORCED=true` makes `authz.MFA_ACTIONS`
   (member manage/invite, API key management, SSO management, organisation update) need a
   token that proves a second factor - top-level `aal` of `aal2`/`aal3` (Supabase after a TOTP

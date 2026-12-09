@@ -36,6 +36,7 @@ from bomagent_api.sso import (
     InMemoryIdentityProviders,
     StaticTxtResolver,
 )
+from bomagent_cad.base import MAX_FILE_BYTES
 from bomagent_common.audit_anchor import AnchorSink, FileAnchorSink, S3AnchorSink
 from bomagent_common.config import ServiceSettings
 from bomagent_common.db import make_engine, ping
@@ -55,12 +56,12 @@ from bomagent_llm.eu_guard import EgressPolicy, check_local_only, is_private_end
 MULTIPART_OVERHEAD = 64 * 1024  # multipart boundaries and part headers
 
 
-def _upload_limit(method: str, path: str) -> int | None:
+def _upload_limit(method: str, path: str, max_upload: int = MAX_UPLOAD) -> int | None:
     """Largest accepted body of an upload endpoint (checked before the body is read)."""
     if method != "POST":
         return None
     if path.endswith("/files"):
-        return MAX_UPLOAD
+        return max_upload
     if path == "/v1/kb/documents":
         return MAX_DOCUMENT
     if path.endswith("/evaluation"):
@@ -205,6 +206,19 @@ class Settings(ServiceSettings):
     #: add the ``[Sample] ...`` projects to every new organisation (and allow the owner to
     #: re-add them). Unset: on in local/test/dev, off in staging/prod until enabled explicitly.
     seed_samples: bool | None = None
+    #: on-prem switches (T-06). ``allow_organization_creation=false`` closes self-service
+    #: ``POST /v1/organizations`` (a closed install has the organisation the installer made);
+    #: ``api_key_max_days`` (unset = no cap) is the longest lifetime of a new API key;
+    #: ``max_upload_mb`` is the largest project file, capped at the parser's own limit.
+    allow_organization_creation: bool = True
+    api_key_max_days: int | None = Field(default=None, ge=1)
+    max_upload_mb: int = Field(default=64, ge=1)
+
+    @property
+    def upload_limit_bytes(self) -> int:
+        """The configured upload limit, never above ``bomagent_cad.base.MAX_FILE_BYTES``: the
+        parsers refuse larger files, so a bigger upload would be accepted and then fail."""
+        return min(self.max_upload_mb * 1024 * 1024, MAX_FILE_BYTES)
 
     @property
     def docs_enabled(self) -> bool:
@@ -283,6 +297,15 @@ def _install_flags(app: FastAPI, settings: Settings) -> None:
     app.state.cognito_domain = settings.cognito_domain
     app.state.cognito_user_pool_id = settings.cognito_user_pool_id
     app.state.samples_enabled = settings.samples_enabled
+    app.state.allow_organization_creation = settings.allow_organization_creation
+    app.state.api_key_max_days = settings.api_key_max_days
+    app.state.upload_limit_bytes = settings.upload_limit_bytes
+    if settings.max_upload_mb * 1024 * 1024 > MAX_FILE_BYTES:
+        log.warning(
+            "upload_limit_capped",
+            setting="BOMAGENT_MAX_UPLOAD_MB",
+            effective_mb=MAX_FILE_BYTES // (1024 * 1024),
+        )
     app.state.sso_max_auth_age_s = settings.sso_max_auth_age_s
 
 
@@ -531,7 +554,9 @@ def _install_guards(app: FastAPI, settings: Settings) -> None:
         if b"%00" in raw.lower() or b"\x00" in raw or "\x00" in request.url.path:
             err = ProblemError(400, "Bad Request", "NUL characters are not allowed in the URL")
             return problem_response(err.problem, request)
-        limit = _upload_limit(request.method, request.url.path)
+        limit = _upload_limit(
+            request.method, request.url.path, request.app.state.upload_limit_bytes
+        )
         if limit is not None:
             length = request.headers.get("content-length", "")
             if not (length.isascii() and length.isdigit()):
