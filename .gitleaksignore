@@ -1,0 +1,8 @@
+# Reviewed false positives (see docs/audit/onprem/BASELINE.md). Fingerprint = commit:file:rule:line.
+# Variable name next to object_key (an object-store key), not a credential.
+47fe80b6183fc5ce4cc0bc4b3a0c371175089d00:services/api/src/bomagent_api/services/projects.py:generic-api-key:330
+# Test constant starting with "test" (file no longer exists).
+b63d54a636eed93514b94f0f88d33948bd82acd9:services/api/tests/conftest.py:generic-api-key:25
+# Made-up test values for the "generated secret is accepted outside local" test (not credentials).
+c5abfc2dabdf0c5c6b75ee9fd276f7f69bfea356:packages/py/platform-common/tests/test_secret_files.py:generic-api-key:126
+c5abfc2dabdf0c5c6b75ee9fd276f7f69bfea356:packages/py/platform-common/tests/test_secret_files.py:generic-api-key:128

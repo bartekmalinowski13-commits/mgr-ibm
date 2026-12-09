@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -25,6 +26,22 @@ exit 0
 """
 
 
+def hermetic_path(shims: Path) -> str:
+    """PATH with the shim directory first and no directory that holds a real fly/flyctl.
+
+    The scripts under test must never reach the developer's real Fly CLI (and account).
+    """
+    dirs = [
+        d
+        for d in os.environ["PATH"].split(os.pathsep)
+        if d and not any(os.access(os.path.join(d, n), os.X_OK) for n in ("fly", "flyctl"))
+    ]
+    path = os.pathsep.join([str(shims), *dirs])
+    assert shutil.which("fly", path=path) == str(shims / "fly")
+    assert shutil.which("flyctl", path=path) is None
+    return path
+
+
 @pytest.fixture
 def env(tmp_path):
     shims = tmp_path / "bin"
@@ -38,7 +55,7 @@ def env(tmp_path):
     log.write_text("")
     return {
         **os.environ,
-        "PATH": f"{shims}:{os.environ['PATH']}",
+        "PATH": hermetic_path(shims),
         "HOME": str(home),
         "SHIM_LOG": str(log),
         "SHIM_APPS": (

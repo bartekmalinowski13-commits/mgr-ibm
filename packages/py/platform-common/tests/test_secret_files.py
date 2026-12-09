@@ -123,9 +123,10 @@ def test_generated_secret_is_accepted_outside_local(monkeypatch):
     from bomagent_common.config import ServiceSettings
 
     monkeypatch.setenv("BOMAGENT_ENVIRONMENT", "prod")
-    monkeypatch.setenv("BOMAGENT_DATABASE_PASSWORD", "Zk3-generated-9fQ")
-    monkeypatch.setenv("BOMAGENT_DATABASE_URL", "postgresql+psycopg://u:Zk3-generated-9fQ@h/d")
-    assert ServiceSettings().database_password == "Zk3-generated-9fQ"
+    generated = "Zk3-generated-9fQ"  # gitleaks:allow (made-up test value)
+    monkeypatch.setenv("BOMAGENT_DATABASE_PASSWORD", generated)
+    monkeypatch.setenv("BOMAGENT_DATABASE_URL", f"postgresql+psycopg://u:{generated}@h/d")
+    assert ServiceSettings().database_password == generated
 
 
 @pytest.mark.parametrize("field", ["database_url", "platform_database_url"])

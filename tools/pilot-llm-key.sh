@@ -15,7 +15,7 @@
 # with a new --alias, check /readyz, then run with --delete-only --delete-alias <old alias>.
 set -euo pipefail
 case $- in *x*) echo "Refusing to run with tracing (set -x): it would print the keys." >&2; exit 1 ;; esac
-export PATH="/opt/homebrew/bin:$PATH"
+export PATH="$PATH:/opt/homebrew/bin"
 GATEWAY_APP="${GATEWAY_APP:-mgr-ibm-llm-gateway}"
 MAIN_APP="${MAIN_APP:-mgr-ibm-bomagent}"
 ALIAS="bomagent-pilot-$(date +%Y%m%d)"

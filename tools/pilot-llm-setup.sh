@@ -10,7 +10,7 @@
 # secret and shown ONCE in this terminal (save it in your password manager). The app does not
 # use the master key: create its limited virtual key with tools/pilot-llm-key.sh.
 set -euo pipefail
-export PATH="/opt/homebrew/bin:$PATH"
+export PATH="$PATH:/opt/homebrew/bin"
 GATEWAY_APP="mgr-ibm-llm-gateway"
 MAIN_APP="mgr-ibm-bomagent"
 
