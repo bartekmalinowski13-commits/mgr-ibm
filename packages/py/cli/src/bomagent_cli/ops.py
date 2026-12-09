@@ -39,6 +39,7 @@ from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.exc import ProgrammingError
 
 import bomagent_migrations
+from bomagent_cli.audit_export import audit_export
 from bomagent_common.config import ServiceSettings
 from bomagent_common.queue_stats import QUEUE_DEPTH_SQL
 from bomagent_common.storage import make_object_store
@@ -81,6 +82,9 @@ QUERIES: dict[str, tuple[str, str]] = {
 
 def redact(name: str, value: str) -> str:
     return "<set, hidden>" if any(m in name.upper() for m in _SECRET_MARKERS) else value
+
+
+app.command("audit-export")(audit_export)
 
 
 @app.command()
