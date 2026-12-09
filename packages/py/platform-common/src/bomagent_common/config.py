@@ -125,6 +125,11 @@ class ServiceSettings(BaseSettings):
     s3_region: str | None = None
     s3_force_path_style: bool = False
 
+    # Single-host installs: keep objects in this directory (``<dir>/<bucket>/tenants/...``)
+    # instead of S3. Set = the filesystem store wins over every S3 setting. The directory
+    # must be a persistent volume; presigned links (org export download) are not available.
+    object_store_dir: str | None = None
+
     @classmethod
     def settings_customise_sources(
         cls,
