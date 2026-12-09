@@ -45,15 +45,28 @@ const DEFAULT_SCOPES = "openid email profile";
 type Endpoints = { authorization: string; token: string; endSession?: string };
 
 /** What answers the runs: `demo` = the deterministic fake model (BOMs are illustrative). */
-export type RuntimeInfo = { mode: "demo" | "live"; llm?: string; embeddings?: string };
+export type RuntimeInfo = {
+  mode: "demo" | "live";
+  llm?: string;
+  embeddings?: string;
+  /** false = the A/B variant choice is hidden and runs use variant B (on-prem bundle) */
+  researchMode: boolean;
+};
 
-type DeploymentConfig = { auth?: AuthConfig } & Partial<RuntimeInfo>;
+type DeploymentConfig = {
+  auth?: AuthConfig;
+  mode?: "demo" | "live";
+  llm?: string;
+  embeddings?: string;
+  research_mode?: boolean;
+};
 
 export function parseRuntime(cfg: DeploymentConfig | undefined): RuntimeInfo {
   return {
     mode: cfg?.mode === "demo" ? "demo" : "live",
     llm: cfg?.llm,
     embeddings: cfg?.embeddings,
+    researchMode: cfg?.research_mode !== false,
   };
 }
 

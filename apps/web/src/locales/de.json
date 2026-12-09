@@ -218,6 +218,17 @@
     "uploaded_one": "{{count}} Datei hochgeladen",
     "uploaded_other": "{{count}} Dateien hochgeladen"
   },
+  "parseReport": {
+    "title": "Analysebericht",
+    "format": "Format",
+    "components": "Bauteile",
+    "confidence": "Konfidenz",
+    "limitations": "Einschränkungen",
+    "noLimitations": "Keine Einschränkungen gemeldet.",
+    "more_one": "und {{count}} weitere nicht angezeigt",
+    "more_other": "und {{count}} weitere nicht angezeigt",
+    "failed": "Diese Datei konnte nicht gelesen werden. Prüfen Sie, ob es eine unterstützte, unbeschädigte Entwurfsdatei ist, und laden Sie sie erneut hoch."
+  },
   "newRun": {
     "title": "Neuer Lauf",
     "lead": "Wählen Sie ein Projekt, eine Systemvariante und ein Modell. Das Ergebnis sehen Sie live.",
@@ -257,7 +268,8 @@
     "sampleNote": "Beispielprojekt: Die Geräteanforderungen sind ausgefüllt; Sie können sie ändern.",
     "version": "Version",
     "versionHint": "Der Lauf liest genau die Dateien dieser Version.",
-    "notReady": "nicht bereit"
+    "notReady": "nicht bereit",
+    "leadSimple": "Wählen Sie ein Projekt und ein Modell. Das Ergebnis sehen Sie live."
   },
   "run": {
     "title": "Lauf",
@@ -411,7 +423,8 @@
       "label": "Positionsfilter",
       "all": "Alle",
       "findings": "Mit Befunden",
-      "agent": "LLM-Entscheidungen"
+      "agent": "LLM-Entscheidungen",
+      "review": "Zu prüfen"
     },
     "legend": {
       "parser": "aus Datei",

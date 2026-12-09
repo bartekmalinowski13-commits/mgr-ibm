@@ -150,6 +150,10 @@ class Settings(ApiSettings):
     #: ``web`` = API + SPA only, ``worker`` = the queue consumers only (no SPA, no sign-in
     #: config, no outbox relay/reaper); lets Fly run them as separate process groups
     role: Literal["all", "web", "worker"] = "all"
+    #: the SPA offers the A/B variant choice and variant badges (the thesis experiment); off =
+    #: the SPA hides them and starts variant B. Served in ``/config.json``
+    #: (``BOMAGENT_RESEARCH_MODE``); the API, ``bomagent experiment`` and stored runs are unchanged
+    research_mode: bool = True
     #: refuse to start the workers without a real scanner (on-prem bundle sets it)
     malware_scan_required: bool = False
     malware_scan_clamd_addr: str | None = None  # BOMAGENT_MALWARE_SCAN_CLAMD_ADDR
@@ -541,6 +545,7 @@ def _install_frontend(app: FastAPI, settings: Settings) -> None:
             "mode": "demo" if app.state.demo else "live",
             "llm": app.state.readyz_info["llm"],
             "embeddings": app.state.readyz_info["embeddings"],
+            "research_mode": settings.research_mode,
         }
         if settings.auth_mode == "local":
             return JSONResponse({"auth": {"mode": "local"}, **runtime})

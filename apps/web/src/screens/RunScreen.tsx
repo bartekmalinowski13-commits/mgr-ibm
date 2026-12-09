@@ -18,7 +18,7 @@ import { formatDate, formatDuration, formatNumber } from "../lib/format";
 import { useIntentKeys } from "../lib/idempotency";
 import { SheetSlot, usePageTitle } from "../lib/layout";
 import { formatEur } from "../lib/provenance";
-import { useModelLabel, useProjects, useRuns } from "../lib/queries";
+import { useModelLabel, useProjects, useResearchMode, useRuns } from "../lib/queries";
 import { revisionName } from "../lib/revisions";
 import { useSession } from "../lib/session";
 import {
@@ -98,6 +98,7 @@ export function RunScreen() {
   const navigate = useNavigate();
   const keys = useIntentKeys();
   const modelLabel = useModelLabel();
+  const researchMode = useResearchMode();
   const [rerunning, setRerunning] = useState(false);
   const run = useQuery({
     queryKey: ["run", orgId, runId],
@@ -279,13 +280,15 @@ export function RunScreen() {
         ) : null}
       </SheetSlot>
       <SheetSlot name="chips">
-        {pairs.map((p) => (
-          <VariantChip
-            key={p.run.id}
-            variant={p.run.variant}
-            label={t(`variants.${p.run.variant}`, { defaultValue: p.run.variant })}
-          />
-        ))}
+        {researchMode
+          ? pairs.map((p) => (
+              <VariantChip
+                key={p.run.id}
+                variant={p.run.variant}
+                label={t(`variants.${p.run.variant}`, { defaultValue: p.run.variant })}
+              />
+            ))
+          : null}
         <RunStatus status={status} />
       </SheetSlot>
       <SheetSlot name="actions">

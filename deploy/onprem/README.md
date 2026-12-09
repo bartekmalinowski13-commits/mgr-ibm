@@ -114,7 +114,8 @@ for the secret and was not run while this bundle was written: treat it as unveri
   for a fully air-gapped plant).
 
 Organisations are created by the operator, not by users (`BOMAGENT_ALLOW_ORGANIZATION_CREATION=false`);
-API keys expire after at most 365 days (`BOMAGENT_API_KEY_MAX_DAYS`). `postgres`, `clamav`, `ollama`,
+API keys expire after at most 365 days (`BOMAGENT_API_KEY_MAX_DAYS`). The web UI runs without the research
+A/B choice (`BOMAGENT_RESEARCH_MODE=false`): new runs use the hybrid variant and variant badges are hidden. `postgres`, `clamav`, `ollama`,
 `vllm` and `keycloak` run the vendors' images with `no-new-privileges`, memory limits and log rotation
 but without `read_only`/`cap_drop`/non-root user (their entrypoints need root to start); only the
 application services and the proxy carry the full hardening.

@@ -218,6 +218,17 @@
     "uploaded_one": "Uploaded {{count}} file",
     "uploaded_other": "Uploaded {{count}} files"
   },
+  "parseReport": {
+    "title": "Parse report",
+    "format": "Format",
+    "components": "Components",
+    "confidence": "Confidence",
+    "limitations": "Limitations",
+    "noLimitations": "No limitations reported.",
+    "more_one": "and {{count}} more not shown",
+    "more_other": "and {{count}} more not shown",
+    "failed": "This file could not be read. Check that it is a supported, undamaged design file and upload it again."
+  },
   "newRun": {
     "title": "New run",
     "lead": "Pick a project, a system variant and a model. You will see the result live.",
@@ -257,7 +268,8 @@
     "sampleNote": "Sample project: the device requirements are filled in; you can change them.",
     "version": "Version",
     "versionHint": "The run reads exactly the files of this version.",
-    "notReady": "not ready"
+    "notReady": "not ready",
+    "leadSimple": "Pick a project and a model. You will see the result live."
   },
   "run": {
     "title": "Run",
@@ -411,7 +423,8 @@
       "label": "Line filter",
       "all": "All",
       "findings": "With findings",
-      "agent": "LLM decisions"
+      "agent": "LLM decisions",
+      "review": "Needs review"
     },
     "legend": {
       "parser": "from file",
