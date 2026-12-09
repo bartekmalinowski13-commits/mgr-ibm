@@ -5,6 +5,7 @@ import contextlib
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI
+from pydantic import model_validator
 
 from bomagent_common.config import ServiceSettings
 from bomagent_common.db import make_engine, ping
@@ -22,6 +23,7 @@ from bomagent_common.service import Lifespan, create_service_app
 from bomagent_common.shutdown import shutdown_of
 from bomagent_common.telemetry import shutdown_telemetry
 from bomagent_ingest import __version__
+from bomagent_ingest.scanner import ensure_scanner_configured
 
 log = get_logger(__name__)
 
@@ -35,6 +37,17 @@ class Settings(ServiceSettings):
     #: released (inside ECS's default 30 s stop timeout)
     consumer_stop_grace_s: float = 20.0
     files_bucket: str = "bomagent-local-files"
+    #: refuse to start without a real scanner (clamd); off = the EICAR-only fallback may run
+    malware_scan_required: bool = False
+    #: ``BOMAGENT_MALWARE_SCAN_CLAMD_ADDR`` (also read by the scanner factory from the env)
+    malware_scan_clamd_addr: str | None = None
+
+    @model_validator(mode="after")
+    def _scanner_required(self) -> Settings:
+        ensure_scanner_configured(
+            required=self.malware_scan_required, address=self.malware_scan_clamd_addr
+        )
+        return self
 
 
 def build_handler(settings: Settings) -> Handler:

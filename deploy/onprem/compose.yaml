@@ -50,7 +50,10 @@ x-app-env: &app-env
   BOMAGENT_CLIENT_IP_HEADER: X-Real-IP # set by the proxy (Caddyfile), never by the client
   BOMAGENT_AUDIT_IP_MODE: "${BOMAGENT_AUDIT_IP_MODE:?set full, truncated or off in .env}"
   BOMAGENT_CSP_CONNECT_SRC: "${BOMAGENT_CSP_CONNECT_SRC-}"
-  BOMAGENT_MALWARE_SCAN_CLAMD_ADDR: "${BOMAGENT_MALWARE_SCAN_CLAMD_ADDR-}"
+  # a real scanner is required: the worker refuses to start without a clamd address, and
+  # uploads wait (fail closed) while clamd is down
+  BOMAGENT_MALWARE_SCAN_REQUIRED: "true"
+  BOMAGENT_MALWARE_SCAN_CLAMD_ADDR: "${BOMAGENT_MALWARE_SCAN_CLAMD_ADDR-tcp://clamav:3310}"
   # Customer CA for an IdP/model endpoint with a private certificate: mount the PEM file
   # (volumes of web and worker) and uncomment. "append" (default) adds it to the public
   # roots; "replace" trusts only this CA (fully air-gapped).
@@ -112,6 +115,7 @@ services:
     restart: unless-stopped
     depends_on:
       migrate: { condition: service_completed_successfully }
+      clamav: { condition: service_healthy }
     environment:
       <<: *app-env
       BOMAGENT_ROLE: web
@@ -140,6 +144,7 @@ services:
     restart: unless-stopped
     depends_on:
       migrate: { condition: service_completed_successfully }
+      clamav: { condition: service_healthy }
     environment:
       <<: *app-env
       BOMAGENT_ROLE: worker
@@ -188,15 +193,12 @@ services:
       timeout: 5s
       retries: 6
 
-  # ---------------------------------------------------------------- optional (profiles)
-  # Malware scanning of uploads: COMPOSE_PROFILES=clamd and
-  # BOMAGENT_MALWARE_SCAN_CLAMD_ADDR=tcp://clamav:3310. Without it only the EICAR test
-  # signature is blocked. Signatures update over the internet (freshclam); in an air gap
-  # point freshclam at a private mirror (README).
+  # Malware scanning of uploads (BOMAGENT_MALWARE_SCAN_REQUIRED=true): part of the default
+  # stack. Signatures update over the internet (freshclam); in an air gap copy the .cvd files
+  # in or point freshclam at a private mirror (docs/platform/runbooks/onprem/airgap.md).
   clamav:
     <<: *hardening
     image: clamav/clamav:1.4.3 # pin by digest at release
-    profiles: ["clamd"]
     restart: unless-stopped
     volumes: ["clamav_db:/var/lib/clamav"]
     networks: [edge, backend]

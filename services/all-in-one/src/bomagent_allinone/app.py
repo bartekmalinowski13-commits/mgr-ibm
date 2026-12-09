@@ -55,6 +55,7 @@ from bomagent_common.problems import ProblemError, problem_response
 from bomagent_common.shutdown import shutdown_of
 from bomagent_common.storage import InMemoryObjectStore, ObjectStore, make_object_store
 from bomagent_ingest.handler import IngestWorker
+from bomagent_ingest.scanner import ensure_scanner_configured
 from bomagent_kb import KnowledgeBase
 from bomagent_kb_indexer.handler import KbIndexer
 from bomagent_llm.catalog import load_catalog
@@ -149,6 +150,9 @@ class Settings(ApiSettings):
     #: ``web`` = API + SPA only, ``worker`` = the queue consumers only (no SPA, no sign-in
     #: config, no outbox relay/reaper); lets Fly run them as separate process groups
     role: Literal["all", "web", "worker"] = "all"
+    #: refuse to start the workers without a real scanner (on-prem bundle sets it)
+    malware_scan_required: bool = False
+    malware_scan_clamd_addr: str | None = None  # BOMAGENT_MALWARE_SCAN_CLAMD_ADDR
     start_workers: bool = True
     queue_wait_seconds: int = 5
     db_pool_size: int = 5  # app role; the platform role uses 2 (mind the pooler's limits)
@@ -215,6 +219,14 @@ class Settings(ApiSettings):
             raise ValueError(
                 "BOMAGENT_OIDC_REDIRECT_URI is required outside local/test when "
                 "BOMAGENT_OIDC_CLIENT_ID is set"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _scanner_required(self) -> Self:
+        if self.runs_workers:  # the processes that consume the ingest queue
+            ensure_scanner_configured(
+                required=self.malware_scan_required, address=self.malware_scan_clamd_addr
             )
         return self
 

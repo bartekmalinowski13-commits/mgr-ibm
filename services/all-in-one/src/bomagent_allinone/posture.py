@@ -1,5 +1,6 @@
-"""Startup security posture: one structured log line (and a ``/readyz`` field) that tells the
-operator's IT which security-relevant settings this process really runs with.
+"""Startup security posture: one structured log line that tells the operator's IT which
+security-relevant settings this process really runs with. It is only logged: it is not served
+by the health or readiness endpoints.
 
 Every value is derived from the objects and settings the app actually built (not from what
 was asked for) and is a short fixed label or a boolean - never a URL, a key or a password.

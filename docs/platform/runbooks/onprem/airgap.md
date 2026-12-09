@@ -27,6 +27,23 @@ vendor reachable from outside the plant (`SECURITY.md`).
    bundles through the channel you agreed.
 8. Verify the policy: `bomagent-ops airgap-check --strict` ([diagnostics.md](diagnostics.md)) must exit 0.
 
+## Malware signatures without internet
+`BOMAGENT_MALWARE_SCAN_REQUIRED=true` (set by the bundle) makes the worker refuse to start unless `BOMAGENT_MALWARE_SCAN_CLAMD_ADDR`
+points at a clamd; without a real scanner only the EICAR test string would be blocked. The `clamav` service is part of the default stack.
+ClamAV only detects what its signature files know, so they must be refreshed by hand on a host without internet:
+
+1. On a connected machine download `main.cvd`, `daily.cvd` and `bytecode.cvd` (from the ClamAV mirrors, or from your own private mirror
+   that runs `freshclam`/`cvdupdate`). Check them there with `sigtool --info daily.cvd` and copy them over your approved transfer path.
+2. Copy the three files into the `clamav_db` volume (mounted at `/var/lib/clamav` in the `clamav` container), keeping the owner of the
+   existing files, then `sudo docker compose restart clamav`. Set `CLAMAV_NO_FRESHCLAMD=true` on the service so it does not try to
+   reach the internet; if you run a private mirror instead, set its `DatabaseMirror` in the container's `freshclam.conf`.
+3. Check the signature date: `sudo docker compose exec clamav clamscan --version` prints `ClamAV <version>/<daily number>/<date>`;
+   `sudo docker compose exec clamav sigtool --info /var/lib/clamav/daily.cvd` shows the build time. Refresh at least weekly and record
+   the date in your change log. `sudo docker compose logs worker | grep security_posture` must show `malware_scanner=clamd`.
+
+If clamd is down or still loading signatures, the worker cannot scan: uploads wait in the queue and are retried, and a file is never
+treated as clean (fail closed). They continue by themselves once `docker compose ps` shows `clamav` healthy.
+
 ## Check that it worked
 The check exits 0; `sudo docker compose logs web | grep security_posture` shows no public destination; a design file can be
 uploaded and a run completes against the local model.

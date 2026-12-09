@@ -47,14 +47,25 @@ def test_the_bundle_has_the_expected_services_and_profiles() -> None:
     assert {"postgres", "migrate", "web", "worker", "proxy"} <= set(SERVICES)
     assert set(_app_services()) == {"migrate", "web", "worker"}
     profiles = {n: s.get("profiles") for n, s in SERVICES.items() if s.get("profiles")}
-    assert profiles == {
-        "clamav": ["clamd"],
+    assert profiles == {  # clamav is part of the default stack: scanning is required
         "ollama": ["ollama"],
         "vllm": ["vllm"],
         "keycloak": ["keycloak"],
     }
     assert _environment(SERVICES["web"])["BOMAGENT_ROLE"] == "web"
     assert _environment(SERVICES["worker"])["BOMAGENT_ROLE"] == "worker"
+
+
+def test_a_real_malware_scanner_is_required_and_part_of_the_default_stack() -> None:
+    assert not SERVICES["clamav"].get("profiles")
+    for name in ("web", "worker"):
+        env = _environment(SERVICES[name])
+        assert env["BOMAGENT_MALWARE_SCAN_REQUIRED"] == "true", name
+        assert "clamav" in SERVICES[name]["depends_on"], name
+        assert SERVICES[name]["depends_on"]["clamav"] == {"condition": "service_healthy"}, name
+    example = (BUNDLE / ".env.example").read_text(encoding="utf-8")
+    assert "BOMAGENT_MALWARE_SCAN_CLAMD_ADDR=tcp://clamav:3310" in example
+    assert "tcp://clamav:3310" in COMPOSE_TEXT  # the compose default
 
 
 def test_no_default_secret_values() -> None:
@@ -292,6 +303,9 @@ def test_the_settings_of_the_bundle_pass_the_startup_checks(
     assert settings.allow_organization_creation is False
     assert settings.api_key_max_days == 365
     assert settings.object_store_dir == "/var/lib/bomagent/objects"
+    if service == "worker":
+        assert settings.malware_scan_required is True
+        assert settings.malware_scan_clamd_addr == "tcp://clamav:3310"
 
 
 def test_the_catalogue_override_is_shipped_and_mounted_read_only() -> None:
