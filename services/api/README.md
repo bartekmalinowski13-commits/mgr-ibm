@@ -81,7 +81,9 @@ regenerate with `just openapi`; a test fails when it drifts).
   in-memory when unset in local/test) or `postgres` (`PostgresQueue` on
   `app.queue_messages`; the API only inserts, with the app role in the tenant's context).
   The outbox relay delivers to whichever backend is configured.
-- **Maintenance loop:** outbox relay (a row is retried up to 10 times, then marked dead
+- **Maintenance loop:** each sweep runs only while holding a PostgreSQL session-level advisory lock
+  (`MAINTENANCE_LOCK_KEY`), so with several web replicas one sweeps at a time and the others skip
+  that sweep (DEBUG log `maintenance_sweep_skipped_not_leader`); outbox relay (a row is retried up to 10 times, then marked dead
   with `last_error` and logged as `outbox_message_dead`), deletion of sent outbox rows
   older than 7 days, stuck-run reaper (a `running` run idle - no start, takeover or checkpoint - for `run_timeout_s`), and the reaper of work whose queue message
   dead-lettered: project files still `uploaded` and KB documents still `pending`/`indexing`
