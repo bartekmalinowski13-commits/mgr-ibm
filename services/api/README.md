@@ -33,6 +33,18 @@ regenerate with `just openapi`; a test fails when it drifts).
   (`tenancy.memberships`), never trusted from the token. Non-member -> 403; objects of
   other organisations are invisible (RLS) -> 404.
 - **RBAC:** `authz.POLICIES` (Cedar-style table: action -> roles owner/admin/engineer/reviewer/viewer).
+- **Egress policy (ADR-0024, proposed):** `BOMAGENT_EGRESS_POLICY=eu` (default, unchanged) or
+  `local-only` for air-gapped installs. Under `local-only`: local models are selectable outside
+  local/test; `http://` is accepted for `oidc_jwks_url`, `oidc_userinfo_url` and `s3_endpoint_url`
+  when the host is private (IP in a private range, single-label name, `.internal`/`.local`/`.lan`/
+  `.home.arpa`, or listed in `BOMAGENT_EGRESS_ALLOWED_HOSTS`, comma separated; `.suffix` entries
+  match a domain); and `create_app` fails at start-up (`RuntimeError`, naming settings and hosts,
+  never values) when an enabled catalogue model is not `local`, when `llm_gateway_url`,
+  `otel_exporter_otlp_endpoint`, `s3_endpoint_url`, `aws_endpoint_url`,
+  `audit_anchor_endpoint_url`, `oidc_jwks_url`, `oidc_userinfo_url`, `smtp_host` (and the
+  all-in-one `supabase_url`) is public, or when no S3-compatible endpoint is set outside
+  local/test (the store would be AWS S3). Switch the hosted catalogue entries off with
+  `disable_hosted: true` in the `BOMAGENT_CATALOG_OVERRIDE` file.
 - **Step-up MFA (SEC-06, off by default):** `BOMAGENT_MFA_ENFORCED=true` makes `authz.MFA_ACTIONS`
   (member manage/invite, API key management, SSO management, organisation update) need a
   token that proves a second factor - top-level `aal` of `aal2`/`aal3` (Supabase after a TOTP

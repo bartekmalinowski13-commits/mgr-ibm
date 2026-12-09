@@ -100,10 +100,12 @@ OVERRIDE_ENV = "BOMAGENT_CATALOG_OVERRIDE"
 
 
 def _apply_override(catalog: Catalog, override: str | Path) -> Catalog:
-    """Local development override: ``enable: [<id>, ...]`` switches on **local** entries only.
+    """Deployment override: ``enable: [<id>, ...]`` switches on **local** entries only.
 
     Hosted (EU cloud) entries can never be enabled this way - flipping them is a reviewed
     change of ``models.yaml`` after checking availability in the provider account.
+    ``disable_hosted: true`` switches every non-local entry off (air-gapped installs under
+    the ``local-only`` egress policy, ADR-0024); it is applied before ``enable``.
     """
     data = yaml.safe_load(Path(override).read_text(encoding="utf-8")) or {}
     ids = [str(i) for i in data.get("enable", [])]
@@ -118,8 +120,14 @@ def _apply_override(catalog: Catalog, override: str | Path) -> Catalog:
                 "enabled in models.yaml only"
             )
     models = [
-        m.model_copy(update={"enabled": True, "verified": True}) if m.id in ids else m
+        m.model_copy(update={"enabled": False})
+        if data.get("disable_hosted") is True and m.residency != "local"
+        else m
         for m in catalog.models
+    ]
+    models = [
+        m.model_copy(update={"enabled": True, "verified": True}) if m.id in ids else m
+        for m in models
     ]
     return Catalog(models=models)
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, ClassVar, Literal, Self
 
 from fastapi import FastAPI, Request, Response
@@ -48,8 +48,9 @@ from bomagent_common.service import create_service_app
 from bomagent_common.storage import InMemoryObjectStore, ObjectStore, make_object_store
 from bomagent_common.telemetry import instrument_sqlalchemy
 from bomagent_kb import KnowledgeBase
-from bomagent_llm.catalog import load_catalog
+from bomagent_llm.catalog import OVERRIDE_ENV, Catalog, load_catalog
 from bomagent_llm.embeddings import EmbeddingClient, GatewayEmbeddings, HashingEmbeddings
+from bomagent_llm.eu_guard import EgressPolicy, check_local_only, is_private_endpoint
 
 MULTIPART_OVERHEAD = 64 * 1024  # multipart boundaries and part headers
 
@@ -67,11 +68,22 @@ def _upload_limit(method: str, path: str) -> int | None:
     return None
 
 
-def require_https(settings: object, fields: tuple[str, ...]) -> None:
+def require_https(
+    settings: object, fields: tuple[str, ...], *, private_hosts: Sequence[str] | None = None
+) -> None:
+    """``https://`` for every set field. With ``private_hosts`` (the ``local-only`` egress
+    policy) ``http://`` is also accepted for an endpoint inside the customer's own network."""
     for name in fields:
-        value = getattr(settings, name, None)
-        if value and not str(value).startswith("https://"):
-            raise ValueError(f"{name} must use https:// outside local/test")
+        value = str(getattr(settings, name, None) or "")
+        if not value or value.startswith("https://"):
+            continue
+        if (
+            private_hosts is not None
+            and value.startswith("http://")
+            and is_private_endpoint(value, private_hosts)
+        ):
+            continue
+        raise ValueError(f"{name} must use https:// outside local/test")
 
 
 log = get_logger(__name__)
@@ -94,6 +106,12 @@ class Settings(ServiceSettings):
     #: edge header that carries the client address (``Fly-Client-IP``,
     #: ``CloudFront-Viewer-Address``); never X-Forwarded-For. Unset = socket peer.
     client_ip_header: str | None = None
+    #: ``eu`` (default, today's behaviour) or ``local-only`` (air-gapped, ADR-0024): only local
+    #: models and endpoints inside the customer's network; start-up fails otherwise
+    egress_policy: EgressPolicy = "eu"
+    #: extra hosts that count as inside the network under ``local-only``, comma separated; an
+    #: entry starting with ``.`` is a domain suffix, any other entry an exact host name
+    egress_allowed_hosts: str = ""
     oidc_issuer: str = ""
     oidc_audience: str = "bomagent-api"
     oidc_jwks_url: str | None = None
@@ -143,10 +161,20 @@ class Settings(ServiceSettings):
         "s3_endpoint_url",
     )
 
+    @property
+    def egress_hosts(self) -> list[str]:
+        """``egress_allowed_hosts`` as a list (blank entries dropped)."""
+        return [h.strip() for h in self.egress_allowed_hosts.split(",") if h.strip()]
+
+    @property
+    def private_hosts(self) -> list[str] | None:
+        """The allow list for :func:`require_https` (``None`` = ``eu``: https only)."""
+        return self.egress_hosts if self.egress_policy == "local-only" else None
+
     @model_validator(mode="after")
     def _https_outside_local(self) -> Self:
         if self.environment not in ("local", "test"):
-            require_https(self, self._HTTPS_ONLY)
+            require_https(self, self._HTTPS_ONLY, private_hosts=self.private_hosts)
         return self
 
     #: SSO federation (Cognito): pool + SPA client to enable providers on, hosted domain
@@ -295,6 +323,53 @@ def _engines(
     return engine, platform_engine
 
 
+#: endpoint settings that must stay inside the network under ``local-only`` (absent ones are
+#: skipped: ``supabase_url`` exists in the all-in-one settings only)
+_EGRESS_ENDPOINTS = (
+    "llm_gateway_url",
+    "otel_exporter_otlp_endpoint",
+    "s3_endpoint_url",
+    "aws_endpoint_url",
+    "audit_anchor_endpoint_url",
+    "oidc_jwks_url",
+    "oidc_userinfo_url",
+    "smtp_host",
+    "supabase_url",
+)
+
+
+def egress_problems(settings: Settings, catalog: Catalog, *, own_store: bool = True) -> list[str]:
+    """What would leave the plant under the ``local-only`` policy (empty under ``eu``).
+
+    ``own_store``: the process builds its object store from the settings (an injected store is
+    not ours to judge). Messages name settings and hosts, never values or credentials."""
+    if settings.egress_policy != "local-only":
+        return []
+    endpoints = {n: getattr(settings, n, None) for n in _EGRESS_ENDPOINTS}
+    problems = check_local_only(catalog.models, endpoints, settings.egress_hosts)
+    if (
+        own_store
+        and settings.environment not in ("local", "test")
+        and not (settings.s3_endpoint_url or settings.aws_endpoint_url)
+    ):
+        problems.append(
+            "s3_endpoint_url: not set, so the object store would be AWS S3 (local-only policy)"
+        )
+    return problems
+
+
+def enforce_egress_policy(settings: Settings, catalog: Catalog, *, own_store: bool = True) -> None:
+    """Fail fast at start-up when the ``local-only`` policy would be violated."""
+    problems = egress_problems(settings, catalog, own_store=own_store)
+    if problems:
+        raise RuntimeError(
+            "egress policy local-only is violated: "
+            + "; ".join(problems)
+            + f". Disable hosted models with {OVERRIDE_ENV} (disable_hosted: true) and point"
+            " every endpoint at a host inside the network (BOMAGENT_EGRESS_ALLOWED_HOSTS)."
+        )
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -316,6 +391,8 @@ def create_app(
         and not (settings.oidc_issuer and settings.oidc_jwks_url)
     ):
         raise RuntimeError("BOMAGENT_OIDC_ISSUER and BOMAGENT_OIDC_JWKS_URL are required")
+    catalog = load_catalog()
+    enforce_egress_policy(settings, catalog, own_store=store is None)  # before anything connects
     engine, platform_engine = _engines(settings, engine, platform_engine)
     checks: dict[str, ReadinessCheck] = dict(readiness or {})
     if engine is not None:
@@ -358,8 +435,8 @@ def create_app(
     embedder = _embedder_for(settings, local=local)
     app.state.kb = kb or KnowledgeBase(embedder)
     _configure_mail(app, settings, mailer)
-    app.state.catalog = load_catalog()
-    app.state.allow_local_models = local
+    app.state.catalog = catalog
+    app.state.allow_local_models = local or settings.egress_policy == "local-only"
     if settings.cognito_user_pool_id and settings.cognito_client_id and not local:
         app.state.identity_providers = CognitoIdentityProviders(
             settings.cognito_user_pool_id, settings.cognito_client_id, settings.aws_region
