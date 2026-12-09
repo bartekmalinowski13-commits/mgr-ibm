@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 import stat
@@ -232,3 +233,46 @@ async def test_factory_fs_store_enforces_tenant(tmp_path: Path) -> None:
     made = make_object_store(_settings(object_store_dir=str(tmp_path / "o")), "files")
     with pytest.raises(MissingTenantContextError):
         await made.put("tenants/x/y", b"1")
+
+
+async def test_fifo_is_treated_as_missing_and_does_not_block(
+    store: FileObjectStore, root: Path
+) -> None:
+    await store.put("seed", b"x")
+    os.mkfifo(root / "files" / "pipe")
+    with pytest.raises(FileNotFoundError):
+        await asyncio.wait_for(store.get("pipe"), timeout=5)
+
+
+async def test_directory_key_get_missing_delete_noop(store: FileObjectStore, root: Path) -> None:
+    await store.put("d/inner", b"x")
+    with pytest.raises(FileNotFoundError):
+        await store.get("d")
+    await store.delete("d")
+    assert await store.get("d/inner") == b"x"
+
+
+async def test_overlong_segment_and_unencodable_key_refused(store: FileObjectStore) -> None:
+    for key in ("a" * 300, "ok/" + "b" * 300, "bad\ud800key"):
+        with pytest.raises(InvalidObjectKeyError):
+            await store.put(key, b"x")
+        with pytest.raises(InvalidObjectKeyError):
+            await store.get(key)
+        await_delete = store.delete(key)
+        with pytest.raises(InvalidObjectKeyError):
+            await await_delete
+
+
+async def test_parent_directory_is_fsynced_after_replace(
+    store: FileObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    synced: list[bool] = []
+    real = os.fsync
+
+    def spy(fd: int) -> None:
+        synced.append(stat.S_ISDIR(os.fstat(fd).st_mode))
+        real(fd)
+
+    monkeypatch.setattr(os, "fsync", spy)
+    await store.put("k", b"x")
+    assert synced == [False, True]  # the file, then its directory

@@ -36,6 +36,7 @@ from bomagent_common.storage import (
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 _CHUNK = 1024 * 1024
+_MAX_NAME = 255
 _NO_PRESIGN = (
     "the filesystem object store cannot issue presigned URLs; use an S3-compatible store "
     "(unset BOMAGENT_OBJECT_STORE_DIR) for features that hand out download or upload links"
@@ -51,7 +52,15 @@ def _split(key: str) -> list[str]:
         or any(seg in {"", ".", ".."} for seg in key.split("/"))
     ):
         raise InvalidObjectKeyError("unsafe object key")
+    try:
+        key.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise InvalidObjectKeyError("object key is not valid text") from exc
     return key.split("/")
+
+
+def _too_long(exc: OSError) -> InvalidObjectKeyError:
+    return InvalidObjectKeyError("object key segment is too long")
 
 
 def _refused() -> InvalidObjectKeyError:
@@ -95,6 +104,8 @@ class FileObjectStore:
                 except OSError as exc:
                     if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
                         raise _refused() from exc
+                    if exc.errno == errno.ENAMETOOLONG:
+                        raise _too_long(exc) from exc
                     raise
                 opened.append(fd)
             yield fd
@@ -107,6 +118,8 @@ class FileObjectStore:
         name = parts[-1]
         with self._open_dir(parts[:-1], create=True) as dfd:
             assert dfd is not None  # create=True
+            if len(name.encode()) > _MAX_NAME:
+                raise InvalidObjectKeyError("object key segment is too long")
             tmp = f".tmp-{uuid.uuid4().hex}"
             fd = os.open(
                 tmp,
@@ -124,6 +137,8 @@ class FileObjectStore:
                     os.fsync(out.fileno())
                 # replaces a final-component symlink itself; it never follows it
                 os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+                with contextlib.suppress(OSError):  # best effort: some filesystems refuse it
+                    os.fsync(dfd)
             except BaseException:
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink(tmp, dir_fd=dfd)
@@ -135,16 +150,24 @@ class FileObjectStore:
             if dfd is None:
                 raise FileNotFoundError(key)
             try:
-                fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+                fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
             except FileNotFoundError as exc:
                 raise FileNotFoundError(key) from exc
             except OSError as exc:
                 if exc.errno == errno.ELOOP:
                     raise _refused() from exc
+                if exc.errno == errno.ENAMETOOLONG:
+                    raise _too_long(exc) from exc
+                if exc.errno in {errno.ENXIO, errno.ENOTDIR}:
+                    raise FileNotFoundError(key) from exc
+                raise
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):  # directory, FIFO, device: not an object
+                    raise FileNotFoundError(key)
+            except BaseException:
+                os.close(fd)
                 raise
             with os.fdopen(fd, "rb") as fh:
-                if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
-                    raise FileNotFoundError(key)
                 return fh.read()
 
     def _delete(self, key: str) -> None:
@@ -152,8 +175,15 @@ class FileObjectStore:
         with self._open_dir(parts[:-1], create=False) as dfd:
             if dfd is None:
                 return
-            with contextlib.suppress(FileNotFoundError):
+            try:
                 os.unlink(parts[-1], dir_fd=dfd)  # a symlink is removed itself, never followed
+            except (FileNotFoundError, IsADirectoryError, PermissionError):
+                pass  # missing, or a directory (macOS: EPERM): nothing to delete
+            except OSError as exc:
+                if exc.errno == errno.ENAMETOOLONG:
+                    raise _too_long(exc) from exc
+                if exc.errno not in {errno.EISDIR, errno.ENOTDIR}:
+                    raise
 
     async def put(
         self, key: str, data: bytes, content_type: str = "application/octet-stream"
