@@ -529,3 +529,160 @@ reason that never contains a secret; exit code 1 on any FAIL. `/readyz` is NOT c
 details stay out of it).
 - [ ] Tests: each check's OK and FAIL path with fakes/temp dirs and the test DB; no secret in output (assert a known
   password never appears); exit codes. Commit `feat(cli): bomagent-ops check validates an install`.
+
+## Wave 3 (added 2026-12-09 09:40; owner: "take the remaining tasks that need no decision")
+
+Wave 2 (Tasks 25-27) runs first. Wave 3 covers the nine audit tasks that need no owner decision, plus one CI
+repair found on the draft PR. Tasks run in three lanes, each lane sequential:
+A = 29 -> 32 -> 37, B = 30 -> 33 -> 35, C = 31 -> 34 -> 36. Task 28 runs right after wave 2 is merged.
+Global Constraints and Review Focus above still apply. Extra review focus for wave 3:
+
+1. A secret in a log line or traceback (connection strings, bearer tokens, `*_FILE` contents) after Task 29.
+2. Tenant data reaching `/metrics` labels, audit export of another tenant, or a session cookie usable cross-site.
+3. A default that changes today's behaviour: every new switch is off by default except where the task says so;
+   the on-prem compose bundle turns the on-prem switches on.
+4. Output of the parser service is untrusted input to the worker (validated like the subprocess output).
+5. CI-only verification (Helm, compose job, promtool, netns) is claimed only after the GitHub run is green.
+
+### Task 28: CI repair after wave 2 (coverage ratchet, CodeQL)
+
+**Files:** tests only, in `packages/py/cli/tests/` and `services/api/tests/`; `tools/coverage-baseline.json` is NOT
+changed (owner-reviewed).
+**Behaviour:** the PR run failed only on `tools/check_coverage.py` (cli 96.68 -> 96.01 %, api 91.29 -> 90.67 %,
+tolerance 0.5 pp) and on two CodeQL `py/incomplete-url-substring-sanitization` test asserts (fixed in 1482504).
+- [ ] Run `uv run pytest -m "not smoke and not e2e and not isolation" --cov --cov-report=xml` then
+  `uv run python tools/check_coverage.py coverage.xml --baseline tools/coverage-baseline.json`; add tests for the
+  uncovered lines added tonight (`coverage report -m` on the changed files) until it prints no FAIL.
+  Commit `test: cover the on-prem paths added tonight`.
+
+### Task 29: Structured JSON logs everywhere; traceback scrubbing; rotation guidance (T-42, ONP-28)
+
+**Files:** `packages/py/platform-common/src/bomagent_common/logging.py`, its tests, the `x-logging` anchor in
+`deploy/onprem/compose.yaml`, new `docs/platform/runbooks/onprem/logging.md`.
+**Behaviour:** with `log_json` (default true) every stdlib logger (uvicorn, uvicorn.access, sqlalchemy, httpx,
+alembic, litellm) renders through structlog's `ProcessorFormatter`: one JSON object per line with `timestamp`,
+`level`, `logger`, `event`, `service`. Console mode (`log_json=false`) unchanged. Exception rendering goes through
+`scrub_text(text: str) -> str` (URL userinfo -> `***@`, `password|passwd|pwd|secret|token|api_key|apikey=<v>`,
+`Authorization: Bearer <v>`, and every value registered with `register_secret(value: str)`, min length 8); frame
+locals are never rendered. `bomagent_common.secret_files` registers each secret it loads. Compose: json-file driver
+with `max-size`/`max-file`; runbook: where logs go, rotation, shipping to a collector.
+- [ ] Tests: `test_stdlib_logger_emits_json`, `test_uvicorn_access_log_is_json`, `test_traceback_scrubs_url_credentials`,
+  `test_traceback_scrubs_registered_secret`, `test_console_mode_unchanged`, compose test for the rotation options.
+  Commit `feat(common): JSON logs for every logger with traceback scrubbing`.
+
+### Task 30: Prometheus `/metrics` and example alert rules (T-33, ONP-11)
+
+**Files:** new `packages/py/platform-common/src/bomagent_common/prometheus.py` (an OpenTelemetry SDK `MetricReader`
+that renders the Prometheus text format; no new dependency), `telemetry.py`, `metrics.py`, the `/metrics` route in
+`services/api` (inherited by all-in-one), new `deploy/onprem/prometheus/alerts.yaml`, README rows.
+**Behaviour:** `BOMAGENT_METRICS_ENABLED` (default false -> `/metrics` 404) and optional `BOMAGENT_METRICS_TOKEN`
+(`*_FILE` supported; when set, `Authorization: Bearer` is required, compared in constant time; posture counts
+"enabled without token" as weak in `prod`). New instruments: `bomagent_llm_call_duration_s` (histogram, label
+`model`) recorded where `record_llm` is called (timing only, no change to LLM inputs/outputs), and
+`bomagent_queue_messages` (gauge, labels `queue`, `state` = ready|dead) fed by `set_queue_depth(queue, ready, dead)`
+from the maintenance loop (platform side, no tenant label). Alert rules: queue backlog, dead letters, run failure
+ratio, LLM latency p95, scrape absent.
+- [ ] Tests: `test_metrics_disabled_404`, `test_metrics_token_required`, `test_text_format_counter_and_histogram`,
+  `test_queue_depth_gauge`, `test_alert_rules_reference_exported_metrics` (parse YAML, every metric name used exists).
+  `promtool check rules` runs in the Task 34 CI job. Commit `feat(ops): Prometheus /metrics and example alert rules`.
+
+### Task 31: Parse report, review queue, research mode (T-40, ONP-26)
+
+**Files:** `apps/web/src/screens/ProjectScreen.tsx`, new `apps/web/src/screens/ParseReport.tsx` (+ test),
+`BomScreen.tsx`, `NewRunDialog.tsx`, `StartScreen.tsx`, locales en/pl/de, all-in-one `/config.json`
+(`research_mode` from `BOMAGENT_RESEARCH_MODE`, default true = today), `deploy/onprem/compose.yaml` sets it false.
+**Behaviour:** each project file shows a collapsible parse report from `FileInfo.summary` (format, components,
+confidence, up to 20 limitations; the generic message for a failed file). BOM screen gets a "Needs review" filter:
+a line needs review when it has an `error` or `warning` finding or an empty `mpn`, `manufacturer` or `value`; a count
+badge; J/K moves within the filter. With `research_mode=false` the A/B variant choice and variant badges are hidden
+and new runs are created with variant `B`; the API, `bomagent experiment` and stored runs are unchanged.
+- [ ] Tests (vitest): ParseReport parsed/failed, `needsReview` predicate table, NewRunDialog hides the choice and posts
+  `B`, locale parity. One Playwright spec in the critical set (runs in CI `stack-smoke`).
+  Commit `feat(web): parse report, review queue and research-mode variant picker`.
+
+### Task 32: LISTEN/NOTIFY wake-up for the Postgres queue; capacity report (T-38, ONP-20)
+
+**Files:** `packages/py/platform-common/src/bomagent_common/messaging.py` (`PostgresQueue`), its tests,
+new `tools/perf/queue_capacity.py`, new `docs/audit/onprem/perf/QUEUE_CAPACITY.md`, on-prem compose env.
+**Behaviour:** `BOMAGENT_QUEUE_NOTIFY` (default false: transaction poolers such as Supabase's break LISTEN). When on,
+`send` runs `SELECT pg_notify('bomagent_queue', :queue)` in the sending transaction and `receive(wait_seconds>0)`
+waits on a dedicated LISTEN connection, waking on a notification for its queue or after `poll_interval_s`
+(fallback polling unchanged). The capacity script runs N simulated designers (producers) and M consumers against
+the local database and records p50/p95/p99 enqueue-to-receive latency and throughput with notify off and on.
+- [ ] Tests: `test_notify_wakes_receiver_before_poll_interval` (poll 5 s, receive returns < 0.5 s after send),
+  `test_notify_off_is_unchanged`, `test_listen_connection_lost_falls_back_to_polling`. Run the script, put the numbers
+  and the machine in the report. Commit `feat(common): LISTEN/NOTIFY wake-up for the Postgres queue`.
+
+### Task 33: Audit export for SIEM (T-14, ONP-14)
+
+**Files:** new `packages/py/cli/src/bomagent_cli/audit_export.py` (command `bomagent-ops audit-export`), tests, README,
+new `docs/platform/runbooks/onprem/audit-export.md`.
+**Behaviour:** `bomagent-ops audit-export --state FILE [--since ISO8601] [--format jsonl|syslog] [--output PATH|-]
+[--org ID ...]`. Events are read per organisation inside `tenant_transaction` with the app role (RLS applies; no
+new policy), ordered by `seq`, only `seq > state[tenant]`; `--since` filters by time when a tenant has no state.
+The state file (JSON `{tenant_id: last_seq}`) is replaced atomically only after the output is flushed. JSON lines
+carry the stored fields (ids, seq, created_at, action, object type/id, actor, stored source IP, hash, prev_hash).
+Syslog is RFC 5424, facility 13 (log audit) severity 6 -> `<110>1`, structured data
+`[bomagent@32473 tenant="..." seq="..." action="..."]` with `"`, `\` and `]` escaped, JSON as MSG. Output goes to a
+file or stdout for the customer's collector; nothing is sent over the network. OTLP logs: documented as later.
+- [ ] Tests: `test_jsonl_export_from_state`, `test_state_advances_only_after_write`, `test_syslog_rfc5424_and_escaping`,
+  `test_export_reads_each_tenant_under_rls` (DB, two tenants), `test_no_secret_in_output`.
+  Commit `feat(cli): audit export for SIEM (JSON lines, RFC 5424 syslog)`.
+
+### Task 34: On-prem compose topology job in CI (T-43, ONP-16)
+
+**Files:** new `.github/workflows/onprem.yml`, new `deploy/onprem/ci/` (CI env, Keycloak realm with two
+organisations' users, `smoke.sh`).
+**Behaviour:** on pull requests (same docs-only skip pattern as `pr.yml`) and `workflow_dispatch`: build the all-in-one
+image, generate secrets with `generate-secrets.sh`, `docker compose --profile keycloak up -d --wait` with the fake LLM
+provider, then: `/readyz` through Caddy, `bomagent-ops check` exits 0, `airgap-check --strict`, the worker cannot open
+a TCP connection outside the compose networks, an EICAR upload is refused, org B gets 404 on org A's project over
+HTTP, `promtool check rules deploy/onprem/prometheus/alerts.yaml` (from the pinned `prom/prometheus` image).
+Logs are uploaded on failure. Actions pinned by SHA like the other workflows.
+- [ ] Verified only by a green GitHub run on the task branch (push the branch; read the run).
+  Commit `ci: on-prem compose topology job (smoke, egress, isolation over HTTP)`.
+
+### Task 35: Helm chart, single replica (T-30, ONP-04)
+
+**Files:** new `deploy/helm/bomagent/` (Chart.yaml, values.yaml, templates for web, worker, migrate hook Job,
+ConfigMap, Secret references via `existingSecret`, NetworkPolicy, optional clamav), README; CI steps in
+`.github/workflows/onprem.yml`; new `tests/deploy/test_helm_values.py`.
+**Behaviour:** one replica of each workload; pods run as non-root with a read-only root filesystem, no privilege
+escalation, dropped capabilities, resource requests/limits; secrets only through an existing Secret; NetworkPolicy
+denies egress except the database, clamd, the LLM endpoints and the IdP from values. CI: `helm lint` and
+`helm template | kube-linter lint -` with pinned actions.
+- [ ] Tests: values defaults (securityContext, replicas 1, no inline secrets); CI green on the task branch.
+  Commit `feat(deploy): Helm chart (single replica) with kube-linter in CI`.
+
+### Task 36: Parser service without network (T-07, ONP-07)
+
+**Files:** new ADR `docs/adr/0026-parser-isolation-service.md` (Proposed) + `DECISIONS_LOG.md` row, new
+`services/ingest-worker/src/bomagent_ingest/parser_spool.py`, all-in-one role `parser`, `deploy/onprem/compose.yaml`
+(`parser` service), new `deploy/onprem/seccomp/parser.json`, `packages/py/cad-parsers/tests/test_sandbox.py`
+(strict mode only), CI env.
+**Behaviour:** `BOMAGENT_PARSER_MODE=inprocess|spool` (default `inprocess` = today). In `spool` mode the worker
+writes each job (files + manifest) into a fresh random 0700 directory under `BOMAGENT_PARSER_SPOOL_DIR`; the `parser`
+role (compose: `network_mode: none`, read-only, tmpfs /tmp, all capabilities dropped, seccomp profile, pids and
+memory limits) runs the existing sandboxed parse and writes `result.json` atomically; the worker waits with the
+existing deadline, validates the result like the subprocess output, and deletes the job. Symlinks and names outside
+the job directory are refused. Parsing logic and outputs are unchanged (pin test green). The netns test fails
+instead of skipping when `BOMAGENT_REQUIRE_NETNS=1` (set in CI after allowing unprivileged user namespaces).
+- [ ] Tests: spool round trip (server thread on a temp dir), deadline -> timeout error, malformed or oversized result
+  rejected, traversal names refused, default unchanged; CI job proves the parser has no network.
+  Commit `feat(ingest): parser service without network through a spool directory`.
+
+### Task 37: Opt-in BFF session; CSP without `unsafe-inline` (T-32, ONP-05)
+
+**Files:** new ADR `docs/adr/0027-bff-session.md` (Proposed) + `DECISIONS_LOG.md` row, new
+`services/all-in-one/src/bomagent_allinone/bff.py`, a migration for a platform `auth_sessions` table (no tenant
+data), the API auth dependency, `apps/web/src/lib/session.tsx` and the API client, the CSP in the all-in-one app.
+**Behaviour:** `BOMAGENT_AUTH_SESSION=bff` (default `spa` = today). Routes `/auth/login` (code flow with PKCE, state,
+nonce), `/auth/callback`, `/auth/session`, `/auth/logout`. The refresh token stays server-side, encrypted with
+`BOMAGENT_SESSION_KEY` (`*_FILE`); the browser holds only `__Host-bomagent_session` (HttpOnly, Secure,
+SameSite=Strict, Path=/). Cookie-authenticated state-changing requests need `X-CSRF-Token` bound to the session
+(403 otherwise); Bearer (API keys, CLI) is unchanged. In bff mode the SPA stores no token in Web Storage. CSP drops
+`'unsafe-inline'` from `style-src` once the built SPA has no inline `<style>`/`style=` markup (React style props are
+CSSOM and allowed); otherwise the task records why it stays.
+- [ ] Tests: login redirect parameters, callback state/nonce checks with the existing OIDC fakes, cookie attributes,
+  server-side refresh, logout revokes, missing CSRF -> 403, Bearer path unchanged, SPA bff mode keeps storage empty,
+  CSP header. Commit `feat(auth): opt-in BFF session with HttpOnly cookie; CSP without unsafe-inline`.
