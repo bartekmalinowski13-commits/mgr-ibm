@@ -149,7 +149,8 @@ services:
     environment:
       <<: *app-env
       BOMAGENT_ROLE: worker
-      # customer files are parsed by the `parser` service (no network, no secrets, ADR-0026)
+      # ingest and agent-run parsing go through the `parser` service (no network, no secrets, ADR-0026);
+      # KB datasheet extraction (kb consumer) still runs in this container's sandboxed child
       BOMAGENT_PARSER_MODE: spool
       BOMAGENT_PARSER_SPOOL_DIR: /var/lib/bomagent/spool
     secrets: [app_database_url, platform_database_url, llm_gateway_key]
@@ -170,7 +171,7 @@ services:
       retries: 6
       start_period: 30s
 
-  # Parses customer design files (untrusted input) with no network at all: network_mode none, no
+  # Parses customer design files of the ingest and run paths (untrusted input) with no network at all: network_mode none, no
   # secrets, nothing mounted but the spool volume it shares with the worker, a read-only root,
   # no capabilities, a seccomp profile that also refuses IP/netlink sockets, and limits on
   # memory and processes. Inside, the same resource-limited parse child runs as in-process mode.
@@ -327,7 +328,13 @@ networks:
 
 volumes:
   pgdata: {}
-  spool: {} # parse jobs between worker and parser (per tenant, deleted after each job)
+  # parse jobs between worker and parser (per tenant, deleted after each job). A size-limited tmpfs
+  # (RAM-backed, nothing survives a restart): a compromised parser cannot fill the host's disk.
+  # One project is at most 256 MiB in, 64 MiB out; the worker refuses new jobs when less than
+  # that is free. Raise size= together with the host's memory if you parse larger projects.
+  spool:
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=1g,uid=10001,gid=10001,mode=0700" }
   objects: {} # customer design files (tenant prefixed); back this up with the database
   anchors: {} # daily audit-chain anchors: keep a copy off this host (write-once if you can)
   caddy_data: {}

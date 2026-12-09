@@ -392,31 +392,60 @@ def test_the_worker_parses_through_the_parser_service() -> None:
     assert _environment(SERVICES["web"]).get("BOMAGENT_PARSER_MODE") in (None, "inprocess")
 
 
-def test_the_seccomp_profile_is_valid_and_blocks_network_sockets_and_escapes() -> None:
+def test_the_seccomp_path_resolves_relative_to_the_compose_file() -> None:
+    opts = [o for o in SERVICES["parser"]["security_opt"] if o.startswith("seccomp=")]
+    assert len(opts) == 1
+    path = opts[0].removeprefix("seccomp=")
+    assert path.startswith("./")
+    assert (BUNDLE / path).resolve() == SECCOMP.resolve()
+    assert SECCOMP.is_file()
+
+
+def test_the_seccomp_profile_is_an_allow_list_derived_from_dockers_default() -> None:
     import json
 
     profile = json.loads(SECCOMP.read_text(encoding="utf-8"))
-    assert profile["defaultAction"] in {"SCMP_ACT_ALLOW", "SCMP_ACT_ERRNO"}
-    denied: set[str] = set()
-    socket_rules = []
+    assert profile["defaultAction"] == "SCMP_ACT_ERRNO"  # allow list, not a deny list
+    source = profile["_source"]
+    assert "github.com/moby/moby/blob/v27.3.1/profiles/seccomp/default.json" in source
+    assert "47833ee43da0ea62ff07fcd8eb5568bd9ed29f6c" in source
+    allowed: set[str] = set()
     for rule in profile["syscalls"]:
-        assert rule["action"] in {"SCMP_ACT_ERRNO", "SCMP_ACT_KILL_PROCESS", "SCMP_ACT_ALLOW"}
-        if rule["action"] != "SCMP_ACT_ALLOW":
-            denied |= set(rule["names"])
-            if "socket" in rule["names"]:
-                socket_rules.append(rule)
+        assert not rule.get("includes", {}).get("caps"), "capability-gated blocks are removed"
+        if rule["action"] == "SCMP_ACT_ALLOW":
+            allowed |= set(rule["names"])
     for syscall in (
-        "ptrace", "mount", "umount2", "pivot_root", "chroot", "setns", "unshare", "bpf",
-        "io_uring_setup", "kexec_load", "perf_event_open", "userfaultfd", "keyctl",
-        "process_vm_readv", "process_vm_writev", "reboot", "init_module", "finit_module",
-        "open_by_handle_at", "add_key", "request_key", "swapon",
+        "ptrace", "mount", "umount", "umount2", "pivot_root", "chroot", "setns", "unshare", "bpf",
+        "io_uring_setup", "io_uring_enter", "kexec_load", "perf_event_open", "userfaultfd",
+        "keyctl", "add_key", "request_key", "process_vm_readv", "process_vm_writev", "reboot",
+        "init_module", "finit_module", "open_by_handle_at", "swapon", "clone3",
     ):  # fmt: skip
-        assert syscall in denied, syscall
-    # AF_INET (2), AF_INET6 (10), AF_NETLINK (16), AF_PACKET (17) sockets are refused even if a
-    # network namespace were ever shared; AF_UNIX (1) stays usable
-    families = {arg["value"] for rule in socket_rules for arg in rule["args"] if arg["index"] == 0}
-    assert {2, 10, 16, 17} <= families
-    assert 1 not in families
+        assert syscall not in allowed, syscall
+    # clone only without namespace flags (CLONE_NEWUSER etc.); clone3 answers ENOSYS
+    clone_rules = [r for r in profile["syscalls"] if "clone" in r["names"]]
+    assert clone_rules
+    for rule in clone_rules:
+        assert rule["args"][0]["op"] == "SCMP_CMP_MASKED_EQ"
+        assert rule["args"][0]["value"] == 2114060288
+        assert rule["args"][0].get("valueTwo", 0) == 0
+    clone3 = [r for r in profile["syscalls"] if "clone3" in r["names"]]
+    assert [r["action"] for r in clone3] == ["SCMP_ACT_ERRNO"]
+    assert clone3[0]["errnoRet"] == 38
+    # sockets: AF_UNIX only; no unconditional socket allowance
+    socket_rules = [r for r in profile["syscalls"] if "socket" in r["names"]]
+    assert len(socket_rules) == 1
+    assert socket_rules[0]["args"] == [{"index": 0, "value": 1, "op": "SCMP_CMP_EQ"}]
+
+
+def test_the_spool_volume_is_a_size_limited_tmpfs_owned_by_the_app_user() -> None:
+    spool = COMPOSE["volumes"]["spool"]
+    opts = spool["driver_opts"]
+    assert opts["type"] == "tmpfs"
+    assert re.search(r"size=\d+[mg]", opts["o"])
+    assert "uid=10001" in opts["o"]
+    assert "mode=0700" in opts["o"]
+    readme = (BUNDLE / "README.md").read_text(encoding="utf-8")
+    assert "BOMAGENT_PARSER_SPOOL" in readme or "spool volume" in readme
 
 
 def test_the_ci_stack_waits_for_the_parser_and_the_smoke_script_proves_it_has_no_network() -> None:

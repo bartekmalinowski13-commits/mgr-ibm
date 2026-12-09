@@ -55,8 +55,13 @@ event `project.file_malware_detected` records the file names and signatures, and
 - The server runs the same `parse_files_sandboxed`, so outputs are identical to `inprocess`. The worker validates
   the answer like the subprocess reply (`ParsedDesign`, `MAX_REPLY_BYTES`, the answer must name its tenant and job),
   waits for the sandbox deadline plus 30 s pick-up time (`parse.timeout`) and always deletes the job.
+- The worker treats everything the parser writes as hostile: directory-descriptor walk (`dir_fd=`, no re-resolved
+  paths), answers opened `O_NONBLOCK` + `fstat` + byte cap (a FIFO cannot stall a thread). The parse deadline starts
+  when the parser claims the job; unclaimed jobs time out after 300 s. Quotas: 256 MiB in / 64 MiB out per job, no job
+  when the volume has less free. The agent worker's run re-parse uses the same client (all-in-one passes it);
+  KB datasheet extraction is **not** isolated yet (ADR-0026, DECISIONS_LOG).
 - Symlinks are refused everywhere (`O_NOFOLLOW`, regular files only); file names with `..`, an absolute path, NUL or
   a backslash are refused with `file.invalid_name`; stored files are numbered, so a name never becomes a path.
-- The parser refuses to start when `BOMAGENT_*` database, password, key, secret, token, clamd or gateway
-  variables are present (names only are printed). Stale jobs (older than 1 h) are removed by the parser.
+- The parser refuses to start when any variable looks like a credential, key, database or cloud setting (any prefix:
+  `DATABASE_URL`, `PG*`, `AWS_*`, `*_PASSWORD`, `*_KEY` ...) or `/run/secrets` has files (names only are printed). Stale jobs (older than 1 h) are removed by the parser.
 - Tests: `tests/test_parser_spool.py` (no database), `tests/test_ingest_spool.py` (PostgreSQL, `integration`).

@@ -12,14 +12,19 @@ hex characters (mode 0700), written under ``.tmp-<job>`` and renamed so the pars
 half-written job. The parser claims a job (``claimed``, ``O_EXCL``), runs the **same**
 ``parse_files_sandboxed`` the worker runs in ``inprocess`` mode (so outputs are identical),
 and writes ``result.json`` atomically (temp file + ``os.replace``). The worker waits for the
-existing parse deadline (plus a pick-up allowance), validates the answer like the subprocess
+parse deadline (which starts when the parser claims the job; a job nobody claims times out after
+``PICKUP_WAIT_S``), validates the answer like the subprocess
 reply (``ParsedDesign``; size cap ``MAX_REPLY_BYTES``; the answer must name its own tenant and
 job), and deletes the job in every case. Stale jobs (a crashed worker) are removed by the parser.
 
 File names are metadata only: stored files are numbered, so a name can never become a path.
 Names with ``..`` segments, absolute paths, NUL or backslash escapes are refused anyway
 (``file.invalid_name``). Every open uses ``O_NOFOLLOW`` and checks for a regular file; symlinks
-are refused on both sides. Error messages carry types and codes, never file content.
+are refused on both sides. Everything the parser side writes is hostile to the worker: the walk
+spool -> tenant -> job uses directory descriptors (no path is re-resolved), answers are opened
+non-blocking (a FIFO cannot stall a worker thread), checked with ``fstat`` and read with a byte
+cap. Quotas: at most ``max_job_bytes`` in, ``MAX_REPLY_BYTES`` out, and no new job when the
+volume cannot hold both. Error messages carry types and codes, never file content.
 """
 
 from __future__ import annotations
@@ -62,8 +67,10 @@ _TENANT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _JOB = re.compile(r"^[0-9a-f]{32}$")
 MAX_NAME_CHARS = 255
 MAX_MANIFEST_BYTES = 1024 * 1024
-#: time allowed for the parser to pick a job up, on top of the parse deadline
-PICKUP_SLACK_S = 30.0
+#: how long a job may wait for the parser to pick it up (the queue behind other parses)
+PICKUP_WAIT_S = 300.0
+#: after the parser claimed a job: the sandbox deadline plus this
+ANSWER_SLACK_S = 10.0
 #: the parser removes jobs older than this (the worker crashed before collecting the answer)
 STALE_AFTER_S = 3600.0
 HEARTBEAT = ".heartbeat"
@@ -99,62 +106,106 @@ def _internal(message: str) -> ParseError:
     return ParseError(message, code="parse.internal")
 
 
-def _read_regular(path: Path, max_bytes: int, what: str) -> bytes:
-    """Read a regular file without following symlinks, refusing more than ``max_bytes``."""
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+_NEW_FILE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+#: never block on what the (untrusted) parser side put in a directory: a FIFO opened for reading
+#: without O_NONBLOCK waits for a writer forever
+_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+
+
+def _read_fd(fd: int, max_bytes: int, what: str) -> bytes:
+    """Read an already opened descriptor: regular files only, at most ``max_bytes``."""
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        raise _internal(f"the spool {what} is not a regular file")
+    if st.st_size > max_bytes:
+        raise ParseError(f"the spool {what} is too large", code="parse.resource_limit")
+    chunks: list[bytes] = []
+    total = 0
+    while total <= max_bytes:  # the file may grow while it is read: the cap still holds
+        chunk = os.read(fd, min(1024 * 1024, max_bytes + 1 - total))
+        if not chunk:
+            return b"".join(chunks)
+        chunks.append(chunk)
+        total += len(chunk)
+    raise ParseError(f"the spool {what} is too large", code="parse.resource_limit")
+
+
+def _read_regular(path: Path, max_bytes: int, what: str, *, dir_fd: int | None = None) -> bytes:
+    """Read a regular file without following symlinks or blocking, refusing > ``max_bytes``."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+        fd = os.open(path, _READ_FLAGS, dir_fd=dir_fd)
     except OSError as exc:
         raise _internal(f"the spool {what} could not be opened ({type(exc).__name__})") from exc
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode):
-            raise _internal(f"the spool {what} is not a regular file")
-        if st.st_size > max_bytes:
-            raise ParseError(f"the spool {what} is too large", code="parse.resource_limit")
-        return f.read(max_bytes + 1)
+    try:
+        return _read_fd(fd, max_bytes, what)
+    except OSError as exc:
+        raise _internal(f"the spool {what} could not be read ({type(exc).__name__})") from exc
+    finally:
+        os.close(fd)
 
 
-def _write_new(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+def _write_new(path: str | Path, data: bytes, *, dir_fd: int | None = None) -> None:
+    fd = os.open(path, _NEW_FILE, 0o600, dir_fd=dir_fd)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
 
 
-def _discard(job_dir: Path, graveyard: Path) -> None:
-    """Delete a job: rename first (atomic, the parser no longer sees it as a job), then remove."""
-    with contextlib.suppress(OSError):
-        os.rename(job_dir, graveyard)
-    shutil.rmtree(graveyard, ignore_errors=True)
-    shutil.rmtree(job_dir, ignore_errors=True)
-
-
-def _private_dir(path: Path) -> None:
-    """Create ``path`` (0700) if missing; refuse a symlink or a non-directory."""
+def _open_private_dir(parent_fd: int, name: str) -> int:
+    """Open (creating, 0700) the sub-directory ``name`` of ``parent_fd`` without following a
+    symlink; it must belong to this user. Returns the directory descriptor."""
     with contextlib.suppress(FileExistsError):
-        path.mkdir(mode=0o700)
-    st = path.lstat()
-    if not stat.S_ISDIR(st.st_mode):
-        raise _internal("the spool path is not a directory")
-    if stat.S_IMODE(st.st_mode) != 0o700:
-        path.chmod(0o700)
+        os.mkdir(name, 0o700, dir_fd=parent_fd)
+    fd = os.open(name, _DIR_FLAGS, dir_fd=parent_fd)
+    try:
+        st = os.fstat(fd)
+        if st.st_uid != os.getuid():
+            raise _internal("a spool directory belongs to another user")  # noqa: TRY301
+        if stat.S_IMODE(st.st_mode) != 0o700:
+            os.fchmod(fd, 0o700)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _discard(tenant_fd: int, job: str) -> None:
+    """Delete a job: rename first (atomic; the parser no longer sees a job), then remove it
+    relative to the directory descriptor (``rmtree`` with ``dir_fd`` does not follow symlinks)."""
+    graveyard = f".done-{job}"
+    with contextlib.suppress(OSError):
+        os.rename(job, graveyard, src_dir_fd=tenant_fd, dst_dir_fd=tenant_fd)
+    for name in (graveyard, job, f".tmp-{job}"):
+        shutil.rmtree(name, ignore_errors=True, dir_fd=tenant_fd)
 
 
 class SpoolClient:
-    """Worker side: write a job, wait for the parser's answer, validate it, delete the job."""
+    """Worker side: write a job, wait for the parser's answer, validate it, delete the job.
+
+    Everything under the spool is hostile once the parser holds a file in it: the walk is
+    spool -> tenant -> job through directory descriptors (``O_NOFOLLOW``, ``dir_fd=``), answers
+    are opened without blocking and size-capped, and the job is always discarded."""
 
     def __init__(
         self,
         spool_dir: Path,
         *,
         poll_interval_s: float = 0.05,
-        pickup_slack_s: float = PICKUP_SLACK_S,
+        pickup_wait_s: float = PICKUP_WAIT_S,
+        answer_slack_s: float = ANSWER_SLACK_S,
+        max_job_bytes: int = MAX_PROJECT_BYTES,
     ) -> None:
         self.spool_dir = spool_dir
         self.poll_interval_s = poll_interval_s
-        self.pickup_slack_s = pickup_slack_s
+        self.pickup_wait_s = pickup_wait_s
+        self.answer_slack_s = answer_slack_s
+        self.max_job_bytes = max_job_bytes
 
     def _expected(self, tenant: str, job: str) -> tuple[str, str]:
         return tenant, job
+
+    def _tenant_opened(self, path: Path) -> None:
+        """Test seam: called with the tenant directory's path right after it was opened."""
 
     def parse(
         self, tenant_id: str | uuid.UUID, files: list[FileRef], limits: SandboxLimits | None = None
@@ -165,49 +216,81 @@ class SpoolClient:
             raise _internal("the tenant id is not usable as a spool directory name")
         if any(not valid_file_name(f.name) for f in files):
             raise ParseError("a file name is not accepted", code=INVALID_NAME)
-        try:
-            root = self.spool_dir
-            if not stat.S_ISDIR(root.lstat().st_mode):  # lstat: a symlinked spool is refused
-                raise _internal("BOMAGENT_PARSER_SPOOL_DIR is not a directory")
-            tenant_dir = root / tenant
-            _private_dir(tenant_dir)
-        except OSError as exc:
+        total = sum(len(f.data) for f in files)
+        if total > self.max_job_bytes:
             raise ParseError(
-                f"the parser spool is not usable ({type(exc).__name__})",
-                code="parse.resource_limit",
-            ) from exc
+                f"the project is too large for the parser spool (at most "
+                f"{self.max_job_bytes // (1024 * 1024)} MiB)",
+                code="project.too_large",
+            )
         job = secrets.token_hex(16)
-        tmp, final = tenant_dir / f".tmp-{job}", tenant_dir / job
+        root_fd = tenant_fd = job_fd = -1
         try:
-            self._write_job(tmp, tenant, job, files)
-            os.rename(tmp, final)  # atomic: the parser sees the whole job or nothing
-            reply = self._wait_for_result(final, limits.timeout_seconds + self.pickup_slack_s)
+            try:
+                root_fd = os.open(self.spool_dir, _DIR_FLAGS)  # a symlinked spool is refused
+                self._check_space(root_fd, total)
+                tenant_fd = _open_private_dir(root_fd, tenant)
+                self._tenant_opened(self.spool_dir / tenant)
+                self._write_job(tenant_fd, tenant, job, files)
+                job_fd = os.open(job, _DIR_FLAGS, dir_fd=tenant_fd)
+            except OSError as exc:
+                raise ParseError(
+                    f"the parser spool is not usable ({type(exc).__name__})",
+                    code="parse.resource_limit",
+                ) from exc
+            reply = self._wait_for_result(job_fd, limits.timeout_seconds)
             return self._decode(reply, *self._expected(tenant, job))
-        except OSError as exc:
-            raise ParseError(
-                f"the parser spool failed ({type(exc).__name__})", code="parse.resource_limit"
-            ) from exc
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-            _discard(final, tenant_dir / f".done-{job}")
+            if job_fd >= 0:
+                os.close(job_fd)
+            if tenant_fd >= 0:
+                _discard(tenant_fd, job)
+                os.close(tenant_fd)
+            if root_fd >= 0:
+                os.close(root_fd)
 
-    def _write_job(self, tmp: Path, tenant: str, job: str, files: list[FileRef]) -> None:
-        tmp.mkdir(mode=0o700)
-        tmp.chmod(0o700)
-        (tmp / "files").mkdir(mode=0o700)
-        entries = []
-        for index, f in enumerate(files):
-            _write_new(tmp / "files" / str(index), f.data)
-            entries.append({"name": f.name, "size": len(f.data)})
-        manifest = {"tenant": tenant, "job": job, "files": entries}
-        _write_new(tmp / "manifest.json", json.dumps(manifest).encode())
+    @staticmethod
+    def _check_space(root_fd: int, needed: int) -> None:
+        """Refuse a job when the volume cannot hold it plus the largest answer."""
+        vfs = os.statvfs(root_fd)
+        if vfs.f_bavail * vfs.f_frsize < needed + MAX_REPLY_BYTES:
+            raise ParseError("the parser spool volume is full", code="parse.resource_limit")
 
-    def _wait_for_result(self, job_dir: Path, wait_s: float) -> dict[str, Any]:
-        deadline = time.monotonic() + wait_s
-        result = job_dir / "result.json"
+    def _write_job(self, tenant_fd: int, tenant: str, job: str, files: list[FileRef]) -> None:
+        tmp = f".tmp-{job}"
+        os.mkdir(tmp, 0o700, dir_fd=tenant_fd)
+        tmp_fd = os.open(tmp, _DIR_FLAGS, dir_fd=tenant_fd)
+        try:
+            os.mkdir("files", 0o700, dir_fd=tmp_fd)
+            files_fd = os.open("files", _DIR_FLAGS, dir_fd=tmp_fd)
+            try:
+                entries = []
+                for index, f in enumerate(files):
+                    _write_new(str(index), f.data, dir_fd=files_fd)
+                    entries.append({"name": f.name, "size": len(f.data)})
+            finally:
+                os.close(files_fd)
+            manifest = {"tenant": tenant, "job": job, "files": entries}
+            _write_new("manifest.json", json.dumps(manifest).encode(), dir_fd=tmp_fd)
+        finally:
+            os.close(tmp_fd)
+        os.rename(tmp, job, src_dir_fd=tenant_fd, dst_dir_fd=tenant_fd)  # atomic: all or nothing
+
+    def _wait_for_result(self, job_fd: int, timeout_s: float) -> dict[str, Any]:
+        """Wait for ``result.json``. Time in the parser's queue does not count: the parse
+        deadline (``timeout_s`` + slack) starts when the parser has claimed the job; a job nobody
+        claims within ``pickup_wait_s`` times out. Whatever the parser left is never trusted."""
+        started = time.monotonic()
+        answer_deadline: float | None = None
         while True:
-            if os.path.lexists(result):
-                raw = _read_regular(result, MAX_REPLY_BYTES, "result")
+            try:
+                found = os.stat("result.json", dir_fd=job_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                found = None
+            if found is not None:
+                if not stat.S_ISREG(found.st_mode):
+                    raise _internal("the spool result is not a regular file")
+                raw = _read_regular(Path("result.json"), MAX_REPLY_BYTES, "result", dir_fd=job_fd)
                 try:
                     reply = json.loads(raw)
                 except ValueError as exc:
@@ -217,11 +300,18 @@ class SpoolClient:
                 if not isinstance(reply, dict):
                     raise _internal("the parser returned an invalid reply")
                 return reply
-            if time.monotonic() >= deadline:
+            now = time.monotonic()
+            if answer_deadline is None:
+                with contextlib.suppress(FileNotFoundError):
+                    os.stat("claimed", dir_fd=job_fd, follow_symlinks=False)
+                    answer_deadline = now + timeout_s + self.answer_slack_s
+            if answer_deadline is None and now - started >= self.pickup_wait_s:
                 raise ParseError(
-                    f"parsing took longer than {wait_s:g} s (no answer from the parser)",
+                    "parsing did not start in time (no parser picked the job up)",
                     code="parse.timeout",
                 )
+            if answer_deadline is not None and now >= answer_deadline:
+                raise ParseError(f"parsing took longer than {timeout_s:g} s", code="parse.timeout")
             time.sleep(self.poll_interval_s)
 
     @staticmethod
@@ -263,21 +353,29 @@ class SpoolServer:
         parse: Callable[[list[FileRef], SandboxLimits | None], Any] | None = None,
         poll_interval_s: float = 0.2,
         stale_after_s: float = STALE_AFTER_S,
+        heartbeat_interval_s: float = 5.0,
     ) -> None:
         self.spool_dir = spool_dir
         self.limits = limits
         self._parse = parse
         self.poll_interval_s = poll_interval_s
         self.stale_after_s = stale_after_s
+        self.heartbeat_interval_s = heartbeat_interval_s
         spool_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         if not stat.S_ISDIR(spool_dir.lstat().st_mode):
             raise _internal("BOMAGENT_PARSER_SPOOL_DIR is not a directory")
         spool_dir.chmod(0o700)
 
     def serve_forever(self, stop: threading.Event) -> None:
+        # the heartbeat has its own thread: a long parse must not make the container unhealthy
+        def beat() -> None:
+            while not stop.is_set():
+                self._heartbeat()
+                stop.wait(self.heartbeat_interval_s)
+
+        threading.Thread(target=beat, daemon=True).start()
         while not stop.is_set():
             try:
-                self._heartbeat()
                 handled = self.run_once()
             except Exception as exc:  # the loop must outlive one bad directory
                 log.error(  # noqa: TRY400 - the type only: a traceback could quote file content
@@ -414,12 +512,26 @@ def _dirs(parent: Path, pattern: re.Pattern[str]) -> list[os.DirEntry[str]]:
 
 # ---------------------------------------------------------------- the parser process
 
-_SENSITIVE = re.compile(r"(DATABASE|PASSWORD|SECRET|TOKEN|_KEY|CREDENTIAL|CLAMD|GATEWAY)")
+_SENSITIVE = re.compile(
+    r"(DATABASE|PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|(^|_)KEY($|_)|CREDENTIAL|PRIVATE|CLAMD"
+    r"|GATEWAY|^PG[A-Z_]*$|^(AWS|AZURE|GOOGLE|GCP|ANTHROPIC|OPENAI|MISTRAL)_)"
+)
+#: settings that only look sensitive (a number of days, a limit)
+_HARMLESS = re.compile(r"^BOMAGENT_(PARSER_|PARSE_)|_(DAYS|MB|SECONDS|MAX)$|^BOMAGENT_ROLE$")
 
 
 def forbidden_env(env: Mapping[str, str]) -> list[str]:
-    """Names (never values) of ``BOMAGENT_*`` variables the parser must not be given."""
-    return sorted(k for k in env if k.startswith("BOMAGENT_") and _SENSITIVE.search(k))
+    """Names (never values) of environment variables that look like credentials, keys, database
+    or cloud settings: the parser must not be given any, whatever their prefix."""
+    return sorted(k for k in env if _SENSITIVE.search(k.upper()) and not _HARMLESS.search(k))
+
+
+def mounted_secrets(secrets_dir: Path) -> bool:
+    """Whether a secrets directory with entries is mounted (the parser gets none)."""
+    try:
+        return any(True for _ in os.scandir(secrets_dir))
+    except OSError:
+        return False
 
 
 def healthy(spool_dir: Path, max_age_s: float = 30.0) -> bool:
@@ -430,7 +542,12 @@ def healthy(spool_dir: Path, max_age_s: float = 30.0) -> bool:
         return False
 
 
-def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    env: Mapping[str, str] | None = None,
+    *,
+    secrets_dir: Path = Path("/run/secrets"),
+) -> int:
     """``python -m bomagent_ingest.parser_spool [--healthcheck]`` (all-in-one role ``parser``)."""
     args = sys.argv[1:] if argv is None else argv
     env = os.environ if env is None else env
@@ -443,6 +560,11 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     bad = forbidden_env(env)
     if bad:  # the parser side never gets credentials or keys
         sys.stderr.write(f"the parser must not be given: {', '.join(bad)}\n")
+        return 2
+    if mounted_secrets(secrets_dir):
+        sys.stderr.write(
+            "the parser must not be given mounted secrets (a secrets directory has files)\n"
+        )
         return 2
     server = SpoolServer(Path(spool), limits=SandboxLimits.from_env(env))
     stop = threading.Event()

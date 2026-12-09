@@ -395,6 +395,7 @@ def create_app(
             retriever_factory=retriever_factory,
             allow_unregistered=local,
             trace_max_bytes=settings.run_trace_max_bytes,
+            parser=ingest.parser.parse if ingest.parser is not None else None,
         ).handle,
         "kb": KbIndexer(
             kb=kb,

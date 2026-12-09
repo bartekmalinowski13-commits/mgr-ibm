@@ -92,14 +92,24 @@ def test_job_is_deleted_after_the_result_is_read(spool: Path, server: SpoolServe
     assert [p.name for p in (spool / TENANT_A).iterdir()] == []
 
 
+def _job_name(tenant_dir: Path, job_fd: int) -> str:
+    ino = os.fstat(job_fd).st_ino
+    return next(e.name for e in os.scandir(tenant_dir) if e.inode() == ino)
+
+
 def test_job_directories_are_private_and_random(spool: Path) -> None:
     seen: list[Path] = []
 
     class Spy(SpoolClient):
-        def _wait_for_result(self, job_dir: Path, *a: object, **k: object):  # type: ignore[no-untyped-def]
-            seen.append(job_dir)
-            assert stat.S_IMODE(job_dir.stat().st_mode) == 0o700
-            assert stat.S_IMODE(job_dir.parent.stat().st_mode) == 0o700
+        tenant_dir: Path
+
+        def _tenant_opened(self, path: Path) -> None:
+            self.tenant_dir = path
+
+        def _wait_for_result(self, job_fd: int, timeout_s: float):  # type: ignore[no-untyped-def]
+            seen.append(self.tenant_dir / _job_name(self.tenant_dir, job_fd))
+            assert stat.S_IMODE(os.fstat(job_fd).st_mode) == 0o700
+            assert stat.S_IMODE(self.tenant_dir.stat().st_mode) == 0o700
             raise ParseError("stop", code="parse.timeout")
 
     for _ in range(2):
@@ -120,7 +130,7 @@ def test_parse_errors_keep_their_code(spool: Path, server: SpoolServer) -> None:
 def test_deadline_is_a_timeout_error_and_the_job_is_deleted(spool: Path) -> None:
     # no server running: nobody picks the job up
     with pytest.raises(ParseError) as err:
-        _client(spool, pickup_slack_s=0.0).parse(
+        _client(spool, pickup_wait_s=0.2).parse(
             TENANT_A, _files()[:1], SandboxLimits(timeout_seconds=0.2)
         )
     assert err.value.code == "parse.timeout"
@@ -296,8 +306,13 @@ def test_tenants_cannot_read_each_others_jobs_or_results(spool: Path, server: Sp
     seen: dict[str, Path] = {}
 
     class Peek(SpoolClient):
-        def _wait_for_result(self, job_dir: Path, *a: object, **k: object):  # type: ignore[no-untyped-def]
-            seen["job"] = job_dir
+        tenant_dir: Path
+
+        def _tenant_opened(self, path: Path) -> None:
+            self.tenant_dir = path
+
+        def _wait_for_result(self, job_fd: int, timeout_s: float):  # type: ignore[no-untyped-def]
+            seen["job"] = self.tenant_dir / _job_name(self.tenant_dir, job_fd)
             raise ParseError("stop", code="parse.timeout")
 
     with pytest.raises(ParseError):
@@ -371,3 +386,233 @@ def test_heartbeat_health_check(spool: Path) -> None:
     assert main(["--healthcheck"], env) == 0
     os.utime(spool / ".heartbeat", (0, 0))
     assert not healthy(spool)
+
+
+# ------------------------------------------------------- review fixes (hostile parser side)
+def _plant(spool: Path, name: str, make) -> threading.Thread:  # type: ignore[no-untyped-def]
+    """A hostile parser: as soon as a job appears, replace ``name`` in it with ``make(path)``."""
+
+    def run() -> None:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            for job in (spool / TENANT_A).glob("[0-9a-f]" * 32):
+                make(job / name)
+                return
+            time.sleep(0.002)
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t
+
+
+def _run_within(seconds: float, fn):  # type: ignore[no-untyped-def]
+    """Run ``fn`` in a thread; a worker blocked forever fails the test instead of hanging it."""
+    out: dict[str, object] = {}
+
+    def target() -> None:
+        try:
+            fn()
+        except BaseException as exc:
+            out["exc"] = exc
+
+    t = threading.Thread(target=target, daemon=True)
+    t.start()
+    t.join(seconds)
+    assert not t.is_alive(), "the worker thread is blocked (deadline not enforced)"
+    return out.get("exc")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs mkfifo")
+def test_a_fifo_as_result_cannot_block_the_worker(spool: Path) -> None:
+    t = _plant(spool, "result.json", os.mkfifo)
+    exc = _run_within(
+        6, lambda: _client(spool).parse(TENANT_A, _files()[:1], SandboxLimits(timeout_seconds=1))
+    )
+    t.join()
+    assert isinstance(exc, ParseError)
+    assert exc.code == "parse.internal"
+    assert list((spool / TENANT_A).iterdir()) == []  # the job was discarded
+
+
+def test_a_directory_as_result_is_refused_and_cleaned_up(spool: Path) -> None:
+    t = _plant(spool, "result.json", lambda p: p.mkdir())
+    exc = _run_within(
+        6, lambda: _client(spool).parse(TENANT_A, _files()[:1], SandboxLimits(timeout_seconds=1))
+    )
+    t.join()
+    assert isinstance(exc, ParseError)
+    assert list((spool / TENANT_A).iterdir()) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs mkfifo")
+@pytest.mark.parametrize("name", ["manifest.json", "claimed"])
+def test_the_server_survives_a_fifo_in_a_job(spool: Path, name: str) -> None:
+    srv = SpoolServer(spool, poll_interval_s=0.01)
+    job = spool / TENANT_A / ("e" * 32)
+    (job / "files").mkdir(parents=True)
+    os.mkfifo(job / name)
+    exc = _run_within(5, srv.run_once)
+    assert exc is None
+
+
+def test_a_parser_that_claims_but_never_answers_times_out_from_the_claim(spool: Path) -> None:
+    t = _plant(spool, "claimed", lambda p: p.write_text(""))
+    started = time.monotonic()
+    exc = _run_within(
+        10,
+        lambda: _client(spool, pickup_wait_s=60, answer_slack_s=0.1).parse(
+            TENANT_A, _files()[:1], SandboxLimits(timeout_seconds=0.3)
+        ),
+    )
+    t.join()
+    assert isinstance(exc, ParseError)
+    assert exc.code == "parse.timeout"
+    assert time.monotonic() - started < 5  # not the 60 s pick-up wait
+    assert list((spool / TENANT_A).iterdir()) == []
+
+
+def test_time_in_the_queue_does_not_count_against_the_parse_deadline(spool: Path) -> None:
+    srv = SpoolServer(spool, poll_interval_s=0.01)
+    stop = threading.Event()
+    late = threading.Timer(0.8, lambda: srv.serve_forever(stop))  # busy with another job
+    late.daemon = True
+    late.start()
+    try:
+        design = _client(spool, pickup_wait_s=10, answer_slack_s=5).parse(
+            TENANT_A, _files(), SandboxLimits(timeout_seconds=0.3)
+        )
+    finally:
+        stop.set()
+        late.cancel()
+    assert design.components
+
+
+def test_swapping_the_tenant_directory_for_a_symlink_cannot_redirect_the_worker(
+    spool: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    class Swap(SpoolClient):
+        def _tenant_opened(self, path: Path) -> None:
+            moved = path.with_name("moved-away")
+            path.rename(moved)
+            path.symlink_to(outside)  # the attack: the name now leads somewhere else
+
+    with pytest.raises(ParseError):
+        Swap(spool, poll_interval_s=0.01, pickup_wait_s=0.2).parse(
+            TENANT_A, _files()[:1], SandboxLimits(timeout_seconds=0.1)
+        )
+    assert list(outside.iterdir()) == []  # nothing was written through the symlink
+
+
+def test_swapping_the_spool_root_for_a_symlink_is_refused(tmp_path: Path, spool: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    real = spool.with_name("real-spool")
+    spool.rename(real)
+    spool.symlink_to(outside)
+    with pytest.raises(ParseError):
+        _client(spool).parse(TENANT_A, _files()[:1])
+    assert list(outside.iterdir()) == []
+
+
+def test_jobs_larger_than_the_quota_are_refused_before_anything_is_written(spool: Path) -> None:
+    with pytest.raises(ParseError) as err:
+        SpoolClient(spool, max_job_bytes=10).parse(TENANT_A, [FileRef("a.txt", b"x" * 11)])
+    assert err.value.code == "project.too_large"
+    assert not (spool / TENANT_A).exists()
+
+
+def test_a_nearly_full_spool_volume_refuses_new_jobs(
+    spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = os.statvfs(spool)
+
+    class Full:
+        f_bavail = 1
+        f_frsize = real.f_frsize
+
+    monkeypatch.setattr("bomagent_ingest.parser_spool.os.statvfs", lambda p: Full())
+    with pytest.raises(ParseError) as err:
+        _client(spool).parse(TENANT_A, _files()[:1])
+    assert err.value.code == "parse.resource_limit"
+    assert not (spool / TENANT_A).exists()
+
+
+def test_the_heartbeat_continues_during_a_long_parse(spool: Path) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow(files, limits):  # type: ignore[no-untyped-def]
+        started.set()
+        release.wait(5)
+        raise ParseError("done", code="parse.internal")
+
+    srv = SpoolServer(spool, parse=slow, poll_interval_s=0.01, heartbeat_interval_s=0.05)
+    stop = threading.Event()
+    t = threading.Thread(target=srv.serve_forever, args=(stop,), daemon=True)
+    t.start()
+    job = spool / TENANT_A / ("f" * 32)
+    (job / "files").mkdir(parents=True)
+    (job / "files" / "0").write_bytes(b"x")
+    (job / "manifest.json").write_text(
+        json.dumps({"tenant": TENANT_A, "job": "f" * 32, "files": [{"name": "a", "size": 1}]})
+    )
+    assert started.wait(5)
+    first = (spool / ".heartbeat").stat().st_mtime
+    time.sleep(0.3)
+    assert (spool / ".heartbeat").stat().st_mtime > first
+    release.set()
+    stop.set()
+    t.join(5)
+
+
+def test_parser_refuses_non_bomagent_credentials_too(tmp_path: Path) -> None:
+    from bomagent_ingest.parser_spool import forbidden_env
+
+    env = {
+        "DATABASE_URL": "x",
+        "PGPASSWORD": "x",
+        "PGHOST": "x",
+        "AWS_ACCESS_KEY_ID": "x",
+        "AWS_SECRET_ACCESS_KEY": "x",
+        "AZURE_CLIENT_SECRET": "x",
+        "GOOGLE_APPLICATION_CREDENTIALS": "x",
+        "ANTHROPIC_API_KEY": "x",
+        "OPENAI_API_KEY": "x",
+        "MISTRAL_API_KEY": "x",
+        "DB_PASSWORD": "x",
+        "GITHUB_TOKEN": "x",
+        "SERVICE_SECRET_FILE": "/run/secrets/x",
+        "BOMAGENT_APIKEY": "x",
+        "PATH": "/usr/bin",
+        "LANG": "C",
+        "HOME": "/tmp",
+        "BOMAGENT_ROLE": "parser",
+        "BOMAGENT_ENVIRONMENT": "prod",
+        "BOMAGENT_PARSER_SPOOL_DIR": "/s",
+        "BOMAGENT_PARSE_TIMEOUT_SECONDS": "90",
+        "BOMAGENT_API_KEY_MAX_DAYS": "365",
+    }
+    bad = forbidden_env(env)
+    assert set(bad) == {
+        "DATABASE_URL", "PGPASSWORD", "PGHOST", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+        "AZURE_CLIENT_SECRET", "GOOGLE_APPLICATION_CREDENTIALS", "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY", "MISTRAL_API_KEY", "DB_PASSWORD", "GITHUB_TOKEN",
+        "SERVICE_SECRET_FILE", "BOMAGENT_APIKEY",
+    }  # fmt: skip
+
+
+def test_parser_refuses_mounted_secrets(tmp_path: Path, spool: Path, capsys) -> None:
+    from bomagent_ingest.parser_spool import main
+
+    secrets_dir = tmp_path / "run-secrets"
+    secrets_dir.mkdir()
+    env = {"BOMAGENT_PARSER_SPOOL_DIR": str(spool)}
+    (secrets_dir / "app_database_url").write_text("never printed")
+    assert main([], env, secrets_dir=secrets_dir) == 2
+    err = capsys.readouterr().err
+    assert "app_database_url" not in err
+    assert "never printed" not in err
+    assert "secret" in err.lower()
