@@ -37,6 +37,11 @@ from bomagent_common.telemetry import get_tracer
 from bomagent_common.tenancy import TenantContext
 
 log = get_logger(__name__)
+#: PostgreSQL session-level advisory lock held for the duration of one sweep, so only one
+#: replica sweeps at a time; a replica that does not get it skips that sweep. It is a fixed
+#: literal (the first 8 bytes of sha256("bomagent.maintenance.sweep") as a signed bigint) and
+#: must never change, or replicas on different versions would stop excluding each other.
+MAINTENANCE_LOCK_KEY = -7_109_803_307_316_123_114
 tracer = get_tracer(__name__)
 OUTBOX_GRACE_S = 30.0  # requests deliver their own messages first
 ANCHOR_TIMEOUT_S = 15.0
@@ -248,17 +253,67 @@ async def sweep(
     outbox_grace_s: float = OUTBOX_GRACE_S,
     anchor_sink: AnchorSink | None = None,
 ) -> dict[str, int]:
-    async with platform_transaction(platform_engine) as conn:
-        tenants = (await conn.execute(text("SELECT id FROM tenancy.tenants"))).scalars().all()
-    totals = {
+    """One maintenance pass, only while this process holds the leader lock. Returns the
+    totals (all zero when another replica holds the lock and this sweep was skipped)."""
+    # the lock is per database session: take and release it on the same dedicated connection
+    # (autocommit, so it never sits idle in a transaction), whatever the sweep does
+    autocommit = platform_engine.execution_options(isolation_level="AUTOCOMMIT")
+    async with autocommit.connect() as lock_conn:
+        got = (
+            await lock_conn.execute(
+                text("SELECT pg_try_advisory_lock(:k)"), {"k": MAINTENANCE_LOCK_KEY}
+            )
+        ).scalar_one()
+        if not got:
+            log.debug("maintenance_sweep_skipped_not_leader")
+            return _empty_totals()
+        try:
+            return await _sweep(
+                engine,
+                platform_engine,
+                queues,
+                run_timeout_s=run_timeout_s,
+                outbox_grace_s=outbox_grace_s,
+                anchor_sink=anchor_sink,
+            )
+        finally:
+            try:
+                await asyncio.shield(
+                    lock_conn.execute(
+                        text("SELECT pg_advisory_unlock(:k)"), {"k": MAINTENANCE_LOCK_KEY}
+                    )
+                )
+            except Exception:
+                # never hand a connection that may still hold the lock back to the pool
+                await lock_conn.invalidate()
+                log.exception("maintenance_lock_release_failed")
+
+
+def _empty_totals() -> dict[str, int]:
+    return {
         "sent": 0,
         "reaped": 0,
         "purged": 0,
         "expired_keys": 0,
         "expired_windows": 0,
         "stale_files": 0,
-        "stale_documents": await fail_stale_global_documents(platform_engine),
+        "stale_documents": 0,
     }
+
+
+async def _sweep(
+    engine: AsyncEngine,
+    platform_engine: AsyncEngine,
+    queues: Mapping[str, Queue],
+    *,
+    run_timeout_s: float,
+    outbox_grace_s: float,
+    anchor_sink: AnchorSink | None,
+) -> dict[str, int]:
+    async with platform_transaction(platform_engine) as conn:
+        tenants = (await conn.execute(text("SELECT id FROM tenancy.tenants"))).scalars().all()
+    totals = _empty_totals()
+    totals["stale_documents"] = await fail_stale_global_documents(platform_engine)
     now = datetime.now(UTC)
     today = now.date()
     anchoring = anchor_sink is not None
