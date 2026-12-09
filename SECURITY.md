@@ -26,12 +26,12 @@ expect. Do not include real customer data or design files.
 
 | Step | Target |
 |---|---|
-| Acknowledgement | within 3 business days (needs owner) |
-| Triage (confirmed or not, severity assigned) | within 10 business days (needs owner) |
+| Acknowledgement | hosted service: within 5 working days; on-prem: within 3 business days (needs owner) |
+| Triage (confirmed or not, severity assigned) | hosted service: assessment and plan within 15 working days; on-prem: within 10 business days (needs owner) |
 | Fix or mitigation | by severity, see below |
 
-The previous targets for the hosted service (5 and 15 working days) are replaced by the table
-above; the owner must confirm the shorter ones before release (needs owner).
+The hosted-service targets are unchanged. The shorter on-prem targets are proposed and need the
+owner's confirmation before they are offered to a customer (needs owner).
 
 ### Fix targets (CVSS v3.1/v4.0 base score)
 
