@@ -9480,6 +9480,24 @@
             }
           },
           {
+            "description": "Optional comma-separated export column ids, in the order wanted. Valid ids: line, qty, refdes, value, footprint, package, manufacturer, mpn, description, dnp, decided_by, design_revision, kb_snapshot, demo. Unknown ids answer 422 and list the valid ones. Without it the default table is written.",
+            "in": "query",
+            "name": "columns",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional comma-separated export column ids, in the order wanted. Valid ids: line, qty, refdes, value, footprint, package, manufacturer, mpn, description, dnp, decided_by, design_revision, kb_snapshot, demo. Unknown ids answer 422 and list the valid ones. Without it the default table is written.",
+              "title": "Columns"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -9630,6 +9648,24 @@
               "format": "uuid",
               "title": "Run Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Optional comma-separated export column ids, in the order wanted. Valid ids: line, qty, refdes, value, footprint, package, manufacturer, mpn, description, dnp, decided_by, design_revision, kb_snapshot, demo. Unknown ids answer 422 and list the valid ones. Without it the default table is written.",
+            "in": "query",
+            "name": "columns",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional comma-separated export column ids, in the order wanted. Valid ids: line, qty, refdes, value, footprint, package, manufacturer, mpn, description, dnp, decided_by, design_revision, kb_snapshot, demo. Unknown ids answer 422 and list the valid ones. Without it the default table is written.",
+              "title": "Columns"
             }
           },
           {

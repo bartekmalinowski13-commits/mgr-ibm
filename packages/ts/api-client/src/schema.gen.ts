@@ -6290,7 +6290,10 @@ export interface operations {
     };
     export_bom_v1_runs__run_id__bom_csv_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional comma-separated export column ids, in the order wanted. Valid ids: line, qty, refdes, value, footprint, package, manufacturer, mpn, description, dnp, decided_by, design_revision, kb_snapshot, demo. Unknown ids answer 422 and list the valid ones. Without it the default table is written. */
+                columns?: string | null;
+            };
             header?: {
                 authorization?: string | null;
                 "x-org-id"?: string | null;
@@ -6395,7 +6398,10 @@ export interface operations {
     };
     export_bom_xlsx_v1_runs__run_id__bom_xlsx_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional comma-separated export column ids, in the order wanted. Valid ids: line, qty, refdes, value, footprint, package, manufacturer, mpn, description, dnp, decided_by, design_revision, kb_snapshot, demo. Unknown ids answer 422 and list the valid ones. Without it the default table is written. */
+                columns?: string | null;
+            };
             header?: {
                 authorization?: string | null;
                 "x-org-id"?: string | null;

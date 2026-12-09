@@ -5,9 +5,11 @@ from __future__ import annotations
 import csv
 import io
 import zipfile
+from collections.abc import Sequence
+from dataclasses import dataclass
 from xml.sax.saxutils import escape
 
-from bomagent_bom.model import BomVersion
+from bomagent_bom.model import BomItem, BomVersion
 from bomagent_bom.refdes import compress
 
 CSV_COLUMNS = (
@@ -36,18 +38,82 @@ def _cell(value: object) -> str:
     return "'" + text if text.startswith(_FORMULA_PREFIXES) else text
 
 
-def _header(demo: bool, kb_snapshot_id: str | None, revision: str | None) -> tuple[str, ...]:
-    rev = (REVISION_COLUMN,) if revision else ()
-    kb = (KB_COLUMN,) if kb_snapshot_id else ()
-    return (*CSV_COLUMNS, *rev, *kb, *((DEMO_COLUMN,) if demo else ()))
+# Stable column ids for the ``columns`` selection (CSV and XLSX): id -> header label.
+COLUMN_LABELS: dict[str, str] = {
+    "line": "Line",
+    "qty": "Qty",
+    "refdes": "RefDes",
+    "value": "Value",
+    "footprint": "Footprint",
+    "package": "Package",
+    "manufacturer": "Manufacturer",
+    "mpn": "MPN",
+    "description": "Description",
+    "dnp": "DNP",
+    "decided_by": "Decided by",
+    "design_revision": REVISION_COLUMN,
+    "kb_snapshot": KB_COLUMN,
+    "demo": DEMO_COLUMN,
+}
+COLUMN_IDS = tuple(COLUMN_LABELS)
+_BASE_IDS = COLUMN_IDS[:11]
 
 
-def _tail(demo: bool, kb_snapshot_id: str | None, revision: str | None) -> list[str]:
-    return [
-        *([revision] if revision else []),
-        *([kb_snapshot_id] if kb_snapshot_id else []),
-        *([DEMO_NOTICE] if demo else []),
-    ]
+class UnknownColumnError(ValueError):
+    """``columns`` named an id that is not an export column."""
+
+    def __init__(self, unknown: list[str]) -> None:
+        self.unknown = unknown
+        super().__init__(
+            f"unknown column id(s): {', '.join(unknown) or '(empty)'}; "
+            f"valid ids: {', '.join(COLUMN_IDS)}"
+        )
+
+
+def parse_columns(raw: str) -> tuple[str, ...]:
+    """Split a comma-separated ``columns`` value, keep the order, reject unknown ids."""
+    ids = [part.strip() for part in raw.split(",")]
+    unknown = [i for i in ids if i not in COLUMN_LABELS]
+    if unknown:
+        raise UnknownColumnError(unknown)
+    return tuple(ids)
+
+
+def _default_columns(
+    demo: bool, kb_snapshot_id: str | None, revision: str | None
+) -> tuple[str, ...]:
+    return (
+        *_BASE_IDS,
+        *(("design_revision",) if revision else ()),
+        *(("kb_snapshot",) if kb_snapshot_id else ()),
+        *(("demo",) if demo else ()),
+    )
+
+
+def _row(
+    item: BomItem,
+    compact_refdes: bool,
+    demo: bool,
+    kb_snapshot_id: str | None,
+    revision: str | None,
+) -> dict[str, object]:
+    decided = sorted({p.kind.value for p in item.provenance.values()})
+    return {
+        "line": item.line,
+        "qty": item.quantity,
+        "refdes": compress(item.refdes) if compact_refdes else " ".join(item.refdes),
+        "value": item.value,
+        "footprint": item.footprint,
+        "package": item.package or "",
+        "manufacturer": item.manufacturer,
+        "mpn": item.mpn,
+        "description": item.description,
+        "dnp": "DNP" if item.dnp else "",
+        "decided_by": "+".join(decided),
+        "design_revision": revision or "",
+        "kb_snapshot": kb_snapshot_id or "",
+        "demo": DEMO_NOTICE if demo else "",
+    }
 
 
 def to_csv(
@@ -57,33 +123,30 @@ def to_csv(
     demo: bool = False,
     kb_snapshot_id: str | None = None,
     revision: str | None = None,
+    columns: Sequence[str] | None = None,
 ) -> str:
     """``demo`` appends a ``Demo`` column to every row: the BOM came from the fake model.
     ``kb_snapshot_id`` appends a ``KB snapshot`` column (the knowledge base the run used);
-    ``revision`` a ``Design revision`` column ("project · revision label", ADR-0021)."""
+    ``revision`` a ``Design revision`` column ("project · revision label", ADR-0021).
+    ``columns`` (ids from :data:`COLUMN_IDS`) selects and orders the columns; without it
+    the default table is written."""
+    ids = (
+        _check(columns) if columns is not None else _default_columns(demo, kb_snapshot_id, revision)
+    )
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow(_header(demo, kb_snapshot_id, revision))
+    writer.writerow([COLUMN_LABELS[i] for i in ids])
     for item in bom.items:
-        decided = sorted({p.kind.value for p in item.provenance.values()})
-        row = [
-            _cell(x)
-            for x in (
-                item.line,
-                item.quantity,
-                compress(item.refdes) if compact_refdes else " ".join(item.refdes),
-                item.value,
-                item.footprint,
-                item.package or "",
-                item.manufacturer,
-                item.mpn,
-                item.description,
-                "DNP" if item.dnp else "",
-                "+".join(decided),
-            )
-        ]
-        writer.writerow([*row, *(_cell(x) for x in _tail(demo, kb_snapshot_id, revision))])
+        values = _row(item, compact_refdes, demo, kb_snapshot_id, revision)
+        writer.writerow([_cell(values[i]) for i in ids])
     return buf.getvalue()
+
+
+def _check(columns: Sequence[str]) -> tuple[str, ...]:
+    unknown = [c for c in columns if c not in COLUMN_LABELS]
+    if unknown or not columns:
+        raise UnknownColumnError(unknown)
+    return tuple(columns)
 
 
 _XML_ILLEGAL = dict.fromkeys(c for c in range(32) if c not in (9, 10, 13))
@@ -109,37 +172,22 @@ _XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 _SHEET_CT = "application/vnd.openxmlformats-officedocument.spreadsheetml"
 
 
-def to_xlsx(
-    bom: BomVersion,
-    *,
-    compact_refdes: bool = False,
-    demo: bool = False,
-    kb_snapshot_id: str | None = None,
-    revision: str | None = None,
-) -> bytes:
-    """Same table as :func:`to_csv` as a minimal XLSX workbook (stdlib only).
+@dataclass(frozen=True)
+class ExportAbout:
+    """Provenance statement written to the XLSX "About" sheet (``None`` fields print "-")."""
 
-    Text cells are written as inline strings and numbers as numbers - never as formulas -
-    so cell content cannot be evaluated by the spreadsheet application.
-    """
-    header = _header(demo, kb_snapshot_id, revision)
-    rows: list[list[object]] = [list(header)]
-    for item in bom.items:
-        decided = sorted({p.kind.value for p in item.provenance.values()})
-        row: list[object] = [
-            item.line,
-            item.quantity,
-            compress(item.refdes) if compact_refdes else " ".join(item.refdes),
-            item.value,
-            item.footprint,
-            item.package or "",
-            item.manufacturer,
-            item.mpn,
-            item.description,
-            "DNP" if item.dnp else "",
-            "+".join(decided),
-        ]
-        rows.append([*row, *_tail(demo, kb_snapshot_id, revision)])
+    run_id: str | None = None
+    kb_snapshot_id: str | None = None
+    design_revision: str | None = None
+
+
+ABOUT_NOTICE = (
+    "Generated with AI assistance; every value's origin is in the provenance columns/evidence "
+    "export"
+)
+
+
+def _sheet_xml(rows: list[list[object]]) -> str:
     sheet_rows = []
     for r, values in enumerate(rows, start=1):
         cells = []
@@ -150,14 +198,64 @@ def to_xlsx(
             else:
                 cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{_xlsx_text(value)}</t></is></c>')
         sheet_rows.append(f'<row r="{r}">{"".join(cells)}</row>')
+    return (
+        f'{_XML}<worksheet xmlns="{_NS}"><sheetData>{"".join(sheet_rows)}</sheetData></worksheet>'
+    )
+
+
+def to_xlsx(
+    bom: BomVersion,
+    *,
+    compact_refdes: bool = False,
+    demo: bool = False,
+    kb_snapshot_id: str | None = None,
+    revision: str | None = None,
+    columns: Sequence[str] | None = None,
+    about: ExportAbout | None = None,
+) -> bytes:
+    """Same table as :func:`to_csv` as a minimal XLSX workbook (stdlib only).
+
+    Text cells are written as inline strings and numbers as numbers - never as formulas -
+    so cell content cannot be evaluated by the spreadsheet application. With ``about`` a
+    second sheet "About" states that the content was produced with AI assistance.
+    """
+    ids = (
+        _check(columns) if columns is not None else _default_columns(demo, kb_snapshot_id, revision)
+    )
+    rows: list[list[object]] = [[COLUMN_LABELS[i] for i in ids]]
+    for item in bom.items:
+        values = _row(item, compact_refdes, demo, kb_snapshot_id, revision)
+        rows.append([values[i] for i in ids])
+    about_rows: list[list[object]] = []
+    if about is not None:
+        about_rows = [
+            ["About", ABOUT_NOTICE],
+            ["Run id", about.run_id or "-"],
+            ["KB snapshot id", about.kb_snapshot_id or "-"],
+            ["Design revision", about.design_revision or "-"],
+        ]
+    sheet_xml = _sheet_xml(rows)
+    sheets = [("BOM", sheet_xml)] + ([("About", _sheet_xml(about_rows))] if about_rows else [])
+    overrides = "".join(
+        f'<Override PartName="/xl/worksheets/sheet{n}.xml"'
+        f' ContentType="{_SHEET_CT}.worksheet+xml"/>'
+        for n in range(1, len(sheets) + 1)
+    )
+    sheet_tags = "".join(
+        f'<sheet name="{name}" sheetId="{n}" r:id="rId{n}"/>'
+        for n, (name, _) in enumerate(sheets, start=1)
+    )
+    sheet_rels = "".join(
+        f'<Relationship Id="rId{n}" Type="{_REL}/worksheet" Target="worksheets/sheet{n}.xml"/>'
+        for n in range(1, len(sheets) + 1)
+    )
     parts = {
         "[Content_Types].xml": (
             f'{_XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.'
             'relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
             f'<Override PartName="/xl/workbook.xml" ContentType="{_SHEET_CT}.sheet.main+xml"/>'
-            '<Override PartName="/xl/worksheets/sheet1.xml"'
-            f' ContentType="{_SHEET_CT}.worksheet+xml"/></Types>'
+            f"{overrides}</Types>"
         ),
         "_rels/.rels": (
             f'{_XML}<Relationships xmlns="{_PKG_REL}">'
@@ -165,18 +263,13 @@ def to_xlsx(
             "</Relationships>"
         ),
         "xl/workbook.xml": (
-            f'{_XML}<workbook xmlns="{_NS}" xmlns:r="{_REL}"><sheets>'
-            '<sheet name="BOM" sheetId="1" r:id="rId1"/></sheets></workbook>'
+            f'{_XML}<workbook xmlns="{_NS}" xmlns:r="{_REL}">'
+            f"<sheets>{sheet_tags}</sheets></workbook>"
         ),
         "xl/_rels/workbook.xml.rels": (
-            f'{_XML}<Relationships xmlns="{_PKG_REL}">'
-            f'<Relationship Id="rId1" Type="{_REL}/worksheet" Target="worksheets/sheet1.xml"/>'
-            "</Relationships>"
+            f'{_XML}<Relationships xmlns="{_PKG_REL}">{sheet_rels}</Relationships>'
         ),
-        "xl/worksheets/sheet1.xml": (
-            f'{_XML}<worksheet xmlns="{_NS}"><sheetData>{"".join(sheet_rows)}</sheetData>'
-            "</worksheet>"
-        ),
+        **{f"xl/worksheets/sheet{n}.xml": xml for n, (_, xml) in enumerate(sheets, start=1)},
     }
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
