@@ -321,11 +321,7 @@ async def test_review_fixes_members_keys_and_invites(env):
 
     admin = await env.join(a, f"k-{s}", ["admin"])
     key = (
-        await env.c.post(
-            "/v1/api-keys",
-            headers=admin,
-            json={"name": "ci", "roles": ["viewer"], "expires_in_days": 30},
-        )
+        await env.c.post("/v1/api-keys", headers=admin, json={"name": "ci", "roles": ["viewer"]})
     ).json()["key"]
     owner = next(
         h

@@ -208,10 +208,10 @@ class Settings(ServiceSettings):
     seed_samples: bool | None = None
     #: on-prem switches (T-06). ``allow_organization_creation=false`` closes self-service
     #: ``POST /v1/organizations`` (a closed install has the organisation the installer made);
-    #: ``api_key_max_days`` is the longest lifetime of a new API key (a key always expires);
+    #: ``api_key_max_days`` (unset = no cap) is the longest lifetime of a new API key;
     #: ``max_upload_mb`` is the largest project file, capped at the parser's own limit.
     allow_organization_creation: bool = True
-    api_key_max_days: int = Field(default=365, ge=1)
+    api_key_max_days: int | None = Field(default=None, ge=1)
     max_upload_mb: int = Field(default=64, ge=1)
 
     @property

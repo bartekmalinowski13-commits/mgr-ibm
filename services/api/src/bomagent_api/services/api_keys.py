@@ -58,26 +58,23 @@ async def list_keys(engine: AsyncEngine, *, cursor: str | None, limit: int) -> P
 
 
 async def create_key(
-    engine: AsyncEngine, ctx: TenantContext, body: ApiKeyCreate, *, max_days: int
+    engine: AsyncEngine, ctx: TenantContext, body: ApiKeyCreate, *, max_days: int | None = None
 ) -> ApiKeyCreated:
-    """A key always expires, at the latest after ``max_days`` (``BOMAGENT_API_KEY_MAX_DAYS``).
+    """With a cap (``BOMAGENT_API_KEY_MAX_DAYS``) a key without ``expires_in_days`` expires after
+    the cap and a longer request is refused; without a cap the expiry stays optional.
     Existing keys are untouched; a rotation keeps the expiry of the key it replaces."""
     days = body.expires_in_days
-    if days is None:
-        raise ProblemError(
-            422,
-            "Unprocessable Entity",
-            f"expires_in_days is required (1 to {max_days} days)",
-            slug="api-key-expiry-required",
-        )
-    if days > max_days:
-        raise ProblemError(
-            422,
-            "Unprocessable Entity",
-            f"expires_in_days must not exceed {max_days} (BOMAGENT_API_KEY_MAX_DAYS)",
-            slug="api-key-expiry-too-long",
-        )
-    expires = datetime.now(UTC) + timedelta(days=days)
+    if max_days is not None:
+        if days is None:
+            days = max_days
+        elif days > max_days:
+            raise ProblemError(
+                422,
+                "Unprocessable Entity",
+                f"expires_in_days must not exceed {max_days} (BOMAGENT_API_KEY_MAX_DAYS)",
+                slug="api-key-expiry-too-long",
+            )
+    expires = datetime.now(UTC) + timedelta(days=days) if days else None
     async with tenant_transaction(engine) as conn:
         created = await _insert(conn, ctx, body.name, canonical(list(body.roles)), expires)
         await emit_audit(

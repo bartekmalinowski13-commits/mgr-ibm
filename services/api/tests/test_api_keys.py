@@ -104,11 +104,7 @@ async def test_key_validation_expiry_and_forgery(client, app_engine):
         bad = await c.post("/v1/api-keys", headers=admin, json={"name": "x", "roles": roles})
         assert bad.status_code == 422
     viewer = (
-        await c.post(
-            "/v1/api-keys",
-            headers=admin,
-            json={"name": "ro", "roles": ["viewer"], "expires_in_days": 30},
-        )
+        await c.post("/v1/api-keys", headers=admin, json={"name": "ro", "roles": ["viewer"]})
     ).json()
     assert (
         await c.post("/v1/projects", headers=_bearer(viewer["key"]), json={"name": "x"})

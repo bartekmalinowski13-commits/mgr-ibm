@@ -58,35 +58,50 @@ async def test_org_creation_can_be_disabled(app_engine, platform_engine):
     assert (await c.get("/v1/me", headers=auth)).status_code == 200
 
 
-async def test_api_key_without_expiry_is_refused(app_engine, platform_engine):
+async def _create(c, h, **body):
+    return await c.post("/v1/api-keys", headers=h, json={"name": "k", "roles": ["viewer"]} | body)
+
+
+def _days_left(created: dict[str, Any]) -> float:
+    from datetime import UTC, datetime
+
+    exp = datetime.fromisoformat(created["expires_at"])
+    return (exp - datetime.now(UTC)).total_seconds() / 86400
+
+
+async def test_api_key_default_has_no_cap(app_engine, platform_engine):
     c = _client(app_engine, platform_engine)
     h = await _org(c, f"k1-{uuid.uuid4().hex[:6]}")
-    resp = await c.post("/v1/api-keys", headers=h, json={"name": "k", "roles": ["viewer"]})
-    assert resp.status_code == 422
-    assert resp.json()["type"].endswith("api-key-expiry-required")
-    assert "365" in resp.json()["detail"]
-    assert (await c.get("/v1/api-keys", headers=h)).json()["items"] == []
+    resp = await _create(c, h)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["expires_at"] is None
+    long = await _create(c, h, expires_in_days=730)
+    assert long.status_code == 201
+
+
+async def test_api_key_without_expiry_gets_the_cap(app_engine, platform_engine):
+    c = _client(app_engine, platform_engine, api_key_max_days=90)
+    h = await _org(c, f"k2-{uuid.uuid4().hex[:6]}")
+    resp = await _create(c, h)
+    assert resp.status_code == 201, resp.text
+    assert 89.9 < _days_left(resp.json()) <= 90
 
 
 async def test_api_key_beyond_the_cap_is_refused(app_engine, platform_engine):
     c = _client(app_engine, platform_engine, api_key_max_days=90)
-    h = await _org(c, f"k2-{uuid.uuid4().hex[:6]}")
-    resp = await c.post(
-        "/v1/api-keys", headers=h, json={"name": "k", "roles": ["viewer"], "expires_in_days": 91}
-    )
+    h = await _org(c, f"k3-{uuid.uuid4().hex[:6]}")
+    resp = await _create(c, h, expires_in_days=91)
     assert resp.status_code == 422
     assert resp.json()["type"].endswith("api-key-expiry-too-long")
     assert "90" in resp.json()["detail"]
 
 
-async def test_api_key_within_cap_is_created(app_engine, platform_engine):
+async def test_api_key_within_cap_is_kept(app_engine, platform_engine):
     c = _client(app_engine, platform_engine, api_key_max_days=90)
-    h = await _org(c, f"k3-{uuid.uuid4().hex[:6]}")
-    resp = await c.post(
-        "/v1/api-keys", headers=h, json={"name": "k", "roles": ["viewer"], "expires_in_days": 90}
-    )
+    h = await _org(c, f"k4-{uuid.uuid4().hex[:6]}")
+    resp = await _create(c, h, expires_in_days=30)
     assert resp.status_code == 201, resp.text
-    assert resp.json()["expires_at"] is not None
+    assert 29.9 < _days_left(resp.json()) <= 30
 
 
 async def test_upload_limit_is_configurable(app_engine, platform_engine):

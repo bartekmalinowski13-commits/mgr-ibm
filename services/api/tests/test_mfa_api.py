@@ -14,7 +14,7 @@ from bomagent_testing.kb import make_kb
 
 pytestmark = pytest.mark.integration
 
-KEY = {"name": "ci", "roles": ["viewer"], "expires_in_days": 30}
+KEY = {"name": "ci", "roles": ["viewer"]}
 INVITE = {"email": "n@x.eu", "roles": ["viewer"]}
 
 
