@@ -1,0 +1,49 @@
+{
+  "realm": "bomagent-ci",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "bomagent-web",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": ["https://localhost/auth/callback"],
+      "webOrigins": ["https://localhost"],
+      "protocolMappers": [
+        {
+          "name": "api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "bomagent-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice-a",
+      "enabled": true,
+      "email": "alice@org-a.example",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Org A",
+      "credentials": [{ "type": "password", "value": "${CI_USER_A_PASSWORD}", "temporary": false }]
+    },
+    {
+      "username": "bob-b",
+      "enabled": true,
+      "email": "bob@org-b.example",
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Org B",
+      "credentials": [{ "type": "password", "value": "${CI_USER_B_PASSWORD}", "temporary": false }]
+    }
+  ]
+}

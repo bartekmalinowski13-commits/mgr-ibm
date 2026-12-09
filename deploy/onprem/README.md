@@ -183,3 +183,14 @@ worker process, the queue depth in the web process that holds the maintenance lo
 serve `/metrics`; every web and worker instance must be a scrape target of job `bomagent`, or the
 run-failure and LLM-latency alerts see only part of the picture. The all-in-one process (`all`)
 needs one target.
+
+## CI topology job
+
+`.github/workflows/onprem.yml` runs this bundle on every non-docs pull request (and on demand): it builds the
+image, runs `generate-secrets.sh`, starts the stack with profile `keycloak` and the fake LLM provider, then
+`ci/smoke.sh` checks `/readyz` through Caddy, `bomagent-ops check`, `airgap-check --strict`, that the worker
+cannot open a TCP connection out of the compose networks, that an EICAR upload is rejected and that a user of
+organisation B gets 404 on organisation A's project over HTTP; `promtool check rules` validates
+`prometheus/alerts.yaml`. `ci/` holds only CI material (overlay, realm template with placeholder passwords that
+the job generates, scripts); nothing there is for an installation. Locally: `ci/dc.sh` and `ci/smoke.sh`
+after exporting `CI_USER_A_PASSWORD`, `CI_USER_B_PASSWORD`, `CI_KEYCLOAK_ADMIN_PASSWORD` and rendering `ci/realm.json`.

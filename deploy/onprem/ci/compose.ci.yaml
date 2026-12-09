@@ -1,0 +1,23 @@
+# CI-only overlay of deploy/onprem/compose.yaml (never used by an installation):
+#  - the deterministic fake LLM provider instead of a model endpoint (no real keys in CI),
+#  - organisations may be created through the API (the bundle has no operator command yet),
+#  - the bundled Keycloak imports the CI realm (two users in two organisations) and has a fixed
+#    issuer host name, so tokens fetched inside the network match BOMAGENT_OIDC_ISSUER.
+x-fake-llm: &fake-llm
+  BOMAGENT_ALLOW_FAKE_LLM: "true"
+  BOMAGENT_ALLOW_ORGANIZATION_CREATION: "true"
+  BOMAGENT_LLM_GATEWAY_URL: !reset null
+  BOMAGENT_LLM_GATEWAY_KEY_FILE: !reset null
+
+services:
+  web:
+    environment: *fake-llm
+  worker:
+    environment: *fake-llm
+  keycloak:
+    command: ["start", "--import-realm"]
+    environment:
+      KC_HOSTNAME: http://keycloak:8080
+      KC_BOOTSTRAP_ADMIN_PASSWORD: "${CI_KEYCLOAK_ADMIN_PASSWORD:?generated at job start}"
+    volumes:
+      - ./ci/realm.json:/opt/keycloak/data/import/realm.json:ro

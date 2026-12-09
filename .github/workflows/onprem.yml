@@ -1,0 +1,81 @@
+# On-prem compose topology (T-43): the deploy/onprem bundle as a customer runs it - Caddy, web,
+# worker, PostgreSQL, ClamAV, Keycloak - with the fake LLM provider (no real keys). Proves the
+# properties no unit test can: the stack becomes healthy, the worker has no route out, an EICAR
+# upload is refused, one organisation cannot see another's project over HTTP.
+# Actions pinned to commit SHAs. Passwords are generated at job start, never committed.
+name: onprem
+
+on:
+  pull_request:
+  push:
+    branches: ["ci/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onprem-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    # same docs-only fast path as pr.yml: a skipped job reports success to branch protection
+    name: detect docs-only change
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+            git diff --name-only HEAD^1 HEAD | python3 tools/ci_docs_only.py | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "docs_only=false" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  topology:
+    name: on-prem compose topology (smoke, egress, isolation over HTTP)
+    runs-on: ubuntu-24.04
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: promtool check rules (pinned prom/prometheus image)
+        if: hashFiles('deploy/onprem/prometheus/alerts.yaml') != ''
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/deploy/onprem/prometheus:/rules:ro" \
+            prom/prometheus:v3.5.0 check rules /rules/alerts.yaml
+      - name: build the all-in-one image (the tag compose.yaml names)
+        run: docker build -f deploy/docker/allinone.Dockerfile -t bomagent-allinone:0.1.0 .
+      - name: secrets of the bundle and the CI realm (generated here, masked)
+        run: |
+          (cd deploy/onprem && sudo ./generate-secrets.sh)
+          for name in CI_USER_A_PASSWORD CI_USER_B_PASSWORD CI_KEYCLOAK_ADMIN_PASSWORD; do
+            value="$(openssl rand -hex 24)"
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
+      - name: render the CI realm
+        run: |
+          envsubst '${CI_USER_A_PASSWORD} ${CI_USER_B_PASSWORD}' \
+            < deploy/onprem/ci/realm.template.json > deploy/onprem/ci/realm.json
+          chmod 644 deploy/onprem/ci/realm.json
+      - name: compose config
+        run: deploy/onprem/ci/dc.sh config --quiet
+      - name: docker compose up --wait (profile keycloak, fake LLM provider)
+        run: deploy/onprem/ci/dc.sh up -d --wait --wait-timeout 900
+      - name: smoke (readyz, ops check, air-gap, egress, EICAR, isolation)
+        run: deploy/onprem/ci/smoke.sh
+      - if: failure()
+        run: deploy/onprem/ci/dc.sh logs --no-color > onprem-logs.txt 2>&1 || true
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: onprem-logs, path: onprem-logs.txt, if-no-files-found: ignore }

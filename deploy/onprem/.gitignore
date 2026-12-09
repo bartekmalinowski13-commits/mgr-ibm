@@ -2,3 +2,4 @@
 secrets/
 certs/
 .env
+ci/realm.json
