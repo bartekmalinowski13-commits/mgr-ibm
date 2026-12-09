@@ -1,18 +1,26 @@
-# bomagent-cli (`bomagent`)
+Local operator helpers (`bomagent-ops`): `env` (BOMAGENT_* settings, secrets hidden) and
+`queries [NAME]` (read-only SQL for stuck outbox rows and dead-lettered queue messages, to run
+inside one tenant's context) touch no database. Requeue/purge are not provided yet: they must
+run under RLS with an audit event.
 
-```bash
-uv run bomagent parse evals/fixtures/kicad/ecg-frontend --summary
-uv run bomagent bom evals/fixtures/kicad/ecg-frontend --format json --out /tmp/bom.json
-uv run bomagent eval /tmp/bom.json evals/fixtures/kicad/ecg-frontend/reference_bom.csv
-```
-`bom` is the deterministic pipeline (parser + grouping + rules, no LLM). `run --variant A|B`
-(agents, M3) and `experiment run` (M8) are added in later milestones.
+### Support bundle (`bomagent-ops bundle --out support.zip [--url https://host] [--force]`)
+A zip for a support ticket, safe to hand over: `versions.json` (Python, platform, package
+versions), `settings.json` (every `BOMAGENT_*` variable name; values redacted unless clearly
+harmless: names with PASSWORD/KEY/SECRET/TOKEN/USERNAME/EMAIL/SENDER/TENANT... are always
+hidden, URLs keep scheme/host/path but lose userinfo and query, free text is hidden, `*_FILE`
+keeps its path, never the content), `database.json` (alembic head in code vs the database, PostgreSQL and
+pgvector versions, per queue: message count, dead count, oldest age; counts only, read-only
+transaction with `BOMAGENT_PLATFORM_DATABASE_URL`/parts) and `readyz.json` (with `--url`).
+Failures report only the exception type, never a message that could carry a connection string.
+The platform role cannot read `public.alembic_version`, so `alembic_current` is `unreadable`
+unless that URL names a role that may (e.g. the migrator).
 
-## `bomagent-ops` (OPS-03, read-only)
-Local operator helpers, no cloud or database access: `bomagent-ops env` (BOMAGENT_* settings,
-secrets hidden) and `bomagent-ops queries [NAME]` (read-only SQL for stuck outbox rows and
-dead-lettered queue messages, to run inside one tenant's context). Requeue/purge are not
-provided yet: they must run under RLS with an audit event.
+### Air-gap check (`bomagent-ops airgap-check [--strict]`)
+Table of every configured outbound destination (LLM gateway, OTLP, S3 and AWS endpoints, OIDC
+issuer/JWKS/userinfo, Supabase, SMTP host, clamd address, audit-anchor endpoint) as `private`,
+`public` or `unset`, classified by `bomagent_llm.eu_guard.is_private_endpoint` with
+`BOMAGENT_EGRESS_ALLOWED_HOSTS` as the extra allowlist. `--strict` exits 1 when any is
+`public`. Credentials in URLs are never printed.
 
 Testing: `uv run pytest packages/py/cli`.
 
