@@ -85,6 +85,7 @@ migrate:
   database: bomagent
   backoffLimit: 2
   activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 3600
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: 500m, memory: 512Mi }

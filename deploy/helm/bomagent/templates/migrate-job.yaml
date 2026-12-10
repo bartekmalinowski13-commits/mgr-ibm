@@ -18,6 +18,8 @@ metadata:
 spec:
   backoffLimit: {{ .Values.migrate.backoffLimit }}
   activeDeadlineSeconds: {{ .Values.migrate.activeDeadlineSeconds }}
+  # a failed run is kept for an hour to read its logs, then removed (succeeded ones by the hook)
+  ttlSecondsAfterFinished: {{ .Values.migrate.ttlSecondsAfterFinished }}
   template:
     metadata:
       labels:

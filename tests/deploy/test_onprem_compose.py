@@ -467,3 +467,15 @@ def test_the_parser_is_documented() -> None:
     readme = (BUNDLE / "README.md").read_text(encoding="utf-8")
     assert "`parser`" in readme
     assert "network_mode: none" in readme
+
+
+def test_standard_oidc_claims_for_any_identity_provider() -> None:
+    """The all-in-one image defaults to Supabase's ``user_metadata.*`` claims; the bundle ships
+    Keycloak (or any OIDC provider), whose tokens carry the standard ``email_verified``. Without
+    this, nobody can create an organisation or accept an invitation (403 email-not-verified)."""
+    import json
+
+    for name in ("web", "worker"):
+        env = COMPOSE["services"][name]["environment"]
+        assert env["BOMAGENT_OIDC_EMAIL_VERIFIED_CLAIM"] == "email_verified"
+        assert json.loads(env["BOMAGENT_OIDC_NAME_CLAIMS"]) == ["name", "preferred_username"]

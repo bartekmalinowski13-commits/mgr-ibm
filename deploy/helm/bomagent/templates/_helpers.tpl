@@ -90,6 +90,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   valueFrom: { configMapKeyRef: { name: {{ include "bomagent.fullname" . }}, key: oidc_jwks_url } }
 - name: BOMAGENT_OIDC_AUDIENCE
   valueFrom: { configMapKeyRef: { name: {{ include "bomagent.fullname" . }}, key: oidc_audience } }
+# standard OIDC claims (the image defaults to Supabase's user_metadata.*)
+- name: BOMAGENT_OIDC_EMAIL_VERIFIED_CLAIM
+  value: "email_verified"
+- name: BOMAGENT_OIDC_NAME_CLAIMS
+  value: '["name", "preferred_username"]'
 - name: BOMAGENT_EGRESS_POLICY
   value: "local-only"
 - name: BOMAGENT_EGRESS_ALLOWED_HOSTS
