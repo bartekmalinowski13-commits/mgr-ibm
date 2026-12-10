@@ -45,7 +45,7 @@ def _environment(service: dict[str, Any]) -> dict[str, str]:
 
 def test_the_bundle_has_the_expected_services_and_profiles() -> None:
     assert {"postgres", "migrate", "web", "worker", "proxy"} <= set(SERVICES)
-    assert set(_app_services()) == {"migrate", "web", "worker"}
+    assert set(_app_services()) == {"migrate", "web", "worker", "parser"}
     profiles = {n: s.get("profiles") for n, s in SERVICES.items() if s.get("profiles")}
     assert profiles == {  # clamav is part of the default stack: scanning is required
         "ollama": ["ollama"],
@@ -54,6 +54,7 @@ def test_the_bundle_has_the_expected_services_and_profiles() -> None:
     }
     assert _environment(SERVICES["web"])["BOMAGENT_ROLE"] == "web"
     assert _environment(SERVICES["worker"])["BOMAGENT_ROLE"] == "worker"
+    assert _environment(SERVICES["parser"])["BOMAGENT_ROLE"] == "parser"
 
 
 def test_a_real_malware_scanner_is_required_and_part_of_the_default_stack() -> None:
@@ -136,7 +137,7 @@ def test_secrets_come_from_files() -> None:
 def test_only_the_proxy_publishes_ports() -> None:
     for name, service in SERVICES.items():
         assert not service.get("ports") or name == "proxy", name
-        assert "network_mode" not in service, name
+        assert "network_mode" not in service or name == "parser", name
     published = [str(p) for p in SERVICES["proxy"]["ports"]]
     assert sorted(p.split(":")[-1].split("/")[0] for p in published) == ["443", "80"]
     # workers and the database never sit on the network that reaches the LAN
@@ -339,7 +340,11 @@ def test_the_catalogue_override_is_shipped_and_mounted_read_only() -> None:
 
 
 def test_the_image_prepares_the_data_directories_for_the_app_user() -> None:
-    for path in ("/var/lib/bomagent/objects", "/var/lib/bomagent/anchors"):
+    for path in (
+        "/var/lib/bomagent/objects",
+        "/var/lib/bomagent/anchors",
+        "/var/lib/bomagent/spool",
+    ):
         assert re.search(rf"install -d[^\n]*-o 10001[^\n]*{re.escape(path)}", DOCKERFILE), path
 
 
@@ -348,3 +353,117 @@ def test_the_readme_does_not_pull_models_on_the_internal_network() -> None:
     assert "exec ollama ollama pull" not in readme
     for needle in ("offline", "connected machine", "one-time", "BOMAGENT_CATALOG_OVERRIDE"):
         assert needle.lower() in readme.lower(), needle
+
+
+# ------------------------------------------------------------ parser service (T-07, ADR-0026)
+SECCOMP = BUNDLE / "seccomp" / "parser.json"
+
+
+def test_the_parser_service_has_no_network_secrets_or_privileges() -> None:
+    parser = SERVICES["parser"]
+    assert parser["network_mode"] == "none"
+    assert not parser.get("networks")
+    assert not parser.get("secrets")
+    assert not parser.get("ports")
+    assert parser["read_only"] is True
+    assert parser["cap_drop"] == ["ALL"]
+    assert not parser.get("cap_add")
+    assert "no-new-privileges:true" in parser["security_opt"]
+    assert "seccomp=./seccomp/parser.json" in parser["security_opt"]
+    assert parser["pids_limit"] <= 512
+    assert parser["mem_limit"]
+    assert "/tmp" in parser["tmpfs"]
+    # nothing but the spool volume: no objects, no catalogue, no certificates
+    assert parser["volumes"] == ["spool:/var/lib/bomagent/spool"]
+    env = _environment(parser)
+    assert set(env) <= {
+        "BOMAGENT_ROLE",
+        "BOMAGENT_PARSER_SPOOL_DIR",
+        "BOMAGENT_PARSE_MEMORY_MB",
+        "BOMAGENT_PARSE_CPU_SECONDS",
+        "BOMAGENT_PARSE_TIMEOUT_SECONDS",
+    }
+    assert env["BOMAGENT_PARSER_SPOOL_DIR"] == "/var/lib/bomagent/spool"
+
+
+def test_the_worker_parses_through_the_parser_service() -> None:
+    env = _environment(SERVICES["worker"])
+    assert env["BOMAGENT_PARSER_MODE"] == "spool"
+    assert env["BOMAGENT_PARSER_SPOOL_DIR"] == "/var/lib/bomagent/spool"
+    assert "spool:/var/lib/bomagent/spool" in SERVICES["worker"]["volumes"]
+    assert SERVICES["worker"]["depends_on"]["parser"] == {"condition": "service_healthy"}
+    assert "spool" in COMPOSE["volumes"]
+    for name, service in SERVICES.items():  # only these two ever see the spool
+        mounted = [v for v in service.get("volumes", []) if str(v).startswith("spool:")]
+        assert bool(mounted) == (name in {"worker", "parser"}), name
+    assert _environment(SERVICES["web"]).get("BOMAGENT_PARSER_MODE") in (None, "inprocess")
+
+
+def test_the_seccomp_path_resolves_relative_to_the_compose_file() -> None:
+    opts = [o for o in SERVICES["parser"]["security_opt"] if o.startswith("seccomp=")]
+    assert len(opts) == 1
+    path = opts[0].removeprefix("seccomp=")
+    assert path.startswith("./")
+    assert (BUNDLE / path).resolve() == SECCOMP.resolve()
+    assert SECCOMP.is_file()
+
+
+def test_the_seccomp_profile_is_an_allow_list_derived_from_dockers_default() -> None:
+    import json
+
+    profile = json.loads(SECCOMP.read_text(encoding="utf-8"))
+    assert profile["defaultAction"] == "SCMP_ACT_ERRNO"  # allow list, not a deny list
+    source = profile["_source"]
+    assert "github.com/moby/moby/blob/v27.3.1/profiles/seccomp/default.json" in source
+    assert "47833ee43da0ea62ff07fcd8eb5568bd9ed29f6c" in source
+    allowed: set[str] = set()
+    for rule in profile["syscalls"]:
+        assert not rule.get("includes", {}).get("caps"), "capability-gated blocks are removed"
+        if rule["action"] == "SCMP_ACT_ALLOW":
+            allowed |= set(rule["names"])
+    for syscall in (
+        "ptrace", "mount", "umount", "umount2", "pivot_root", "chroot", "setns", "unshare", "bpf",
+        "io_uring_setup", "io_uring_enter", "kexec_load", "perf_event_open", "userfaultfd",
+        "keyctl", "add_key", "request_key", "process_vm_readv", "process_vm_writev", "reboot",
+        "init_module", "finit_module", "open_by_handle_at", "swapon", "clone3",
+    ):  # fmt: skip
+        assert syscall not in allowed, syscall
+    # clone only without namespace flags (CLONE_NEWUSER etc.); clone3 answers ENOSYS
+    clone_rules = [r for r in profile["syscalls"] if "clone" in r["names"]]
+    assert clone_rules
+    for rule in clone_rules:
+        assert rule["args"][0]["op"] == "SCMP_CMP_MASKED_EQ"
+        assert rule["args"][0]["value"] == 2114060288
+        assert rule["args"][0].get("valueTwo", 0) == 0
+    clone3 = [r for r in profile["syscalls"] if "clone3" in r["names"]]
+    assert [r["action"] for r in clone3] == ["SCMP_ACT_ERRNO"]
+    assert clone3[0]["errnoRet"] == 38
+    # sockets: AF_UNIX only; no unconditional socket allowance
+    socket_rules = [r for r in profile["syscalls"] if "socket" in r["names"]]
+    assert len(socket_rules) == 1
+    assert socket_rules[0]["args"] == [{"index": 0, "value": 1, "op": "SCMP_CMP_EQ"}]
+
+
+def test_the_spool_volume_is_a_size_limited_tmpfs_owned_by_the_app_user() -> None:
+    spool = COMPOSE["volumes"]["spool"]
+    opts = spool["driver_opts"]
+    assert opts["type"] == "tmpfs"
+    assert re.search(r"size=\d+[mg]", opts["o"])
+    assert "uid=10001" in opts["o"]
+    assert "mode=0700" in opts["o"]
+    readme = (BUNDLE / "README.md").read_text(encoding="utf-8")
+    assert "BOMAGENT_PARSER_SPOOL" in readme or "spool volume" in readme
+
+
+def test_the_ci_stack_waits_for_the_parser_and_the_smoke_script_proves_it_has_no_network() -> None:
+    up = (BUNDLE / "ci" / "up.sh").read_text(encoding="utf-8")
+    assert "parser:" in up
+    smoke = (BUNDLE / "ci" / "smoke.sh").read_text(encoding="utf-8")
+    assert "exec -T parser" in smoke
+    assert "/sys/class/net" in smoke
+
+
+def test_the_parser_is_documented() -> None:
+    readme = (BUNDLE / "README.md").read_text(encoding="utf-8")
+    assert "`parser`" in readme
+    assert "network_mode: none" in readme

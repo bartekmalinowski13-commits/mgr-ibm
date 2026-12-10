@@ -50,7 +50,7 @@ COPY --from=build --chown=root:root /src/.venv /src/.venv
 COPY --from=web --chown=root:root /src/apps/web/dist /app/web
 # data directories of single-host installs (BOMAGENT_OBJECT_STORE_DIR / BOMAGENT_AUDIT_ANCHOR_DIR,
 # deploy/onprem): a fresh named volume mounted here inherits this owner, so the non-root user can write
-RUN install -d -o 10001 -g 10001 -m 0750 /var/lib/bomagent/objects /var/lib/bomagent/anchors
+RUN install -d -o 10001 -g 10001 -m 0750 /var/lib/bomagent/objects /var/lib/bomagent/anchors /var/lib/bomagent/spool
 USER 10001:10001
 WORKDIR /tmp
 EXPOSE 8000

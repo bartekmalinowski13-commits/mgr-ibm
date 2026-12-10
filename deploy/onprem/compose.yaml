@@ -145,15 +145,21 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
       clamav: { condition: service_healthy }
+      parser: { condition: service_healthy }
     environment:
       <<: *app-env
       BOMAGENT_ROLE: worker
+      # ingest and agent-run parsing go through the `parser` service (no network, no secrets, ADR-0026);
+      # KB datasheet extraction (kb consumer) still runs in this container's sandboxed child
+      BOMAGENT_PARSER_MODE: spool
+      BOMAGENT_PARSER_SPOOL_DIR: /var/lib/bomagent/spool
     secrets: [app_database_url, platform_database_url, llm_gateway_key]
     volumes:
       - objects:/var/lib/bomagent/objects
+      - spool:/var/lib/bomagent/spool
       - ./catalog-override.yaml:/etc/bomagent/catalog-override.yaml:ro
     networks: [backend, db] # both internal: no route to the LAN or the internet
-    mem_limit: 6g # parses customer design files in the resource-limited sandbox
+    mem_limit: 4g # holds one project in memory; the parsing itself runs in `parser`
     healthcheck:
       test:
         - CMD
@@ -164,6 +170,29 @@ services:
       timeout: 5s
       retries: 6
       start_period: 30s
+
+  # Parses customer design files of the ingest and run paths (untrusted input) with no network at all: network_mode none, no
+  # secrets, nothing mounted but the spool volume it shares with the worker, a read-only root,
+  # no capabilities, a seccomp profile that also refuses IP/netlink sockets, and limits on
+  # memory and processes. Inside, the same resource-limited parse child runs as in-process mode.
+  parser:
+    <<: *app
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true", "seccomp=./seccomp/parser.json"]
+    network_mode: none
+    pids_limit: 128
+    mem_limit: 6g
+    environment:
+      BOMAGENT_ROLE: parser
+      BOMAGENT_PARSER_SPOOL_DIR: /var/lib/bomagent/spool
+    volumes:
+      - spool:/var/lib/bomagent/spool
+    healthcheck:
+      test: ["CMD", "python", "-m", "bomagent_allinone", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
 
   # ---------------------------------------------------------------- TLS entry point
   proxy:
@@ -299,6 +328,13 @@ networks:
 
 volumes:
   pgdata: {}
+  # parse jobs between worker and parser (per tenant, deleted after each job). A size-limited tmpfs
+  # (RAM-backed, nothing survives a restart): a compromised parser cannot fill the host's disk.
+  # One project is at most 256 MiB in, 64 MiB out; the worker refuses new jobs when less than
+  # that is free. Raise size= together with the host's memory if you parse larger projects.
+  spool:
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=1g,uid=10001,gid=10001,mode=0700" }
   objects: {} # customer design files (tenant prefixed); back this up with the database
   anchors: {} # daily audit-chain anchors: keep a copy off this host (write-once if you can)
   caddy_data: {}

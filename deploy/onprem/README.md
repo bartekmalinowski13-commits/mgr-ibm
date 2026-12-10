@@ -16,7 +16,8 @@ Runbooks for your IT (install, upgrade, backup and restore, TLS and secrets, dia
 |---|---|---|---|
 | `proxy` | Caddy, TLS, sets `X-Real-IP` | edge, backend | 443, 80 (the only ones) |
 | `web` | API + web app + maintenance (outbox, reaper, audit anchors) | edge, backend, db | no |
-| `worker` | ingest, agent and KB consumers (parses design files) | backend, db (internal) | no |
+| `worker` | ingest, agent and KB consumers (hands design files to `parser`) | backend, db (internal) | no |
+| `parser` | parses customer design files of the ingest and run paths (KB datasheet extraction still runs in `worker`); `network_mode: none`, no secrets, read-only, no capabilities, seccomp | none (spool volume shared with `worker`) | no |
 | `postgres` | PostgreSQL 16 + pgvector | db (internal) | no |
 | `migrate` | creates roles/database, runs migrations, then exits | db | no |
 | `clamav` | malware scan of uploads | edge, backend | no |
@@ -26,7 +27,12 @@ Runbooks for your IT (install, upgrade, backup and restore, TLS and secrets, dia
 `web` is on the `edge` network only so it can reach your identity provider (token keys, `BOMAGENT_OIDC_JWKS_URL`).
 The data directories (`objects`, `anchors`) are created in the image owned by the application user, so the
 volumes are writable without an init container. The
-workers, the database and the models have no route out. The application enforces
+workers, the database and the models have no route out. The `parser` has no network interface at all
+(`network_mode: none`): files reach it and results leave it only through the `spool` volume (a private directory
+per tenant and job, deleted after each job; ADR-0026), and `seccomp/parser.json` also refuses IP, netlink and
+raw sockets. The `spool` volume is a 1 GiB RAM-backed tmpfs (`size=` in `compose.yaml`; a project is at most 256 MiB in and
+64 MiB out, the worker refuses a job when that much is not free): size it with the host's memory (see sizing). Set
+`BOMAGENT_PARSER_MODE=inprocess` on the worker only to fall back to parsing inside the worker. The application enforces
 `BOMAGENT_EGRESS_POLICY=local-only`: it refuses to start when a configured endpoint is not
 private or allow-listed. LiteLLM is not bundled: the application talks to the model endpoint
 directly. To mix several providers, add your own gateway and point `BOMAGENT_LLM_GATEWAY_URL` at it.
@@ -204,7 +210,8 @@ needs one target.
 `.github/workflows/onprem.yml` runs this bundle on every non-docs pull request (and on demand): it builds the
 image, runs `generate-secrets.sh`, starts the stack with profile `keycloak` and the fake LLM provider, then
 `ci/smoke.sh` checks `/readyz` through Caddy, `bomagent-ops check`, `airgap-check --strict`, that the worker
-cannot open a TCP connection out of the compose networks, that an EICAR upload is rejected and that a user of
+cannot open a TCP connection out of the compose networks, that the `parser` container has no network interface
+and no credentials and still parses a clean KiCad project through the spool, that an EICAR upload is rejected and that a user of
 organisation B gets 404 on organisation A's project over HTTP; `promtool check rules` validates
 `prometheus/alerts.yaml`. `ci/` holds only CI material (overlay, realm template with placeholder passwords that
 the job generates, scripts); nothing there is for an installation. Locally: `ci/dc.sh` and `ci/smoke.sh`
