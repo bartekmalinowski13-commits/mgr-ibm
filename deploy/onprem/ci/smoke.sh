@@ -53,8 +53,11 @@ for target in "postgres 5432" "1.1.1.1 443" "127.0.0.1 8000"; do
   out="$(dc exec -T parser python -c "$probe" $target)"
   echo "$out"; [ "${out%% *}" = BLOCKED ] || fail "parser opened a connection to $target"
 done
-parser_env="$(dc exec -T parser env)"
-grep -Eq 'DATABASE|PASSWORD|_KEY|SECRET|TOKEN' <<<"$parser_env" && fail "the parser has credentials in its environment"
+# names only, never values; GPG_KEY/PYTHON_* are the python base image's public build metadata
+parser_creds="$(dc exec -T parser env | cut -d= -f1 \
+  | grep -Ev '^(GPG_KEY|PYTHON_VERSION|PYTHON_SHA256|PYTHON_GET_PIP_SHA256)$' \
+  | grep -E 'DATABASE|PASSWORD|_KEY|SECRET|TOKEN' || true)"
+[ -z "$parser_creds" ] || fail "the parser has credentials in its environment: $parser_creds"
 
 step "tokens of the two organisations' users"
 token() { # token <user> <password>
