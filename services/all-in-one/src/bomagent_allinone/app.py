@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import os
 import re
+import secrets
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
@@ -26,6 +27,7 @@ from types import SimpleNamespace
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import Field, model_validator
@@ -35,6 +37,7 @@ from bomagent_agent_worker.handler import RunWorker
 from bomagent_agent_worker.trace_cap import DEFAULT_TRACE_MAX_BYTES
 from bomagent_agents.fake_responder import heuristic_responder
 from bomagent_agents.retrieval import Retriever
+from bomagent_allinone.bff import install_bff
 from bomagent_allinone.posture import log_security_posture, security_posture
 from bomagent_api.app import Settings as ApiSettings
 from bomagent_api.app import create_app as create_api
@@ -68,6 +71,7 @@ QUEUES = ("ingest", "runs", "kb")
 SUPABASE_ALGORITHMS = ["ES256", "RS256"]
 SUPABASE_NAME_CLAIMS = ["user_metadata.full_name", "user_metadata.name"]
 IMMUTABLE = "public, max-age=31536000, immutable"
+MIN_SESSION_KEY_CHARS = 32
 RetrieverFactory = Callable[[uuid.UUID, str | None], Retriever]
 
 
@@ -138,6 +142,19 @@ class Settings(ApiSettings):
     #: unset = ``<origin of the request>/auth/callback``
     oidc_redirect_uri: str | None = None
     oidc_scopes: str = "openid profile email"
+    #: how the browser signs in (ADR-0027). ``spa`` (default): the SPA runs the code flow and
+    #: sends the ID token as a bearer token. ``bff``: the server runs the flow and keeps the
+    #: tokens; the browser holds only an HttpOnly session cookie (``BOMAGENT_AUTH_SESSION``)
+    auth_session: Literal["spa", "bff"] = "spa"
+    #: secret the session cookie machinery derives its keys from (seals the refresh token and
+    #: the login state, signs CSRF tokens); >= 32 characters; ``BOMAGENT_SESSION_KEY_FILE``
+    session_key: str | None = Field(default=None, repr=False)
+    #: bff: a confidential client's secret at the identity provider (unset = public client with
+    #: PKCE only); ``BOMAGENT_OIDC_CLIENT_SECRET_FILE`` is supported
+    oidc_client_secret: str | None = Field(default=None, repr=False)
+    #: bff: a session ends after this many seconds without a request / after this many in all
+    session_idle_s: int = Field(default=1800, ge=60)
+    session_absolute_s: int = Field(default=8 * 3600, ge=60)
     #: extra origins the SPA may connect to (``connect-src``), space separated; ``https://``
     #: or ``http://`` with a private host (``BOMAGENT_CSP_CONNECT_SRC``)
     csp_connect_src: str = ""
@@ -227,6 +244,36 @@ class Settings(ApiSettings):
         return self
 
     @model_validator(mode="after")
+    def _bff_session(self) -> Self:
+        if self.auth_session != "bff":
+            return self
+        problems = []
+        if self.auth_mode != "oidc" or self.supabase_url:
+            problems.append(
+                "BOMAGENT_AUTH_SESSION=bff needs BOMAGENT_AUTH_MODE=oidc and no"
+                " BOMAGENT_SUPABASE_URL (generic OIDC providers only)"
+            )
+        if not self.oidc_issuer:
+            problems.append("BOMAGENT_AUTH_SESSION=bff needs BOMAGENT_OIDC_ISSUER")
+        if not self.oidc_client_id:
+            problems.append("BOMAGENT_AUTH_SESSION=bff needs BOMAGENT_OIDC_CLIENT_ID")
+        if not self.session_key or len(self.session_key) < MIN_SESSION_KEY_CHARS:
+            problems.append(
+                f"BOMAGENT_SESSION_KEY (or BOMAGENT_SESSION_KEY_FILE) must be set to a random"
+                f" secret of at least {MIN_SESSION_KEY_CHARS} characters"
+            )
+        if self.oidc_userinfo_url:
+            problems.append(
+                "BOMAGENT_AUTH_SESSION=bff does not support BOMAGENT_OIDC_USERINFO_URL"
+                " (there is no bearer token to send)"
+            )
+        if self.session_idle_s > self.session_absolute_s:
+            problems.append("BOMAGENT_SESSION_IDLE_S must not exceed BOMAGENT_SESSION_ABSOLUTE_S")
+        if problems:
+            raise ValueError("; ".join(problems))  # names settings, never values
+        return self
+
+    @model_validator(mode="after")
     def _scanner_required(self) -> Self:
         if self.runs_workers:  # the processes that consume the ingest queue
             ensure_scanner_configured(
@@ -280,12 +327,20 @@ def _is_private_network_url(url: str | None) -> bool:
     return parsed.scheme in ("http", "https") and host.endswith(".internal") and len(host) > 9
 
 
-def spa_csp(connect_origins: Sequence[str]) -> str:
+def spa_csp(connect_origins: Sequence[str], *, style_nonce: str | None = None) -> str:
     """CSP for the SPA: own origin plus ``connect_origins`` (the IdP the browser signs in at
-    directly: Supabase Auth or the customer's OIDC issuer, and the operator's extras)."""
+    directly: Supabase Auth or the customer's OIDC issuer, and the operator's extras).
+
+    Scripts never get ``'unsafe-inline'``. Styles keep it by default: the built SPA has no
+    inline ``<style>`` or ``style=`` markup of its own (React style props are CSSOM), but the
+    Radix dialog and menu inject a ``<style>`` element at run time (``react-remove-scroll-bar``).
+    With ``style_nonce`` (BFF mode, ADR-0027) ``style-src`` is ``'self' 'nonce-...'`` instead:
+    the server puts the same nonce in ``<meta name="csp-nonce">`` and the SPA hands it to those
+    libraries (``__webpack_nonce__``)."""
     connect = " ".join(["'self'", *(o.rstrip("/") for o in connect_origins)])
+    style = f"'self' 'nonce-{style_nonce}'" if style_nonce else "'self' 'unsafe-inline'"
     return (
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        f"default-src 'self'; script-src 'self'; style-src {style}; "
         "img-src 'self' data: blob:; font-src 'self' data:; "
         f"connect-src {connect}; object-src 'none'; base-uri 'self'; form-action 'self'; "
         "frame-ancestors 'none'"
@@ -336,6 +391,7 @@ def create_app(
     chat: ChatClient | None = None,
     kb: KnowledgeBase | None = None,
     retriever_factory: RetrieverFactory | None = None,
+    idp_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     local = settings.environment in {"local", "test"}
@@ -440,6 +496,8 @@ def create_app(
         # outside local/test; with the gateway the API's rule (no local models) applies
         app.state.allow_local_models = True
     _wrap_lifespan(app, workers, posture)
+    if settings.auth_session == "bff" and settings.serves_web:
+        install_bff(app, settings=settings, transport=idp_transport)  # before the SPA catch-all
     _install_frontend(app, settings)
     return app
 
@@ -549,6 +607,18 @@ def _install_frontend(app: FastAPI, settings: Settings) -> None:
         }
         if settings.auth_mode == "local":
             return JSONResponse({"auth": {"mode": "local"}, **runtime})
+        if settings.auth_session == "bff":
+            return JSONResponse(
+                {
+                    "auth": {
+                        "mode": "bff",
+                        "loginUrl": "/auth/login",
+                        "sessionUrl": "/auth/session",
+                        "logoutUrl": "/auth/logout",
+                    },
+                    **runtime,
+                }
+            )
         if settings.auth_mode == "oidc" and not settings.supabase_url:
             if not (settings.oidc_issuer and settings.oidc_client_id):
                 raise ProblemError(404, "Not Found", "no sign-in configuration")
@@ -583,6 +653,21 @@ def _install_frontend(app: FastAPI, settings: Settings) -> None:
     root = Path(settings.static_dir).resolve()
     index = root / "index.html"
     csp = spa_csp(settings.csp_connect_origins)
+    nonce_mode = settings.auth_session == "bff"  # style nonce instead of 'unsafe-inline'
+
+    def index_response(headers: dict[str, str]) -> Response:
+        if not nonce_mode:
+            return FileResponse(index, headers=headers | {"Cache-Control": "no-cache"})
+        nonce = secrets.token_urlsafe(16)  # a fresh nonce per response
+        html = index.read_text(encoding="utf-8").replace(
+            "</head>", f'<meta name="csp-nonce" content="{nonce}" /></head>', 1
+        )
+        headers = {
+            "Content-Security-Policy": spa_csp(settings.csp_connect_origins, style_nonce=nonce)
+        }
+        return Response(
+            html, media_type="text/html", headers=headers | {"Cache-Control": "no-store"}
+        )
 
     @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def spa(request: Request, path: str) -> Response:
@@ -592,10 +677,12 @@ def _install_frontend(app: FastAPI, settings: Settings) -> None:
         headers = {"Content-Security-Policy": csp}
         if path:
             candidate = (root / path).resolve()
+            if candidate == index:
+                return index_response(headers)
             if candidate.is_relative_to(root) and candidate.is_file():
                 cache = IMMUTABLE if candidate.parent.name == "assets" else "no-cache"
                 return FileResponse(candidate, headers=headers | {"Cache-Control": cache})
             if "." in path.rsplit("/", 1)[-1]:  # a missing file, not a client-side route
                 err = ProblemError(404, "Not Found", "no such file")
                 return problem_response(err.problem, request)
-        return FileResponse(index, headers=headers | {"Cache-Control": "no-cache"})
+        return index_response(headers)
