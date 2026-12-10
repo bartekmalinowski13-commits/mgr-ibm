@@ -18,9 +18,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit
 
@@ -33,9 +35,10 @@ from bomagent_agent_worker.handler import RunWorker
 from bomagent_agent_worker.trace_cap import DEFAULT_TRACE_MAX_BYTES
 from bomagent_agents.fake_responder import heuristic_responder
 from bomagent_agents.retrieval import Retriever
+from bomagent_allinone.posture import log_security_posture, security_posture
 from bomagent_api.app import Settings as ApiSettings
 from bomagent_api.app import create_app as create_api
-from bomagent_api.app import require_https
+from bomagent_api.app import enforce_egress_policy, require_https
 from bomagent_common.config import QueueBackend
 from bomagent_common.db import make_engine
 from bomagent_common.logging import get_logger
@@ -52,10 +55,14 @@ from bomagent_common.problems import ProblemError, problem_response
 from bomagent_common.shutdown import shutdown_of
 from bomagent_common.storage import InMemoryObjectStore, ObjectStore, make_object_store
 from bomagent_ingest.handler import IngestWorker
+from bomagent_ingest.parser_spool import ParserMode, client_from_settings, ensure_parser_configured
+from bomagent_ingest.scanner import ensure_real_scanner, ensure_scanner_configured
 from bomagent_kb import KnowledgeBase
 from bomagent_kb_indexer.handler import KbIndexer
+from bomagent_llm.catalog import load_catalog
 from bomagent_llm.chat import ChatClient, FakeChat, GatewayChat
 from bomagent_llm.embeddings import EmbeddingClient, GatewayEmbeddings, HashingEmbeddings
+from bomagent_llm.eu_guard import is_private_endpoint
 
 log = get_logger(__name__)
 QUEUES = ("ingest", "runs", "kb")
@@ -66,6 +73,46 @@ RetrieverFactory = Callable[[uuid.UUID, str | None], Retriever]
 
 
 SOCIAL_PROVIDERS = ("google", "azure", "apple")  # Supabase ids; Microsoft is "azure"
+#: response headers of every SPA and API response (the API adds HSTS, X-Frame-Options, ...)
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+#: ``scheme://host[:port]`` with nothing that could end a CSP source or start a directive
+_ORIGIN = re.compile(
+    r"^(?P<scheme>https?)://(?P<host>[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$"
+)
+
+
+def _csp_origin(entry: str) -> str | None:
+    """``entry`` as a normalised CSP origin, or ``None`` when it is not an acceptable one:
+    ``https://`` always, ``http://`` only for a private host (the customer's own network)."""
+    candidate = entry.rstrip("/") if entry.endswith("/") and entry.count("/") == 3 else entry
+    match = _ORIGIN.match(candidate)
+    if match is None:
+        return None
+    if match["scheme"] == "http" and not is_private_endpoint(candidate):
+        return None
+    return candidate
+
+
+def _issuer_origin(issuer: str | None) -> str | None:
+    """``scheme://host[:port]`` of the OIDC issuer (never its path), or ``None`` when the
+    issuer is empty or its origin is not an acceptable CSP source (same rule as the extras)."""
+    if not issuer:
+        return None
+    try:
+        parts = urlsplit(issuer)
+        host, port = parts.hostname, parts.port
+    except ValueError:  # bad port or bracketed host
+        return None
+    if not host or parts.scheme not in ("http", "https"):
+        return None
+    host = f"[{host}]" if ":" in host else host
+    return _csp_origin(f"{parts.scheme}://{host}" + (f":{port}" if port else ""))
 
 
 class Settings(ApiSettings):
@@ -85,6 +132,16 @@ class Settings(ApiSettings):
     supabase_url: str | None = None
     #: the project's anon (publishable) key - public by design, handed to the SPA
     supabase_anon_key: str | None = None
+    #: generic OIDC sign-in (Entra ID, AD FS, Keycloak, ...) served to the SPA in
+    #: ``/config.json`` when ``auth_mode`` is ``oidc`` and Supabase is not configured; the
+    #: issuer is ``oidc_issuer`` (``BOMAGENT_OIDC_ISSUER``), the one the API validates tokens of
+    oidc_client_id: str | None = None
+    #: unset = ``<origin of the request>/auth/callback``
+    oidc_redirect_uri: str | None = None
+    oidc_scopes: str = "openid profile email"
+    #: extra origins the SPA may connect to (``connect-src``), space separated; ``https://``
+    #: or ``http://`` with a private host (``BOMAGENT_CSP_CONNECT_SRC``)
+    csp_connect_src: str = ""
     #: built SPA (``apps/web/dist``); unset = API only
     static_dir: str | None = None
     #: comma-separated Supabase social providers shown on the sign-in page (``google``,
@@ -94,6 +151,17 @@ class Settings(ApiSettings):
     #: ``web`` = API + SPA only, ``worker`` = the queue consumers only (no SPA, no sign-in
     #: config, no outbox relay/reaper); lets Fly run them as separate process groups
     role: Literal["all", "web", "worker"] = "all"
+    #: the SPA offers the A/B variant choice and variant badges (the thesis experiment); off =
+    #: the SPA hides them and starts variant B. Served in ``/config.json``
+    #: (``BOMAGENT_RESEARCH_MODE``); the API, ``bomagent experiment`` and stored runs are unchanged
+    research_mode: bool = True
+    #: refuse to start the workers without a real scanner (on-prem bundle sets it)
+    malware_scan_required: bool = False
+    malware_scan_clamd_addr: str | None = None  # BOMAGENT_MALWARE_SCAN_CLAMD_ADDR
+    #: ``inprocess`` (default) parses in a sandboxed child of the worker; ``spool`` hands files to
+    #: the separate ``BOMAGENT_ROLE=parser`` process through a shared directory (ADR-0026)
+    parser_mode: ParserMode = "inprocess"
+    parser_spool_dir: str | None = None  # BOMAGENT_PARSER_SPOOL_DIR
     start_workers: bool = True
     queue_wait_seconds: int = 5
     db_pool_size: int = 5  # app role; the platform role uses 2 (mind the pooler's limits)
@@ -124,6 +192,69 @@ class Settings(ApiSettings):
                 out.append(provider)
         return out
 
+    @property
+    def csp_connect_origins(self) -> list[str]:
+        """Origins beyond ``'self'`` that the SPA's CSP allows ``connect-src`` to: Supabase,
+        the OIDC issuer (``oidc`` auth only) and the operator's extra entries."""
+        found = [
+            self.supabase_url.rstrip("/") if self.supabase_url else None,
+            _issuer_origin(self.oidc_issuer) if self.auth_mode == "oidc" else None,
+            *(_csp_origin(e) for e in self.csp_connect_src.split()),
+        ]
+        out: list[str] = []
+        for origin in found:
+            if origin and origin not in out:
+                out.append(origin)
+        return out
+
+    @model_validator(mode="after")
+    def _oidc_sign_in(self) -> Self:
+        if (
+            self.auth_mode == "oidc"
+            and self.oidc_issuer
+            and _issuer_origin(self.oidc_issuer) is None
+        ):
+            raise ValueError(  # never echo the value
+                "BOMAGENT_OIDC_ISSUER must be an https:// URL (http:// only for a private host) "
+                "without spaces or special characters in its host"
+            )
+        if (
+            self.auth_mode == "oidc"
+            and self.oidc_client_id
+            and not self.supabase_url
+            and not self.oidc_redirect_uri
+            and self.environment not in ("local", "test")
+        ):
+            raise ValueError(
+                "BOMAGENT_OIDC_REDIRECT_URI is required outside local/test when "
+                "BOMAGENT_OIDC_CLIENT_ID is set"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _parser_configured(self) -> Self:
+        if self.runs_workers:
+            ensure_parser_configured(self.parser_mode, self.parser_spool_dir)
+        return self
+
+    @model_validator(mode="after")
+    def _scanner_required(self) -> Self:
+        if self.runs_workers:  # the processes that consume the ingest queue
+            ensure_scanner_configured(
+                required=self.malware_scan_required, address=self.malware_scan_clamd_addr
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _csp_extra_origins(self) -> Self:
+        for index, entry in enumerate(self.csp_connect_src.split(), start=1):
+            if _csp_origin(entry) is None:  # never echo the value: it may carry credentials
+                raise ValueError(
+                    f"BOMAGENT_CSP_CONNECT_SRC entry {index} is not an allowed origin: use "
+                    "https://host[:port], or http://host[:port] for a private host"
+                )
+        return self
+
     @model_validator(mode="after")
     def _supabase_defaults(self) -> Self:
         if self.queue_backend != "postgres":
@@ -144,9 +275,10 @@ class Settings(ApiSettings):
         if not local:
             # Supabase is reached over the internet; so is the gateway unless it is another
             # Fly app of the same organisation on the private 6PN network (``*.internal``)
-            require_https(self, (*self._HTTPS_ONLY, "supabase_url"))
+            hosts = self.private_hosts
+            require_https(self, (*self._HTTPS_ONLY, "supabase_url"), private_hosts=hosts)
             if not _is_private_network_url(self.llm_gateway_url):
-                require_https(self, ("llm_gateway_url",))
+                require_https(self, ("llm_gateway_url",), private_hosts=hosts)
         return self
 
 
@@ -159,9 +291,10 @@ def _is_private_network_url(url: str | None) -> bool:
     return parsed.scheme in ("http", "https") and host.endswith(".internal") and len(host) > 9
 
 
-def spa_csp(supabase_url: str | None) -> str:
-    """CSP for the SPA: own origin only; the browser talks to Supabase Auth directly."""
-    connect = " ".join(["'self'", *([supabase_url.rstrip("/")] if supabase_url else [])])
+def spa_csp(connect_origins: Sequence[str]) -> str:
+    """CSP for the SPA: own origin plus ``connect_origins`` (the IdP the browser signs in at
+    directly: Supabase Auth or the customer's OIDC issuer, and the operator's extras)."""
+    connect = " ".join(["'self'", *(o.rstrip("/") for o in connect_origins)])
     return (
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: blob:; font-src 'self' data:; "
@@ -226,6 +359,7 @@ def create_app(
             "BOMAGENT_DATABASE_URL (app role) and BOMAGENT_PLATFORM_DATABASE_URL (platform"
             " role) are required (or their _PASSWORD + BOMAGENT_DATABASE_HOST)"
         )
+    enforce_egress_policy(settings, load_catalog(), own_store=store is None)  # fail fast
     if store is None:
         store = (
             make_object_store(settings, settings.files_bucket)
@@ -241,16 +375,27 @@ def create_app(
         )
         assert queue is not None  # postgres backend (validated in Settings)
         queues[name] = queue
+    ingest = IngestWorker(
+        engine,
+        store,
+        parser=client_from_settings(settings.parser_mode, settings.parser_spool_dir)
+        if settings.runs_workers
+        else None,
+    )
+    if settings.malware_scan_required and settings.runs_workers:
+        ensure_real_scanner(ingest.scanner)  # the built scanner, not only the setting
+    effective_chat = chat or default_chat
     handlers: dict[str, Handler] = {
-        "ingest": IngestWorker(engine, store).handle,
+        "ingest": ingest.handle,
         "runs": RunWorker(
             engine=engine,
             store=store,
-            chat=chat or default_chat,
+            chat=effective_chat,
             kb=kb,
             retriever_factory=retriever_factory,
             allow_unregistered=local,
             trace_max_bytes=settings.run_trace_max_bytes,
+            parser=ingest.parser.parse if ingest.parser is not None else None,
         ).handle,
         "kb": KbIndexer(
             kb=kb,
@@ -272,8 +417,35 @@ def create_app(
         readiness=readiness,
     )
     app.state.workers = workers
+    if settings.supabase_url and (settings.oidc_client_id or settings.oidc_redirect_uri):
+        log.warning(
+            "oidc_sign_in_ignored",
+            reason="BOMAGENT_SUPABASE_URL is set, so /config.json serves Supabase sign-in; "
+            "BOMAGENT_OIDC_CLIENT_ID / BOMAGENT_OIDC_REDIRECT_URI are ignored",
+        )
+
+    @app.middleware("http")
+    async def security_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """The SPA's and the API's responses (errors included) carry the same hardening headers."""
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
+
     fake = isinstance(default_chat, FakeChat)
     fake_embeddings = isinstance(embedder, HashingEmbeddings)
+    posture = security_posture(
+        settings,
+        SimpleNamespace(
+            store=store,
+            queues=queues,
+            chat=effective_chat,
+            embedder=embedder,
+            scanner=ingest.scanner,
+        ),
+    )
     app.state.readyz_info = {  # shown by /readyz
         "llm": "fake" if fake else "gateway",
         "embeddings": "fake" if fake_embeddings else "gateway",
@@ -285,7 +457,7 @@ def create_app(
         # (``fake-closed``, the default model; residency ``local``) must be selectable
         # outside local/test; with the gateway the API's rule (no local models) applies
         app.state.allow_local_models = True
-    _wrap_lifespan(app, workers)
+    _wrap_lifespan(app, workers, posture)
     _install_frontend(app, settings)
     return app
 
@@ -361,13 +533,14 @@ class _Workers:
         self.tasks.clear()
 
 
-def _wrap_lifespan(app: FastAPI, workers: _Workers) -> None:
+def _wrap_lifespan(app: FastAPI, workers: _Workers, posture: dict[str, str | bool]) -> None:
     api_lifespan = app.router.lifespan_context
     start = workers._settings.runs_workers
 
     @contextlib.asynccontextmanager
     async def lifespan(a: FastAPI) -> AsyncIterator[Any]:
         async with api_lifespan(a) as state:
+            log_security_posture(posture)
             if start:
                 workers.start()
                 # SIGTERM: stop claiming new messages now, not after open connections drained
@@ -385,14 +558,33 @@ def _install_frontend(app: FastAPI, settings: Settings) -> None:
         return
 
     @app.get("/config.json", include_in_schema=False)
-    async def config_json() -> Response:
+    async def config_json(request: Request) -> Response:
         runtime = {
             "mode": "demo" if app.state.demo else "live",
             "llm": app.state.readyz_info["llm"],
             "embeddings": app.state.readyz_info["embeddings"],
+            "research_mode": settings.research_mode,
         }
         if settings.auth_mode == "local":
             return JSONResponse({"auth": {"mode": "local"}, **runtime})
+        if settings.auth_mode == "oidc" and not settings.supabase_url:
+            if not (settings.oidc_issuer and settings.oidc_client_id):
+                raise ProblemError(404, "Not Found", "no sign-in configuration")
+            redirect = (
+                settings.oidc_redirect_uri or f"{str(request.base_url).rstrip('/')}/auth/callback"
+            )
+            return JSONResponse(
+                {
+                    "auth": {
+                        "mode": "oidc",
+                        "issuer": settings.oidc_issuer,
+                        "clientId": settings.oidc_client_id,
+                        "redirectUri": redirect,
+                        "scopes": settings.oidc_scopes,
+                    },
+                    **runtime,
+                }
+            )
         if not (settings.supabase_url and settings.supabase_anon_key):
             raise ProblemError(404, "Not Found", "no sign-in configuration")
         auth: dict[str, Any] = {
@@ -408,11 +600,11 @@ def _install_frontend(app: FastAPI, settings: Settings) -> None:
         return
     root = Path(settings.static_dir).resolve()
     index = root / "index.html"
-    csp = spa_csp(settings.supabase_url)
+    csp = spa_csp(settings.csp_connect_origins)
 
     @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def spa(request: Request, path: str) -> Response:
-        if path == "v1" or path.startswith("v1/"):
+        if path in {"v1", "metrics"} or path.startswith("v1/"):
             err = ProblemError(404, "Not Found", "no such endpoint")
             return problem_response(err.problem, request)
         headers = {"Content-Security-Policy": csp}

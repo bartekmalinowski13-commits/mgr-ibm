@@ -324,3 +324,245 @@ async def test_origin_middleware_exposes_the_address_to_handlers():
         spoof = await c.get("/who", headers={"X-Forwarded-For": "6.6.6.6"})
         assert spoof.json()["ip"] == "127.0.0.1"  # the ASGI peer, never the XFF value
     assert current_source_ip() is None  # nothing leaks out of the request
+
+
+async def test_audit_ip_mode_minimises_the_origin_but_not_the_limiter_address():
+    from bomagent_api.ip_limits import install_origin, raw_client_ip
+    from bomagent_common.request_origin import current_source_ip
+
+    app = FastAPI()
+    install_origin(app, header="Fly-Client-IP", audit_ip_mode="truncated")
+    seen: dict[str, str | None] = {}
+
+    @app.get("/who")
+    async def who(request: Request) -> dict[str, str | None]:
+        seen["limiter"] = raw_client_ip(request, "Fly-Client-IP")
+        return {"ip": current_source_ip()}
+
+    async with _client(app) as c:
+        resp = await c.get("/who", headers={"Fly-Client-IP": "203.0.113.9"})
+    assert resp.json() == {"ip": "203.0.113.0"}  # what audit would record
+    assert seen["limiter"] == "203.0.113.9"  # rate limiting still sees the full address
+
+    off = FastAPI()
+    install_origin(off, header="Fly-Client-IP", audit_ip_mode="off")
+    off.get("/who")(who)
+    async with _client(off) as c:
+        assert (await c.get("/who", headers={"Fly-Client-IP": "203.0.113.9"})).json() == {
+            "ip": None
+        }
+
+
+# ---------------------------------------------------------------- trusted proxies (T-36)
+
+
+def _nets(*cidrs: str):
+    import ipaddress
+
+    return tuple(ipaddress.ip_network(c) for c in cidrs)
+
+
+def test_spoofed_header_from_untrusted_peer_is_ignored():
+    from bomagent_api.ip_limits import raw_client_ip
+
+    nets = _nets("10.0.0.0/8")
+    req = _request({"X-Forwarded-For": "6.6.6.6"}, peer="198.51.100.20")
+    assert raw_client_ip(req, "X-Forwarded-For", nets) == "198.51.100.20"
+    assert client_ip(req, "X-Forwarded-For", nets) == "198.51.100.20"
+    real = _request({"X-Real-IP": "6.6.6.6"}, peer="198.51.100.20")
+    assert raw_client_ip(real, "X-Real-IP", nets) == "198.51.100.20"
+    # the same header from a trusted peer is honoured
+    ok = _request({"X-Real-IP": "203.0.113.9"}, peer="10.1.2.3")
+    assert raw_client_ip(ok, "X-Real-IP", nets) == "203.0.113.9"
+
+
+def test_xff_chain_takes_rightmost_untrusted():
+    from bomagent_api.ip_limits import raw_client_ip
+
+    nets = _nets("10.0.0.0/8", "192.0.2.0/24", "2001:db8:ffff::/48")
+    chain = "6.6.6.6, 203.0.113.9, 192.0.2.5, 10.9.9.9"
+    req = _request({"X-Forwarded-For": chain}, peer="10.1.2.3")
+    assert raw_client_ip(req, "X-Forwarded-For", nets) == "203.0.113.9"
+    # malformed entries are ignored, a port is stripped
+    ported = _request({"X-Forwarded-For": "203.0.113.9:4000, 10.9.9.9, "}, peer="10.1.2.3")
+    assert (
+        raw_client_ip(ported, "X-Forwarded-For", nets) == "203.0.113.9"
+    )  # port dropped, empty skipped
+    # every entry trusted: fall back to the peer
+    only_proxies = _request({"X-Forwarded-For": "10.2.2.2, 10.3.3.3"}, peer="10.1.2.3")
+    assert raw_client_ip(only_proxies, "X-Forwarded-For", nets) == "10.1.2.3"
+    v6 = _request({"X-Forwarded-For": "2001:db8::7, 2001:db8:ffff::1"}, peer="10.1.2.3")
+    assert raw_client_ip(v6, "X-Forwarded-For", nets) == "2001:db8::7"
+
+
+def test_default_without_trusted_proxies_is_unchanged():
+    from bomagent_api.ip_limits import raw_client_ip
+
+    req = _request({"Fly-Client-IP": "203.0.113.9", "X-Forwarded-For": "6.6.6.6"})
+    assert raw_client_ip(req, "Fly-Client-IP") == "203.0.113.9"
+    assert raw_client_ip(req, "Fly-Client-IP", ()) == "203.0.113.9"
+    assert raw_client_ip(_request({"X-Forwarded-For": "6.6.6.6"}), None) == "10.1.2.3"
+    # a chain is not a single address: ignored exactly as before
+    assert raw_client_ip(_request({"X-Forwarded-For": "1.1.1.1, 2.2.2.2"}), "X-Forwarded-For") == (
+        "10.1.2.3"
+    )
+
+
+def test_invalid_cidr_fails_at_startup():
+    import ipaddress
+
+    from pydantic import ValidationError
+
+    from bomagent_api.app import Settings
+
+    with pytest.raises(ValidationError, match=r"BOMAGENT_TRUSTED_PROXIES.*10\.0\.0\.0/99"):
+        Settings(environment="test", auth_mode="local", trusted_proxies="10.0.0.0/8, 10.0.0.0/99")
+    s = Settings(
+        environment="test", auth_mode="local", trusted_proxies="10.0.0.0/8, 192.0.2.1,2001:db8::/32"
+    )
+    assert s.trusted_proxy_networks == (
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("192.0.2.1/32"),
+        ipaddress.ip_network("2001:db8::/32"),
+    )
+    assert Settings(environment="test", auth_mode="local").trusted_proxy_networks == ()
+
+
+@pytest.mark.anyio
+async def test_middleware_buckets_use_the_resolved_address():
+    app = FastAPI()
+    install_problem_handlers(app)
+    install_ip_limits(
+        app,
+        enabled=True,
+        header="X-Forwarded-For",
+        rules=[Rule("d", per_minute=1, burst=1, path="/v1/sso/discover")],
+        clock=Clock(),
+        trusted_proxies=_nets("127.0.0.0/8", "10.0.0.0/8"),
+    )
+
+    @app.post("/v1/sso/discover")
+    async def discover() -> dict[str, bool]:
+        return {"sso": False}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1)), base_url="http://t"
+    ) as c:
+        a = {"X-Forwarded-For": "6.6.6.6, 203.0.113.1, 10.0.0.2"}
+        b = {"X-Forwarded-For": "6.6.6.6, 203.0.113.2, 10.0.0.2"}
+        assert (await c.post("/v1/sso/discover", headers=a)).status_code == 200
+        assert (await c.post("/v1/sso/discover", headers=a)).status_code == 429
+        assert (await c.post("/v1/sso/discover", headers=b)).status_code == 200
+
+
+def _raw_request(headers: list[tuple[bytes, bytes]], peer: str = "10.1.2.3"):
+    from starlette.requests import Request
+
+    return Request({"type": "http", "headers": headers, "client": (peer, 1234)})
+
+
+def test_xff_walk_stops_at_a_malformed_entry():
+    from bomagent_api.ip_limits import raw_client_ip
+
+    nets = _nets("10.0.0.0/8")
+    for chain in ("6.6.6.6, unknown", "6.6.6.6, fe80::1%eth0", "6.6.6.6, 10.5.5.5, garbage"):
+        req = _request({"X-Forwarded-For": chain}, peer="10.1.2.3")
+        assert raw_client_ip(req, "X-Forwarded-For", nets) == "10.1.2.3", chain
+    # the hop after the trusted one is still found when the garbage is further left
+    ok = _request({"X-Forwarded-For": "garbage, 203.0.113.9, 10.5.5.5"}, peer="10.1.2.3")
+    assert raw_client_ip(ok, "X-Forwarded-For", nets) == "203.0.113.9"
+
+
+def test_xff_several_header_lines_are_one_chain():
+    from bomagent_api.ip_limits import raw_client_ip
+
+    nets = _nets("10.0.0.0/8")
+    req = _raw_request(
+        [(b"x-forwarded-for", b"6.6.6.6"), (b"x-forwarded-for", b"198.51.100.4, 10.9.9.9")]
+    )
+    assert raw_client_ip(req, "X-Forwarded-For", nets) == "198.51.100.4"
+    only_second_trusted = _raw_request(
+        [(b"x-forwarded-for", b"198.51.100.4"), (b"x-forwarded-for", b"10.9.9.9")]
+    )
+    assert raw_client_ip(only_second_trusted, "X-Forwarded-For", nets) == "198.51.100.4"
+
+
+def test_duplicate_single_address_header_is_ambiguous_and_uses_the_peer():
+    from bomagent_api.ip_limits import raw_client_ip
+
+    nets = _nets("10.0.0.0/8")
+    dup = _raw_request([(b"x-real-ip", b"6.6.6.6"), (b"x-real-ip", b"203.0.113.9")])
+    assert raw_client_ip(dup, "X-Real-IP", nets) == "10.1.2.3"
+    one = _raw_request([(b"x-real-ip", b"203.0.113.9")])
+    assert raw_client_ip(one, "X-Real-IP", nets) == "203.0.113.9"
+
+
+def test_ipv4_mapped_addresses_are_normalised():
+    from bomagent_api.ip_limits import raw_client_ip
+
+    nets = _nets("10.0.0.0/8")
+    req = _request({"X-Real-IP": "::ffff:203.0.113.9"}, peer="::ffff:10.1.2.3")
+    assert raw_client_ip(req, "X-Real-IP", nets) == "203.0.113.9"
+    assert client_ip(_request({}, peer="::ffff:198.51.100.4"), None) == "198.51.100.4"
+    chain = _request({"X-Forwarded-For": "::ffff:203.0.113.9, ::ffff:10.2.2.2"}, peer="10.1.2.3")
+    assert raw_client_ip(chain, "X-Forwarded-For", nets) == "203.0.113.9"
+
+
+def test_trusted_proxies_reject_host_bits_and_trust_everyone():
+    from pydantic import ValidationError
+
+    from bomagent_api.app import Settings
+
+    with pytest.raises(ValidationError, match=r"BOMAGENT_TRUSTED_PROXIES.*10\.0\.0\.1/8"):
+        Settings(environment="test", auth_mode="local", trusted_proxies="10.0.0.1/8")
+    for everyone in ("0.0.0.0/0", "::/0", "10.0.0.0/8, 0.0.0.0/0"):
+        with pytest.raises(ValidationError, match=r"BOMAGENT_TRUSTED_PROXIES.*everyone"):
+            Settings(environment="test", auth_mode="local", trusted_proxies=everyone)
+
+
+def test_trusted_proxies_without_a_client_ip_header_warns_at_startup(monkeypatch):
+    from bomagent_api import app as app_module
+
+    seen: list[str] = []
+    monkeypatch.setattr(app_module.log, "warning", lambda event, **kw: seen.append(event))
+    app = FastAPI()
+    app_module._install_guards(
+        app,
+        app_module.Settings(environment="test", auth_mode="local", trusted_proxies="10.0.0.0/8"),
+    )
+    assert "trusted_proxies_without_client_ip_header" in seen
+    seen.clear()
+    app_module._install_guards(
+        FastAPI(),
+        app_module.Settings(
+            environment="test",
+            auth_mode="local",
+            trusted_proxies="10.0.0.0/8",
+            client_ip_header="X-Real-IP",
+        ),
+    )
+    assert "trusted_proxies_without_client_ip_header" not in seen
+
+
+async def test_audit_origin_and_limiter_use_the_same_resolved_address():
+    from bomagent_api.ip_limits import install_origin
+    from bomagent_common.request_origin import current_source_ip
+
+    nets = _nets("10.0.0.0/8")
+    app = FastAPI()
+    install_origin(app, header="X-Forwarded-For", trusted_proxies=nets)
+
+    @app.get("/who")
+    async def who() -> dict[str, str | None]:
+        return {"ip": current_source_ip()}
+
+    spoof = {"X-Forwarded-For": "6.6.6.6"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("198.51.100.20", 1)), base_url="http://t"
+    ) as c:
+        assert (await c.get("/who", headers=spoof)).json() == {"ip": "198.51.100.20"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("10.1.2.3", 1)), base_url="http://t"
+    ) as c:
+        chain = {"X-Forwarded-For": "6.6.6.6, 203.0.113.9"}
+        assert (await c.get("/who", headers=chain)).json() == {"ip": "203.0.113.9"}

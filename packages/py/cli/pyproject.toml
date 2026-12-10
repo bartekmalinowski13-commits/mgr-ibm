@@ -15,6 +15,9 @@ dependencies = [
     "bomagent-agents",
     "bomagent-kb",
     "bomagent-platform-common",
+    "bomagent-db-migrations",
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.14",
 ]
 
 [project.scripts]
@@ -37,3 +40,4 @@ bomagent-llm = { workspace = true }
 bomagent-agents = { workspace = true }
 bomagent-kb = { workspace = true }
 bomagent-platform-common = { workspace = true }
+bomagent-db-migrations = { workspace = true }

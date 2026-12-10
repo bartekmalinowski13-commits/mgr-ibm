@@ -100,6 +100,20 @@ export function validationOf(
   return "ok";
 }
 
+const blank = (v: string | null | undefined) => !v || v.trim() === "";
+
+/**
+ * A line waits in the review queue when one of its findings is an error or a warning, or when
+ * it lacks an MPN, a manufacturer or a value. `findings` are the findings of this line.
+ */
+export function needsReview(
+  item: Pick<BomItem, "mpn" | "manufacturer" | "value">,
+  findings: { severity: string }[],
+): boolean {
+  if (findings.some((f) => f.severity === "error" || f.severity === "warning")) return true;
+  return blank(item.mpn) || blank(item.manufacturer) || blank(item.value);
+}
+
 /** Short label of a rule for the validation column ("iec60601.isolation" -> "IEC 60601"). */
 export function ruleLabel(ruleId: string): string {
   const head = ruleId.split(".")[0] ?? ruleId;

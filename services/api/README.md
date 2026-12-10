@@ -12,8 +12,8 @@ regenerate with `just openapi`; a test fails when it drifts).
 | projects | `GET/POST /v1/projects`, `GET /v1/projects/{id}`, `GET/POST /v1/projects/{id}/files` (multipart upload -> S3 tenant prefix -> `file.uploaded` for the sandboxed ingest-worker) |
 | projects (lifecycle) | `PATCH /v1/projects/{id}` rename (not samples), `DELETE /v1/projects/{id}` (409 `file-in-use` while a run is queued/running), `DELETE /v1/projects/{id}/files/{file_id}` (draft versions only, 409 `revision-frozen` otherwise; a stored object is removed only when no version refers to it, under the tenant prefix only; audit `project.updated`/`project.deleted`/`file.deleted`) |
 | design versions (ADR-0021) | `GET/POST /v1/projects/{id}/revisions` (new draft = copy of the latest version sharing its stored objects; 409 `draft-exists`, `sample-read-only`), `GET/PATCH /v1/projects/{id}/revisions/{rid}` (label/note; 409 `label-taken`), `GET/POST /v1/projects/{id}/revisions/{rid}/files`, `DELETE .../files/{fid}` (409 `revision-frozen`). The first run on a version freezes it (`revision.frozen`); `/v1/projects/{id}/files` lists the latest version and uploads into the draft, starting one when all versions are frozen. Audit `revision.created`/`revision.frozen`/`revision.renamed` |
-| runs | `POST /v1/runs` (variant A/B, model from the catalogue) -> `run.requested` for agent-worker; `GET /v1/runs`, `GET /v1/runs/{id}`, `GET /v1/runs/{id}/events` (SSE; ends with `{"status": "shutdown"}` on SIGTERM so the process can stop, the client reconnects); `POST /v1/runs/{id}/cancel` (queued/running -> `failed`, error `cancelled by user`, audit `run.cancelled`); `POST /v1/runs/{id}/rerun` (same variant/runtime/model/requirements on the same design version). `POST /v1/runs` takes an optional `revision_id` (default: the latest ready version; 409 `revision-not-ready`); a run records `revision_id` and `input_files` (name, sha256, size) and BOM exports carry a `Design revision` column |
-| BOM | `GET /v1/runs/{id}/bom`, `GET /v1/runs/{id}/bom.csv`, `GET /v1/runs/{id}/bom.xlsx`, `GET /v1/runs/{id}/bom/versions` (history), `GET /v1/runs/{id}/bom/versions/{n}`, `GET /v1/runs/{id}/bom/diff?from_version=&to_version=`, `PATCH /v1/runs/{id}/bom/items/{line}` (new immutable version, user provenance, MPN correction stored as tenant knowledge) |
+| runs | `POST /v1/runs` (variant A/B, model from the catalogue) -> `run.requested` for agent-worker; `GET /v1/runs`, `GET /v1/runs/{id}`, `GET /v1/runs/{id}/events` (SSE; ends with `{"status": "shutdown"}` on SIGTERM so the process can stop, the client reconnects); `POST /v1/runs/{id}/cancel` (queued/running -> `failed`, error `cancelled by user`, audit `run.cancelled`); `POST /v1/runs/{id}/rerun` (same variant/runtime/model/requirements on the same design version). `POST /v1/runs` takes an optional `revision_id` (default: the latest ready version; 409 `revision-not-ready`); a run records `revision_id` and `input_files` (name, sha256, size) and BOM exports carry a `Design revision` column; `GET /v1/runs/{id}/bom.csv` and `bom.xlsx` take an optional `columns=<ids>` (comma-separated, order kept; ids: line, qty, refdes, value, footprint, package, manufacturer, mpn, description, dnp, decided_by, design_revision, kb_snapshot, demo; unknown id -> 422 `invalid-export-columns` listing the valid ids), and the XLSX has an "About" sheet (AI-assistance notice, run id, KB snapshot id, design revision id or `-`) |
+| BOM | `GET /v1/runs/{id}/bom`, `GET /v1/runs/{id}/bom.csv`, `GET /v1/runs/{id}/bom.xlsx`, `GET /v1/runs/{id}/bom/versions` (history), `GET /v1/runs/{id}/bom/versions/{n}`, `GET /v1/runs/{id}/bom/diff?from_version=&to_version=`, `GET /v1/runs/{id}/evidence` (design-history evidence, permission `bom.export`: run id/variant/runtime/model ids/prompt versions/rule pack version/KB snapshot/design revision/input manifest name+sha256+size, BOM version id/number/content sha256, per-line provenance exactly as stored; JSON only, no file bytes; audit `run.evidence_exported`), `PATCH /v1/runs/{id}/bom/items/{line}` (new immutable version, user provenance, MPN correction stored as tenant knowledge) |
 | SSO | `GET/PUT/DELETE /v1/sso` (owners/admins: SAML 2.0 or OIDC identity provider federated in Cognito; OIDC client secret goes to Cognito only), `POST /v1/sso/domains`, `POST /v1/sso/domains/{domain}/verify` (DNS TXT `_bomagent-verify.<domain>`), `DELETE /v1/sso/domains/{domain}`, `POST /v1/sso/discover` with `{"domain"}` only (public, sign-in screen; fixed minimum response time, per-IP limit; free-mail domains never match). First sign-in through the provider with a verified-domain e-mail creates the membership (default role); `enforce` requires SSO for those domains (owners exempt) and a sign-in at the provider within `BOMAGENT_SSO_MAX_AUTH_AGE_S` (default 8 h, `auth_time` claim, 0 = off; else 401 `reauth-required`). Provider names are random (`org-<24 hex>`, stored with the connection); public mailbox domains cannot be claimed (422 `domain-not-allowed`). See `bomagent_api.sso` |
 | audit | `GET /v1/audit-events` (filters, opaque cursor), `GET /v1/audit-events/verify` |
 
@@ -33,6 +33,28 @@ regenerate with `just openapi`; a test fails when it drifts).
   (`tenancy.memberships`), never trusted from the token. Non-member -> 403; objects of
   other organisations are invisible (RLS) -> 404.
 - **RBAC:** `authz.POLICIES` (Cedar-style table: action -> roles owner/admin/engineer/reviewer/viewer).
+- **Egress policy (ADR-0024, proposed):** `BOMAGENT_EGRESS_POLICY=eu` (default, unchanged) or
+  `local-only` for air-gapped installs. Under `local-only`: local models are selectable outside
+  local/test; `http://` is accepted for `oidc_jwks_url`, `oidc_userinfo_url` and `s3_endpoint_url`
+  when the host is private (IP in a private range, single-label name, `.internal`/`.local`/`.lan`/
+  `.home.arpa`, or listed in `BOMAGENT_EGRESS_ALLOWED_HOSTS`, comma separated; `.suffix` entries
+  match a domain); and `create_app` fails at start-up (`RuntimeError`, naming settings and hosts,
+  never values) when an enabled catalogue model is not `local`, when `llm_gateway_url`,
+  `otel_exporter_otlp_endpoint`, `s3_endpoint_url`, `aws_endpoint_url`,
+  `audit_anchor_endpoint_url`, `oidc_jwks_url`, `oidc_userinfo_url`, `smtp_host` (and the
+  all-in-one `supabase_url`) is public, or when no S3-compatible endpoint is set outside
+  local/test (the store would be AWS S3; `BOMAGENT_OBJECT_STORE_DIR` counts as an own store). Switch the hosted catalogue entries off with
+  `disable_hosted: true` in the `BOMAGENT_CATALOG_OVERRIDE` file.
+- **On-prem switches (T-06):** `BOMAGENT_ALLOW_ORGANIZATION_CREATION=false` closes self-service
+  `POST /v1/organizations` (403 `organization-creation-disabled`; the installer / platform role
+  still creates organisations; default `true`). `BOMAGENT_API_KEY_MAX_DAYS` (unset by default = no cap, expiry optional as before; the on-prem
+  compose bundle sets it to 365) caps the lifetime of new API keys: a request without
+  `expires_in_days` gets an expiry of the cap, a longer one is refused (422
+  `api-key-expiry-too-long`), a shorter one is kept; existing keys are untouched and a rotation
+  keeps the old expiry. The request schema itself allows at most 730 days. `BOMAGENT_MAX_UPLOAD_MB` (default 64) is the largest project file (413 `file-too-large`;
+  the `Content-Length` guard uses the same value). The CAD parsers refuse files above their own
+  `MAX_FILE_BYTES` (64 MiB, not configurable), so the effective limit is capped at 64 MiB and a
+  larger value logs `upload_limit_capped` at start-up; raising it needs a parser change.
 - **Step-up MFA (SEC-06, off by default):** `BOMAGENT_MFA_ENFORCED=true` makes `authz.MFA_ACTIONS`
   (member manage/invite, API key management, SSO management, organisation update) need a
   token that proves a second factor - top-level `aal` of `aal2`/`aal3` (Supabase after a TOTP
@@ -73,6 +95,21 @@ regenerate with `just openapi`; a test fails when it drifts).
 - **SSO without Cognito:** outside local/test, a deployment without Cognito settings (the
   Supabase pilot) uses `UnavailableIdentityProviders`: saving a connection is stored as
   `status: failed` with the reason, never reported as active.
+- **Client address (SEC-03/04, T-36):** `BOMAGENT_CLIENT_IP_HEADER` names the edge header that
+  carries the caller's address (`Fly-Client-IP`, `CloudFront-Viewer-Address`, `X-Real-IP`); unset =
+  socket peer. `BOMAGENT_TRUSTED_PROXIES` (comma-separated CIDRs or bare addresses, default unset)
+  restricts that header to requests whose socket peer is inside a listed range; any other peer is
+  identified by its own address, so a spoofed header is ignored. With it set,
+  `BOMAGENT_CLIENT_IP_HEADER=X-Forwarded-For` is allowed and resolved right to left (the client
+  is the right-most entry that is not a trusted proxy; an empty element is skipped, a malformed entry
+  stops the walk and the hop that appended it, or the peer, is used; a single-address header that
+  appears twice is ambiguous and the peer is used). Without it
+  `X-Forwarded-For` chains are never parsed. Per-IP rate limits and the audit `source_ip` use the
+  same resolved address. The peer is the real socket peer: when the setting is set the service
+  entrypoint runs uvicorn with `proxy_headers=False` (ignoring `FORWARDED_ALLOW_IPS`). An invalid
+  CIDR, host bits (`10.0.0.1/8`) or `0.0.0.0/0` / `::/0` fail at start-up naming the setting; a
+  list without `BOMAGENT_CLIENT_IP_HEADER` logs `trusted_proxies_without_client_ip_header`.
+  IPv4-mapped IPv6 addresses count as IPv4.
 - Secret settings (`smtp_password`, `oidc_userinfo_apikey`, `llm_gateway_key`, DB URLs) use
   `Field(repr=False)`.
 - **Sample seeding** runs under the new organisation's tenant scope (`seed_samples` enters
@@ -81,7 +118,9 @@ regenerate with `just openapi`; a test fails when it drifts).
   in-memory when unset in local/test) or `postgres` (`PostgresQueue` on
   `app.queue_messages`; the API only inserts, with the app role in the tenant's context).
   The outbox relay delivers to whichever backend is configured.
-- **Maintenance loop:** outbox relay (a row is retried up to 10 times, then marked dead
+- **Maintenance loop:** each sweep runs only while holding a PostgreSQL session-level advisory lock
+  (`MAINTENANCE_LOCK_KEY`), so with several web replicas one sweeps at a time and the others skip
+  that sweep (DEBUG log `maintenance_sweep_skipped_not_leader`); outbox relay (a row is retried up to 10 times, then marked dead
   with `last_error` and logged as `outbox_message_dead`), deletion of sent outbox rows
   older than 7 days, stuck-run reaper (a `running` run idle - no start, takeover or checkpoint - for `run_timeout_s`), and the reaper of work whose queue message
   dead-lettered: project files still `uploaded` and KB documents still `pending`/`indexing`
@@ -160,3 +199,13 @@ stays a thin adapter and is covered by the HTTP-level tests above.
 supported) starts an async job; `GET .../export/{job_id}` shows its state and `.../download` returns a
 5-minute signed link. Every step is audited (`org.export.requested/completed/failed/downloaded`).
 Other organisation ids answer 404. Tests: `services/api/tests/test_org_export.py` (needs PostgreSQL).
+
+## Prometheus `/metrics` (T-33)
+
+Off by default (`404`). `BOMAGENT_METRICS_ENABLED=true` serves the Prometheus text format outside tenant authentication; `BOMAGENT_METRICS_TOKEN` (or `BOMAGENT_METRICS_TOKEN_FILE`) requires `Authorization: Bearer <token>` (constant-time compare, `401` otherwise). Responses are `Cache-Control: no-store`, set no cookie, carry no tenant label and are not part of the OpenAPI document. In `prod` the all-in-one posture line counts "enabled without token" as weak. Example alert rules: `deploy/onprem/prometheus/alerts.yaml`.
+
+Split deployments (`BOMAGENT_ROLE=web` and `worker`): run and LLM metrics are recorded in the
+worker process, the queue depth in the web process that holds the maintenance lock. Both roles
+serve `/metrics`; every web and worker instance must be a scrape target of job `bomagent`, or the
+run-failure and LLM-latency alerts see only part of the picture. The all-in-one process (`all`)
+needs one target.

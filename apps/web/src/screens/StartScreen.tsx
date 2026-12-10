@@ -11,6 +11,7 @@ import {
   useMe,
   useModels,
   useProjects,
+  useResearchMode,
   useRuns,
   useUsage,
 } from "../lib/queries";
@@ -57,6 +58,7 @@ export function StartScreen() {
   const done = items.filter((r) => r.status === "completed");
   const newestDone = done[0];
   const name = (session?.name || session?.email || "").split(" ")[0];
+  const researchMode = useResearchMode();
   const projectName = (id: string) => projects.data?.items.find((p) => p.id === id)?.name ?? "—";
 
   const orgName = me.data?.organizations.find((o) => o.org_id === orgId)?.name ?? "—";
@@ -249,10 +251,12 @@ export function StartScreen() {
                       >
                         #{shortId(r.id)}
                       </Link>
-                      <VariantChip
-                        variant={r.variant === "A" ? "A" : "B"}
-                        label={t(`variants.${r.variant}`, { defaultValue: r.variant })}
-                      />
+                      {researchMode ? (
+                        <VariantChip
+                          variant={r.variant === "A" ? "A" : "B"}
+                          label={t(`variants.${r.variant}`, { defaultValue: r.variant })}
+                        />
+                      ) : null}
                     </div>
                     <span className="font-semibold">{projectName(r.project_id)}</span>
                     <StatusBadge status={STATUS[r.status] ?? "pending"} label={state} />
@@ -274,9 +278,11 @@ export function StartScreen() {
                     <th scope="col" className="px-3 py-2 font-normal">
                       {t("start.recent.project")}
                     </th>
-                    <th scope="col" className="px-3 py-2 font-normal">
-                      {t("start.recent.variant")}
-                    </th>
+                    {researchMode ? (
+                      <th scope="col" className="px-3 py-2 font-normal">
+                        {t("start.recent.variant")}
+                      </th>
+                    ) : null}
                     <th scope="col" className="px-3 py-2 font-normal">
                       {t("start.recent.state")}
                     </th>
@@ -316,12 +322,14 @@ export function StartScreen() {
                           )}
                         </td>
                         <td className="px-3 py-3 font-semibold">{projectName(r.project_id)}</td>
-                        <td className="px-3 py-3">
-                          <VariantChip
-                            variant={r.variant === "A" ? "A" : "B"}
-                            label={t(`variants.${r.variant}`, { defaultValue: r.variant })}
-                          />
-                        </td>
+                        {researchMode ? (
+                          <td className="px-3 py-3">
+                            <VariantChip
+                              variant={r.variant === "A" ? "A" : "B"}
+                              label={t(`variants.${r.variant}`, { defaultValue: r.variant })}
+                            />
+                          </td>
+                        ) : null}
                         <td className="px-3 py-3">
                           <StatusBadge status={STATUS[r.status] ?? "pending"} label={state} />
                         </td>

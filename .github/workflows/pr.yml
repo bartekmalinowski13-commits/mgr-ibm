@@ -68,6 +68,16 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with: { enable-cache: true }
       - run: uv sync --all-packages --frozen
+      # ONP-07 (ADR-0026): the parse child must lose its network; the test fails instead of skipping.
+      # unshare(CLONE_NEWNET) needs CAP_SYS_ADMIN, so this one test runs as root (the runner is
+      # ephemeral); ubuntu-24.04 also restricts unprivileged user namespaces by default.
+      - name: allow unprivileged user namespaces (ubuntu-24.04 AppArmor policy)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: parse child network isolation is mandatory (BOMAGENT_REQUIRE_NETNS=1)
+        run: >
+          sudo -E env "PATH=$PATH" BOMAGENT_REQUIRE_NETNS=1
+          uv run --frozen --no-sync pytest packages/py/cad-parsers/tests/test_sandbox.py
+          -k loses_the_network -p no:cacheprovider -q
       - name: pytest (fake LLM provider only - no real keys in CI)
         run: >
           uv run pytest -m "not smoke and not e2e and not isolation"

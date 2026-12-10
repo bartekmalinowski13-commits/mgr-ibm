@@ -33,5 +33,19 @@ gateway (ADR-0006).
   EU Azure regions, only api.eu.mistral.ai (never api.mistral.ai) / Azure / EU Bedrock endpoints, no DashScope).
   `gateway_config.render` raises `EuResidencyError` on any violation.
 
+## Egress policy
+`eu_guard.EgressPolicy` is `"eu"` (today's behaviour: the checks above) or `"local-only"`
+(air-gapped customers running their own vLLM/Ollama/LiteLLM, ADR-0024). Two pure helpers,
+no DNS lookups, standard library only; nothing calls them yet (a later task wires them in):
+- `is_private_endpoint(url, allowed_hosts=())` - true for loopback / RFC 1918 / RFC 4193 /
+  link-local IP literals (IPv4-mapped IPv6 is unwrapped), single-label host names (`vllm`),
+  `.internal` / `.local` / `.lan` / `.home.arpa` names, and hosts matched by `allowed_hosts`
+  (`.corp.example` = suffix on a label boundary, `llm.corp.example` = exact). Host names are
+  compared case-insensitively, a trailing dot is ignored; credentials in the URL are not part
+  of the host.
+- `check_local_only(models, endpoints, allowed_hosts=())` - problems for every enabled model
+  whose `residency` is not `local` and every non-empty endpoint (`name -> url`) that is not
+  private. Messages name the setting and host only, never credentials or paths.
+
 ## Testing
 `uv run pytest packages/py/llm`

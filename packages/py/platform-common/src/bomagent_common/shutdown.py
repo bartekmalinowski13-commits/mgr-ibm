@@ -24,6 +24,7 @@ from typing import Any
 import uvicorn
 from fastapi import FastAPI
 
+from bomagent_common.ca_bundle import apply_ca_bundle
 from bomagent_common.logging import get_logger
 
 log = get_logger(__name__)
@@ -124,17 +125,22 @@ class GracefulServer(uvicorn.Server):
 
 def server_config(factory: Callable[[], Any]) -> uvicorn.Config:
     """uvicorn settings shared by every service container (``BOMAGENT_HOST``/``_PORT``)."""
+    # BOMAGENT_TRUSTED_PROXIES: the API resolves the client itself from the real socket peer, so
+    # uvicorn must not rewrite it from X-Forwarded-For (FORWARDED_ALLOW_IPS="*" would let any
+    # caller choose it). Unset: uvicorn's proxy headers as before.
+    trusted_proxies = os.environ.get("BOMAGENT_TRUSTED_PROXIES", "").strip()
     return uvicorn.Config(
         factory,
         factory=True,
         host=os.environ.get("BOMAGENT_HOST", "0.0.0.0"),  # noqa: S104 - container port
         port=int(os.environ.get("BOMAGENT_PORT", "8000")),
         log_config=None,
-        proxy_headers=True,  # trusted proxies: uvicorn's FORWARDED_ALLOW_IPS
+        proxy_headers=not trusted_proxies,  # else uvicorn's FORWARDED_ALLOW_IPS
         timeout_graceful_shutdown=int(os.environ.get(ENV_GRACE_S, DEFAULT_GRACE_S)),
     )
 
 
 def serve(factory: Callable[[], Any]) -> None:
     """Run ``factory()``'s app until SIGTERM, then shut down gracefully (see module doc)."""
+    apply_ca_bundle()  # BOMAGENT_CA_BUNDLE, before any outbound TLS client is built
     GracefulServer(server_config(factory)).run()

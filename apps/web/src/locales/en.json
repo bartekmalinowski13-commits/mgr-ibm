@@ -105,7 +105,7 @@
     "switchOrg": "Switch organisation",
     "newOrg": "Create a new organisation",
     "signOut": "Sign out",
-    "language": "Polski",
+    "language": "Deutsch",
     "kb": "Knowledge base",
     "organisation": "Organisation",
     "bom": "BOMs",
@@ -218,6 +218,17 @@
     "uploaded_one": "Uploaded {{count}} file",
     "uploaded_other": "Uploaded {{count}} files"
   },
+  "parseReport": {
+    "title": "Parse report",
+    "format": "Format",
+    "components": "Components",
+    "confidence": "Confidence",
+    "limitations": "Limitations",
+    "noLimitations": "No limitations reported.",
+    "more_one": "and {{count}} more not shown",
+    "more_other": "and {{count}} more not shown",
+    "failed": "This file could not be read. Check that it is a supported, undamaged design file and upload it again."
+  },
   "newRun": {
     "title": "New run",
     "lead": "Pick a project, a system variant and a model. You will see the result live.",
@@ -257,7 +268,8 @@
     "sampleNote": "Sample project: the device requirements are filled in; you can change them.",
     "version": "Version",
     "versionHint": "The run reads exactly the files of this version.",
-    "notReady": "not ready"
+    "notReady": "not ready",
+    "leadSimple": "Pick a project and a model. You will see the result live."
   },
   "run": {
     "title": "Run",
@@ -342,6 +354,7 @@
     },
     "headline": {
       "one": "Variant {{variant}} {{phrase}}.",
+      "oneNeutral": "The run {{phrase}}.",
       "lead": "{{lead}} {{leadPhrase}}, {{lag}} still {{lagPhrase}}.",
       "same": "{{a}} and {{b}} {{phrase}}.",
       "bothDone": "Both variants have finished. The BOMs are ready to compare.",
@@ -363,7 +376,9 @@
       "assemble": "Generator: assembled the BOM",
       "other": "Finished step {{node}}",
       "end_ok": "Variant {{variant}}: run finished, BOM saved",
-      "end_stopped": "Variant {{variant}}: run stopped"
+      "end_ok_plain": "Run finished, BOM saved",
+      "end_stopped": "Variant {{variant}}: run stopped",
+      "end_stopped_plain": "Run stopped"
     },
     "stepTook": "step took"
   },
@@ -387,6 +402,16 @@
       "parser": "Design file",
       "user": "Person"
     },
+    "shortcuts": {
+      "title": "Keyboard shortcuts",
+      "button": "Shortcuts",
+      "dismiss": "Close",
+      "next": "Next line",
+      "previous": "Previous line",
+      "open": "Open the line in the panel",
+      "close": "Close the panel",
+      "help": "Show this help"
+    },
     "dnp": "Do not place",
     "empty": "This BOM has no lines.",
     "noMatches": "No line matches the filters.",
@@ -401,7 +426,8 @@
       "label": "Line filter",
       "all": "All",
       "findings": "With findings",
-      "agent": "LLM decisions"
+      "agent": "LLM decisions",
+      "review": "Needs review"
     },
     "legend": {
       "parser": "from file",
@@ -566,7 +592,11 @@
     "revision-frozen": "This version was already used by a run and cannot change. Upload a new version.",
     "draft-exists": "There is already a draft version. Add the files there.",
     "label-taken": "Another version of this project already has this label.",
-    "revision-not-ready": "This version is not ready: it needs at least one checked design file and none still being checked."
+    "revision-not-ready": "This version is not ready: it needs at least one checked design file and none still being checked.",
+    "api-key-expiry-too-long": "This expiry is longer than your installation allows. Choose a shorter one.",
+    "download-links-unsupported": "This installation cannot create download links. Ask your administrator to export the data on the server.",
+    "invalid-export-columns": "The export columns are not valid. Choose from the listed columns, each one once.",
+    "organization-creation-disabled": "Organisations are created by the administrator of this installation."
   },
   "compare": {
     "title": "Variant comparison",

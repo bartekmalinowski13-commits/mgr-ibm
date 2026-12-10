@@ -7,7 +7,10 @@ keyed on the client address.
 
 The address comes from one configured edge header (``Fly-Client-IP`` on Fly,
 ``CloudFront-Viewer-Address`` behind CloudFront) and otherwise from the socket peer.
-``X-Forwarded-For`` is never used: its leftmost entries are client-controlled.
+``X-Forwarded-For`` is never used by default: its leftmost entries are client-controlled.
+When ``BOMAGENT_TRUSTED_PROXIES`` (CIDRs) is set the header is honoured only if the socket peer
+is inside one of them; ``X-Forwarded-For`` is then read right to left and the client is the
+right-most entry that is not a trusted proxy. A peer outside the list gets its own address.
 
 State is in memory, so each replica enforces its own budget (effective limit = rule x replicas).
 That is deliberate for the pilot: a shared store would need a table outside the tenant RLS
@@ -27,7 +30,7 @@ from fastapi import FastAPI, Request, Response
 
 from bomagent_common.logging import get_logger
 from bomagent_common.problems import ProblemError, problem_response
-from bomagent_common.request_origin import parse_ip, source_ip_scope
+from bomagent_common.request_origin import AuditIpMode, parse_ip, source_ip_scope
 
 log = get_logger(__name__)
 
@@ -138,46 +141,113 @@ def _bucket_key(text: str) -> str | None:
         addr = ipaddress.ip_address(text)
     except ValueError:
         return None
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return str(addr.ipv4_mapped)
     if isinstance(addr, ipaddress.IPv6Address):
         return str(ipaddress.ip_network(f"{addr}/64", strict=False).network_address)
     return str(addr)
 
 
-def raw_client_ip(request: Request, header: str | None) -> str | None:
+Networks = Sequence[ipaddress.IPv4Network | ipaddress.IPv6Network]
+
+
+def _unmap(address: str | None) -> str | None:
+    """``::ffff:a.b.c.d`` is the IPv4 address a.b.c.d (dual-stack sockets report it so)."""
+    if address is None:
+        return None
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return str(ip.ipv4_mapped)
+    return address
+
+
+def _single_address(value: str) -> str | None:
+    """One address from a header entry; a port (``1.2.3.4:80``, ``[::1]:80``) is dropped."""
+    value = value.strip()
+    if value.startswith("["):  # [2001:db8::1]:48220
+        value = value[1:].split("]", 1)[0]
+    elif value.count(":") == 1:  # 198.51.100.7:48220
+        value = value.split(":", 1)[0]
+    return parse_ip(value)
+
+
+def _is_trusted(address: str, networks: Networks) -> bool:
+    ip = ipaddress.ip_address(address)
+    return any(ip.version == net.version and ip in net for net in networks)
+
+
+def _forwarded_client(request: Request, header: str, networks: Networks) -> str | None:
+    """Right-most entry of an ``X-Forwarded-For`` chain that is not a trusted proxy.
+
+    The walk goes right to left. An empty list element is skipped; any other entry that is not an
+    address ends the walk (``None``): everything left of it was written by someone we cannot
+    vouch for, so the caller falls back to the address of the hop that appended it."""
+    chain = ",".join(request.headers.getlist(header))
+    for entry in reversed(chain.split(",")):
+        if not entry.strip():
+            continue
+        address = _unmap(_single_address(entry))
+        if address is None:
+            return None
+        if not _is_trusted(address, networks):
+            return address
+    return None
+
+
+def raw_client_ip(
+    request: Request, header: str | None, trusted_proxies: Networks = ()
+) -> str | None:
     """The caller's full address: the configured edge header, else the socket peer.
 
     A header value that is not a single IP address is ignored, so a garbage or oversized value
-    can neither mint fresh bucket keys nor grow memory. ``None`` when nothing valid is known."""
-    if header:
-        value = request.headers.get(header, "").strip()
-        if value.startswith("["):  # [2001:db8::1]:48220
-            value = value[1:].split("]", 1)[0]
-        elif value.count(":") == 1:  # 198.51.100.7:48220
-            value = value.split(":", 1)[0]
-        address = parse_ip(value)
-        if address:
-            return address
-    return parse_ip(request.client.host) if request.client else None
+    can neither mint fresh bucket keys nor grow memory. ``None`` when nothing valid is known.
+
+    With ``trusted_proxies`` the header is only read when the socket peer is a trusted proxy
+    (a spoofed header from anyone else is ignored); ``X-Forwarded-For`` is resolved right to
+    left, and a single-address header that appears more than once is ambiguous (peer used).
+    The peer is ``request.client`` as the server reports it: the server must not rewrite it
+    (``bomagent_common.shutdown.server_config`` turns uvicorn's proxy headers off then).
+    Without ``trusted_proxies`` the behaviour is the plain one above."""
+    peer = parse_ip(request.client.host) if request.client else None
+    if not header:
+        return peer
+    if trusted_proxies:
+        peer = _unmap(peer)
+        if peer is None or not _is_trusted(peer, trusted_proxies):
+            return peer
+        if header.lower() == "x-forwarded-for":
+            return _forwarded_client(request, header, trusted_proxies) or peer
+        if len(request.headers.getlist(header)) > 1:
+            return peer
+        return _unmap(_single_address(request.headers.get(header, ""))) or peer
+    address = _single_address(request.headers.get(header, ""))
+    return address or peer
 
 
-def client_ip(request: Request, header: str | None) -> str:
+def client_ip(request: Request, header: str | None, trusted_proxies: Networks = ()) -> str:
     """Bucket key of the caller: its address, IPv6 reduced to the /64 (one subscriber owns the
     whole prefix), or the socket peer text when that is not an IP (never unbounded)."""
-    address = raw_client_ip(request, header)
+    address = raw_client_ip(request, header, trusted_proxies)
     if address is None:
         peer = request.client.host if request.client else ""
         return peer[:64] if peer else "unknown"
     return _bucket_key(address) or address
 
 
-def install_origin(app: FastAPI, *, header: str | None) -> None:
+def install_origin(
+    app: FastAPI,
+    *,
+    header: str | None,
+    audit_ip_mode: AuditIpMode = "full",
+    trusted_proxies: Networks = (),
+) -> None:
     """Make the caller's address visible to audit emission for the duration of a request."""
 
     @app.middleware("http")
     async def origin_guard(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        with source_ip_scope(raw_client_ip(request, header)):
+        with source_ip_scope(raw_client_ip(request, header, trusted_proxies), audit_ip_mode):
             return await call_next(request)
 
 
@@ -200,6 +270,7 @@ def install_ip_limits(
     header: str | None,
     rules: Sequence[Rule] = DEFAULT_RULES,
     clock: Clock = time.monotonic,
+    trusted_proxies: Networks = (),
 ) -> IpLimiter | None:
     if not enabled:
         return None
@@ -214,7 +285,7 @@ def install_ip_limits(
         path = request.url.path
         if path.startswith("/v1/"):
             has_credentials = "authorization" in request.headers
-            ip = client_ip(request, header)
+            ip = client_ip(request, header, trusted_proxies)
             failure_rules = []
             for rule in rules:
                 if not rule.matches(request.method, path, has_credentials):

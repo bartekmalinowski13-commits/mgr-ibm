@@ -26,6 +26,10 @@ class InvalidObjectKeyError(ValueError):
     pass
 
 
+class PresignUnsupportedError(NotImplementedError):
+    """The store cannot issue presigned URLs (the filesystem store)."""
+
+
 def tenant_key(tenant_id: uuid.UUID, *parts: str) -> str:
     for p in parts:
         if not p or p in {".", ".."} or not _SAFE_SEGMENT.fullmatch(p):
@@ -195,9 +199,14 @@ class S3ObjectStore:
 
 def make_object_store(
     settings: ServiceSettings, bucket: str, *, enforce_tenant: bool = True
-) -> S3ObjectStore:
-    """S3 store from settings: AWS S3 by default, an S3-compatible endpoint (Supabase
-    Storage) when ``s3_endpoint_url`` is set."""
+) -> ObjectStore:
+    """Object store from settings: a directory (``FileObjectStore``, single-host installs)
+    when ``object_store_dir`` is set, otherwise S3: AWS S3 by default, an S3-compatible
+    endpoint (Supabase Storage) when ``s3_endpoint_url`` is set."""
+    if settings.object_store_dir:
+        from bomagent_common.fs_storage import FileObjectStore
+
+        return FileObjectStore(settings.object_store_dir, bucket, enforce_tenant=enforce_tenant)
     return S3ObjectStore(
         bucket,
         region=settings.s3_region or settings.aws_region,

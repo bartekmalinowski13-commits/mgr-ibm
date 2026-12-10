@@ -14,7 +14,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { authConfig } from "./oidc";
+import { authConfig, refreshOidcSession } from "./oidc";
 import { refreshDelay, refreshSession } from "./supabase";
 
 export interface Session {
@@ -22,7 +22,7 @@ export interface Session {
   sub: string;
   email: string;
   name: string;
-  /** Supabase mode only: refresh token and access-token expiry (epoch ms). */
+  /** Supabase and generic OIDC only: refresh token and access-token expiry (epoch ms). */
   refreshToken?: string;
   expiresAt?: number;
 }
@@ -81,7 +81,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setSession(null);
     setOrgId(undefined);
   }, []);
-  // Supabase mode: swap the access token for a fresh one shortly before it expires; when the
+  // Supabase / OIDC mode: swap the access token for a fresh one shortly before it expires; when the
   // refresh fails (revoked or expired refresh token) the user is signed out.
   const { refreshToken, expiresAt } = session ?? {};
   useEffect(() => {
@@ -89,9 +89,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     const timer = setTimeout(() => {
       void authConfig().then(async (cfg) => {
-        if (cfg.mode !== "supabase") return;
+        if (cfg.mode !== "supabase" && cfg.mode !== "oidc") return;
         try {
-          const next = await refreshSession(cfg, refreshToken);
+          const next =
+            cfg.mode === "oidc"
+              ? await refreshOidcSession(cfg, refreshToken)
+              : await refreshSession(cfg, refreshToken);
           if (cancelled) return;
           write(sessionStorage, SESSION_KEY, next);
           setSession(next);

@@ -8,7 +8,7 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, Header, Request, UploadFile
+from fastapi import APIRouter, Header, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 
 from bomagent_api import idempotency
@@ -24,12 +24,14 @@ from bomagent_api.schemas import (
     Page,
     Run,
     RunCreate,
+    RunEvidence,
     RunStep,
     problem_responses,
 )
 from bomagent_api.services import runs as service
 from bomagent_api.services.runs import ExportedBom, RunDeps
 from bomagent_api.sse_limits import StreamLimiter
+from bomagent_bom.export import COLUMN_IDS, UnknownColumnError, parse_columns
 from bomagent_common.problems import ProblemError
 from bomagent_common.shutdown import shutdown_of
 
@@ -214,6 +216,25 @@ async def evaluate_bom(
     return await service.evaluate_bom(request.app.state.engine, run_id, raw)
 
 
+_COLUMNS_DOC = (
+    "Optional comma-separated export column ids, in the order wanted. Valid ids: "
+    + ", ".join(COLUMN_IDS)
+    + ". Unknown ids answer 422 and list the valid ones. Without it the default table is written."
+)
+ExportColumns = Annotated[str | None, Query(description=_COLUMNS_DOC)]
+
+
+def _parse_export_columns(columns: str | None) -> tuple[str, ...] | None:
+    if columns is None:
+        return None
+    try:
+        return parse_columns(columns)
+    except UnknownColumnError as exc:
+        raise ProblemError(
+            422, "Unprocessable Entity", str(exc), slug="invalid-export-columns"
+        ) from exc
+
+
 def _export_headers(
     run_id: uuid.UUID, exported: ExportedBom, ext: Literal["csv", "xlsx"]
 ) -> dict[str, str]:
@@ -227,10 +248,14 @@ def _export_headers(
 @router.get(
     "/{run_id}/bom.csv", summary="Export the latest BOM as CSV", response_class=PlainTextResponse
 )
-async def export_bom(request: Request, ctx: OrgContext, run_id: uuid.UUID) -> PlainTextResponse:
+async def export_bom(
+    request: Request, ctx: OrgContext, run_id: uuid.UUID, columns: ExportColumns = None
+) -> PlainTextResponse:
+    # CSV stays machine-readable (no notice rows); `columns` selects and orders the columns.
     require(ctx, "bom.export")
+    selected = _parse_export_columns(columns)
     exported = await service.export_bom(
-        request.app.state.engine, run_id, "csv", demo=_is_demo(request)
+        request.app.state.engine, run_id, "csv", demo=_is_demo(request), columns=selected
     )
     return PlainTextResponse(
         str(exported.content),
@@ -245,16 +270,30 @@ async def export_bom(request: Request, ctx: OrgContext, run_id: uuid.UUID) -> Pl
     response_class=Response,
     responses={200: {"content": {XLSX_TYPE: {}}, "description": "Excel workbook"}},
 )
-async def export_bom_xlsx(request: Request, ctx: OrgContext, run_id: uuid.UUID) -> Response:
+async def export_bom_xlsx(
+    request: Request, ctx: OrgContext, run_id: uuid.UUID, columns: ExportColumns = None
+) -> Response:
+    # Second sheet "About": AI-assistance notice, run id, KB snapshot id and design revision.
     require(ctx, "bom.export")
+    selected = _parse_export_columns(columns)
     exported = await service.export_bom(
-        request.app.state.engine, run_id, "xlsx", demo=_is_demo(request)
+        request.app.state.engine, run_id, "xlsx", demo=_is_demo(request), columns=selected
     )
     return Response(
         cast(bytes, exported.content),
         media_type=XLSX_TYPE,
         headers=_export_headers(run_id, exported, "xlsx"),
     )
+
+
+@router.get(
+    "/{run_id}/evidence",
+    summary="Evidence of a run for design-history files (provenance of every BOM value)",
+)
+async def run_evidence(request: Request, ctx: OrgContext, run_id: uuid.UUID) -> RunEvidence:
+    # Same permission as the BOM export; JSON only, never file bytes or download URLs.
+    require(ctx, "bom.export")
+    return await service.run_evidence(request.app.state.engine, run_id)
 
 
 @router.get("/{run_id}/bom/versions", summary="Version history of a run's BOM")

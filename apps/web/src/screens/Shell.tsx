@@ -16,8 +16,9 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { nextLanguage } from "../lib/i18n";
 import { type NewRunPreset, type PageOptions, type SheetSlotName, ShellCtx } from "../lib/layout";
-import { authConfig, logoutUrl } from "../lib/oidc";
+import { authConfig, logoutTarget } from "../lib/oidc";
 import { useMe, useProjects, useUsage } from "../lib/queries";
 import { useSession } from "../lib/session";
 import { signOutRemote } from "../lib/supabase";
@@ -199,7 +200,7 @@ export function Shell() {
           <button
             type="button"
             className={cn(navItem, "py-1.5 text-[14px]")}
-            onClick={() => void i18n.changeLanguage(i18n.language.startsWith("pl") ? "en" : "pl")}
+            onClick={() => void i18n.changeLanguage(nextLanguage(i18n.language))}
           >
             <Languages size={16} aria-hidden /> {t("nav.language")}
           </button>
@@ -211,7 +212,11 @@ export function Shell() {
               const token = session.token;
               signOut();
               void authConfig().then((cfg) => {
-                if (cfg.mode === "oidc") window.location.assign(logoutUrl(cfg));
+                if (cfg.mode === "oidc") {
+                  void logoutTarget(cfg, token).then((url) => {
+                    if (url) window.location.assign(url);
+                  });
+                }
                 if (cfg.mode === "supabase") void signOutRemote(cfg, token);
               });
             }}

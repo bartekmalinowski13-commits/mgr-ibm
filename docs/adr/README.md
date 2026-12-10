@@ -25,3 +25,8 @@ Format: Context → Decision → Consequences → Alternatives considered. Statu
 | [0019](0019-visual-direction-fabrication-drawing.md) | Visual direction: fabrication drawing (sheet with zones, title block, board panel) |
 | [0020](0020-bmp-brand-on-fabrication-drawing.md) | BMP brand (colours, Instrument Sans, 6 px radius, logo) on the fabrication-drawing structure |
 | [0021](0021-design-revisions.md) | Design revisions: a run is pinned to a frozen set of design files |
+| [0022](0022-on-premise-primary-deployment.md) | On-premise at the customer as the primary deployment model (proposed) |
+| [0023](0023-identity-provider-on-prem.md) | Identity on-prem: the customer's OIDC provider, optional bundled Keycloak (proposed) |
+| [0024](0024-local-llm-serving-egress-policy.md) | Local LLM serving and an egress policy for model calls (proposed) |
+| [0025](0025-air-gapped-distribution-updates.md) | Air-gapped distribution, supply-chain evidence, updates and secrets on-prem (proposed) |
+| [0026](0026-parser-isolation-service.md) | Parser isolation service without network (proposed) |

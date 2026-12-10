@@ -38,7 +38,7 @@ from bomagent_agents.checkpoint import TenantCheckpointSaver
 from bomagent_agents.contracts import ResumeRecord, RunConfig, RunInput, RunOutput, TraceStep
 from bomagent_agents.registry import context_factory, runtime_for
 from bomagent_agents.retrieval import KbRetriever, Retriever
-from bomagent_bom.model import Finding, Requirements, Usage
+from bomagent_bom.model import Finding, ParsedDesign, Requirements, Usage
 from bomagent_cad import FileRef
 from bomagent_cad.sandbox import ProjectSize, parse_files_sandboxed
 from bomagent_common import metrics
@@ -102,6 +102,15 @@ class RunWorker:
     max_resumes: int = 3
     #: size cap of ``runs.trace`` (DATA-01/02); the full trace stays in ``trace.json``
     trace_max_bytes: int = DEFAULT_TRACE_MAX_BYTES
+    #: the parser service (``bomagent_ingest.parser_spool.SpoolClient.parse``, ADR-0026); ``None`` =
+    #: parse in a sandboxed child of this process, as before
+    parser: Callable[[uuid.UUID, list[FileRef]], ParsedDesign] | None = None
+
+    async def _parse_design(self, tenant_id: uuid.UUID, files: list[FileRef]) -> ParsedDesign:
+        # CPU-bound and untrusted input: off the event loop
+        if self.parser is None:
+            return await asyncio.to_thread(parse_files_sandboxed, files)
+        return await asyncio.to_thread(self.parser, tenant_id, files)
 
     def _retriever(self, tenant_id: uuid.UUID, snapshot: str | None) -> Retriever:
         if self.retriever_factory is not None:
@@ -379,8 +388,7 @@ class RunWorker:
             data = await self.store.get(k)
             budget.add(k.rsplit("/", 1)[-1], len(data))
             files.append(FileRef(k.rsplit("/", 1)[-1], data))
-        # CPU-bound and untrusted input: resource-limited subprocess, off the event loop
-        design = await asyncio.to_thread(parse_files_sandboxed, files)
+        design = await self._parse_design(message.tenant_id, files)
         config = RunConfig(
             variant=p["variant"],
             model_id=p.get("model_id", "fake-closed"),

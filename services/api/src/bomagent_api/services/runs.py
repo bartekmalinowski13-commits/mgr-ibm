@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
 import math
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -24,19 +27,26 @@ from bomagent_api.schemas import (
     BomVersionInfo,
     Counts,
     Evaluation,
+    EvidenceBomVersion,
+    EvidenceLine,
+    EvidencePrompt,
+    EvidenceRevision,
+    EvidenceRun,
     FieldAccuracy,
     ModelOption,
     Page,
     ReferenceDiff,
     Run,
     RunCreate,
+    RunEvidence,
+    RunInputFile,
     RunStep,
 )
 from bomagent_api.services import revisions
 from bomagent_api.services.outbox import deliver_now
 from bomagent_api.services.projects import get_project
 from bomagent_bom.diff import diff_versions
-from bomagent_bom.export import to_csv, to_xlsx
+from bomagent_bom.export import ExportAbout, to_csv, to_xlsx
 from bomagent_bom.model import BomVersion, Provenance, ProvenanceKind, Requirements
 from bomagent_common.audit import AuditEvent, emit_audit
 from bomagent_common.db import tenant_transaction
@@ -465,9 +475,15 @@ async def evaluate_bom(engine: AsyncEngine, run_id: uuid.UUID, raw_reference: by
 
 
 async def export_bom(
-    engine: AsyncEngine, run_id: uuid.UUID, fmt: Literal["csv", "xlsx"], *, demo: bool
+    engine: AsyncEngine,
+    run_id: uuid.UUID,
+    fmt: Literal["csv", "xlsx"],
+    *,
+    demo: bool,
+    columns: tuple[str, ...] | None = None,
 ) -> ExportedBom:
-    """Render the latest BOM as CSV or XLSX (carrying the run's KB snapshot id) and audit it."""
+    """Render the latest BOM as CSV or XLSX (carrying the run's KB snapshot id) and audit it.
+    ``columns`` (validated export column ids) selects and orders the columns."""
     async with tenant_transaction(engine) as conn:
         _, version, bom = await latest_bom(conn, run_id)
         run = await get_run(conn, run_id)
@@ -481,6 +497,8 @@ async def export_bom(
         }
         if fmt == "xlsx":
             after["format"] = "xlsx"
+        if columns is not None:
+            after["columns"] = list(columns)
         await emit_audit(
             conn,
             AuditEvent(
@@ -491,11 +509,91 @@ async def export_bom(
             ),
         )
     content: str | bytes = (
-        to_xlsx(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision)
+        to_xlsx(
+            bom,
+            demo=demo,
+            kb_snapshot_id=snapshot,
+            revision=revision,
+            columns=columns,
+            about=ExportAbout(
+                run_id=str(run_id),
+                kb_snapshot_id=snapshot,
+                design_revision=str(run["revision_id"]) if run["revision_id"] else None,
+            ),
+        )
         if fmt == "xlsx"
-        else to_csv(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision)
+        else to_csv(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision, columns=columns)
     )
     return ExportedBom(version=version, kb_snapshot_id=snapshot, content=content)
+
+
+async def run_evidence(engine: AsyncEngine, run_id: uuid.UUID) -> RunEvidence:
+    """Provenance of the latest BOM version exactly as stored, plus the run's inputs; audited."""
+    async with tenant_transaction(engine) as conn:
+        row = await repo.latest_version(conn, run_id)
+        run = await get_run(conn, run_id)
+        if row is None:
+            raise ProblemError(404, "Not Found", "no BOM for this run yet", slug="no-bom")
+        bom = BomVersion.model_validate(row.content)
+        canonical = json.dumps(
+            row.content, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        models: list[str] = []
+        prompts: list[EvidencePrompt] = []
+        for item in bom.items:
+            for prov in item.provenance.values():
+                if prov.model_id and prov.model_id not in models:
+                    models.append(prov.model_id)
+                if prov.prompt_id or prov.prompt_version:
+                    entry = EvidencePrompt(
+                        prompt_id=prov.prompt_id, prompt_version=prov.prompt_version
+                    )
+                    if entry not in prompts:
+                        prompts.append(entry)
+        revision = (
+            EvidenceRevision(id=run["revision_id"], label=run["revision_label"])
+            if run["revision_id"]
+            else None
+        )
+        evidence = RunEvidence(
+            run=EvidenceRun(
+                id=run_id,
+                variant=run["variant"],
+                runtime=run["runtime"],
+                model_id=run["model_id"],
+                model_ids=sorted(models),
+                prompt_versions=sorted(
+                    prompts, key=lambda p: (p.prompt_id or "", p.prompt_version or "")
+                ),
+                rule_pack=bom.rule_pack,
+                rule_pack_version=bom.rule_pack_version,
+                kb_snapshot_id=run["kb_snapshot_id"],
+                design_revision=revision,
+                input_files=[RunInputFile(**f) for f in run["input_files"]],
+                started_at=run["started_at"],
+                finished_at=run["finished_at"],
+            ),
+            bom_version=EvidenceBomVersion(
+                id=row.id,
+                number=row.version,
+                content_sha256=hashlib.sha256(canonical.encode()).hexdigest(),
+            ),
+            lines=[
+                EvidenceLine(line=i.line, refdes=list(i.refdes), provenance=i.provenance)
+                for i in bom.items
+            ],
+            generated_at=datetime.now(UTC),
+        )
+        await emit_audit(
+            conn,
+            AuditEvent(
+                action="run.evidence_exported",
+                object_type="run",
+                object_id=str(run_id),
+                after={"version": row.version, "kb_snapshot_id": run["kb_snapshot_id"]},
+            ),
+        )
+    return evidence
 
 
 async def patch_item(

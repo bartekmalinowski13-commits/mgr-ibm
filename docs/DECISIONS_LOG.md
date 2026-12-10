@@ -172,3 +172,53 @@ Assumptions made without consultation (the human was unavailable). Format: date 
   rows. "Rerun on the latest version" (ADR §5) is a follow-up: a rerun always uses the
   original version.
 - **Assumption:** the storage quota counts each stored object once, however many versions share it.
+
+## On-prem audit 2026-12-09 (night run, owner asleep)
+
+Source: `docs/audit/onprem/01_QUESTIONS_AND_ASSUMPTIONS.md` (questions Q1-Q20 with basis, confidence and impact).
+
+| Date | Question | Decision | Rationale | Needs acceptance |
+|---|---|---|---|---|
+| 2026-12-09 | Deployment model after the change of direction | On-premise at the customer is the primary model (ADR-0022, Proposed); AWS and Fly + Supabase stay as secondary hosted tiers, nothing deleted | brief of 2026-12-08; ADR-0017/0018 are still Proposed | yes |
+| 2026-12-09 | Tenancy in an on-prem install (Q1) | One install = one customer; tenancy code, forced RLS and the isolation suite stay unchanged; self-service org creation, onboarding per-IP limits and plan quotas become configuration switches | defence in depth at near-zero cost; hosted tiers and the thesis still need pooled tenancy | yes |
+| 2026-12-09 | Install platform (Q2) | Docker Compose on one Linux host first, Helm chart second, same images and configuration contract | mid-size manufacturers rarely run Kubernetes for departmental tools | yes |
+| 2026-12-09 | LLM serving on-prem (Q3) | One OpenAI-compatible endpoint: vLLM (GPU) or Ollama, optionally behind LiteLLM; `eu_guard` gains a `local-only` egress mode; only Apache-2.0/MIT weights recommended; local 1024-dim embeddings | air-gapped installs; licence clarity for redistribution | yes |
+| 2026-12-09 | Identity on-prem (Q4) | The customer's OIDC IdP (Entra ID, AD FS, Keycloak...) via the generic OIDC settings; optional bundled Keycloak profile; MFA at the IdP checked through `amr`/`acr`; break-glass admin via host CLI; SCIM later | ADR-0005 already depends only on OIDC | yes |
+| 2026-12-09 | Air-gapped distribution (Q5) | Signed offline bundle (OCI archives, SBOM, cosign signatures, checksums); offline licence file; telemetry off by default, no outbound call unless configured | CRA secure-by-default; customer security reviews | yes |
+| 2026-12-09 | Object storage and queue on-prem (Q16, Q17) | S3-compatible interface kept, plus a filesystem object store for single-host installs; PostgreSQL queue backend as the default; MinIO not bundled (AGPL) | fewest services for the customer to run | yes |
+| 2026-12-09 | Thesis vs on-prem (Q14) | The experiment runs through the CLI with a frozen experiment profile; on-prem tasks do not change variant code or experiment defaults; a test pins the experiment configuration | R10 repeatability | no |
+| 2026-12-09 | Night-run tooling | Tests use a throwaway local Postgres 17 + pgvector instead of Testcontainers (disk space on the owner's machine); CI keeps pg16 via Testcontainers | about 2 GB of free disk; pg17 vs pg16 differences are noted in `docs/audit/onprem/BASELINE.md` | no |
+
+### Night run 2026-12-09: documentation drift in `docs/platform/` (`docs(spec)` proposals, not edited)
+
+Evidence: `docs/audit/onprem/02_AUDIT_EN.md` (Doc drift paragraph), re-checked against the code on 2026-12-09.
+
+| Date | Drift | Proposal | Evidence | Status |
+|---|---|---|---|---|
+| 2026-12-09 | `AS_BUILT.md` row "Transactional e-mail (Amazon SES)" says `planned`, "no mail sender in code" | `docs(spec)`: change to `implemented` (SMTP and log mailers; SES stays unused), evidence `packages/py/platform-common/src/bomagent_common/mailer.py`, `services/api/src/bomagent_api/app.py` | `SmtpMailer` (smtplib) and `LogMailer` exist; the API builds the mailer with `mailer_from_settings` | pending owner acceptance |
+| 2026-12-09 | `AS_BUILT.md` queue row mentions only SQS + DLQ; no PostgreSQL queue row | `docs(spec)`: add a row "Queue on PostgreSQL" (`PostgresQueue`, `BOMAGENT_QUEUE_BACKEND=postgres`, table `app.queue_messages`), implemented | `messaging.py` class `PostgresQueue`; `config.py` `queue_backend: Literal["sqs", "postgres"]` | pending owner acceptance |
+| 2026-12-09 | `AS_BUILT.md` has no on-prem column or rows (bundle, filesystem object store, local-only egress, OIDC) | `docs(spec)`: add on-prem rows once ADR-0022..0025 are accepted | `deploy/onprem/`, ADR-0022..0025 (Proposed) | pending owner acceptance |
+| 2026-12-09 | `FORMATS.md` row "PDF - schematics" says "vector text (PyMuPDF)" | `docs(spec)`: replace PyMuPDF by pypdf (text layer); PyMuPDF was rejected for AGPL-3.0 | no PyMuPDF dependency anywhere; `packages/py/cad-parsers/pyproject.toml` and `packages/py/kb/pyproject.toml` use `pypdf`; `packages/py/kb/src/bomagent_kb/extract.py` documents the rejection | pending owner acceptance |
+| 2026-12-09 | ADR-0018 knows only two deployment tiers; `deploy/supabase/README.md` documents the old e-mail-verified claim default | `docs(spec)`: ADR-0018 follow-up for a third tier (on-prem, ADR-0022); refresh the Supabase README claim default | audit report, Doc drift paragraph (not re-verified in code tonight) | pending owner acceptance |
+
+### Night run 2026-12-09: decisions that change defaults or behaviour
+
+Source: `docs/audit/onprem/PROGRESS.md` (table and log). Defaults of `local`/`test`/`dev` and CI are unchanged except where stated.
+
+| Date | Decision | Reason | Status |
+|---|---|---|---|
+| 2026-12-09 | The security posture is logged once at start-up (`security_posture`, values only) and is NOT part of `/readyz` | `/readyz` is unauthenticated: it would tell an attacker which protections are off. Deviation from the plan | pending owner acceptance |
+| 2026-12-09 | The all-in-one image defaults to `BOMAGENT_ENVIRONMENT=prod`; the OIDC redirect URI is required outside `local`/`test` | Secure by default for customer installs; a missing redirect URI would otherwise be guessed | pending owner acceptance |
+| 2026-12-09 | `BOMAGENT_EGRESS_POLICY=local-only` refuses SQS queues, the S3 anchor bucket, Cognito and other AWS anchors, not only model endpoints | A "local-only" install must not reach AWS through a forgotten setting | pending owner acceptance |
+| 2026-12-09 | A configured CA bundle is appended to the public roots by default; `BOMAGENT_CA_BUNDLE_MODE=replace` for internal-only trust | Replacing the roots broke TLS to EU cloud providers (the first version did) | pending owner acceptance |
+| 2026-12-09 | The maximum API key lifetime is opt-in; with a cap set, a missing expiry defaults to the cap | A mandatory expiry would have broken the web Settings screen (422) | pending owner acceptance |
+| 2026-12-09 | The upload size limit is capped at the parsers' 64 MiB `MAX_FILE_BYTES`, with a start-up warning when the setting is higher | A larger limit would accept files the parsers then reject | pending owner acceptance |
+| 2026-12-09 | Hosted-service security response targets (5 and 15 working days) stay unchanged; the shorter on-prem targets are proposals only | A hosted-service commitment is the owner's decision | pending owner acceptance |
+| 2026-12-09 | The Fly + Supabase pilot (`dev`) may be refused at start-up if it still uses known default secrets (secure-by-default checks of ONP-02) | Not verified against the live pilot configuration tonight: the owner should check the pilot's secrets before the next deploy of the all-in-one image | pending owner check |
+| 2026-12-09 | The all-in-one image now ships `bomagent-ops` (all-in-one depends on `bomagent-cli`, so `docker compose exec web bomagent-ops check` works) | Service install checks register through the `bomagent.ops_checks` entry point; the CLI may not import the services (layer contract). Side effect: larger image and the CLI dependency closure (typer, eval, cad-parsers, rules, bom-core) in the runtime | pending owner acceptance |
+| 2026-12-09 | Helm chart (T-30): web and worker are separate Deployments (not `BOMAGENT_ROLE=all`); the shared object store PVC is ReadWriteOnce with the worker co-located on the web pod's node; ClamAV runs as uid 100 with a read-only root filesystem (unverified on a cluster); NetworkPolicy egress lists are empty by default (operator supplies database, model, IdP destinations) | Mirrors `deploy/onprem/compose.yaml`; RWX storage is not available everywhere; default deny is the safe default | pending owner acceptance |
+| 2026-12-09 | The parser service shares a spool volume with the worker and serves all tenants from one process; tenant separation on the spool is the validated per-tenant path plus the tenant/job echo in each answer, not OS permissions | A per-tenant parser container per upload is impractical on one host; the parser keeps no data between jobs. ADR-0026 (Proposed) | pending owner acceptance |
+| 2026-12-09 | The parser seccomp profile is Docker's default allow list (moby v27.3.1) minus capability-gated blocks, ptrace/process_vm_*, with `socket` limited to AF_UNIX; `seccomp=./seccomp/parser.json` and the container start are unverified until the compose job has run on GitHub | It was a deny list at first; review showed that replaced Docker's default and was weaker | pending CI evidence |
+| 2026-12-09 | The CI step for `BOMAGENT_REQUIRE_NETNS=1` runs the single sandbox test as root: `unshare(CLONE_NEWNET)` needs `CAP_SYS_ADMIN`, not only the unprivileged-userns sysctl; unverified on GitHub | The old child deliberately has no user-namespace fallback | pending CI evidence |
+| 2026-12-09 | The KB indexer (`kb` queue) still extracts PDFs in a sandboxed child inside the worker container; only ingest and the agent worker's re-parse use the parser service | Isolating it needs a second spool protocol (documents in, text out); follow-up of ADR-0026 | pending owner decision |
+| 2026-12-09 | The spool volume is a 1 GiB RAM-backed tmpfs in the compose bundle; one project is at most 256 MiB in and 64 MiB out | A compromised parser must not fill the host disk; raise `size=` for larger projects | pending owner acceptance |
