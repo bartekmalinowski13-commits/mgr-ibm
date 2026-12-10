@@ -43,6 +43,19 @@ for target in "1.1.1.1 443" "8.8.8.8 53" "example.com 443"; do
   echo "$out"; [ "${out%% *}" = BLOCKED ] || fail "worker opened a connection to $target"
 done
 
+step "parser has no network at all (ADR-0026)"
+# network_mode: none leaves only the loopback device; the control proves the probe runs
+out="$(dc exec -T parser python -c "import os; print(' '.join(sorted(os.listdir('/sys/class/net'))))")"
+echo "interfaces: $out"
+[ "$out" = lo ] || fail "the parser container has network interfaces besides lo: $out"
+for target in "postgres 5432" "1.1.1.1 443" "127.0.0.1 8000"; do
+  # shellcheck disable=SC2086
+  out="$(dc exec -T parser python -c "$probe" $target)"
+  echo "$out"; [ "${out%% *}" = BLOCKED ] || fail "parser opened a connection to $target"
+done
+parser_env="$(dc exec -T parser env)"
+grep -Eq 'DATABASE|PASSWORD|_KEY|SECRET|TOKEN' <<<"$parser_env" && fail "the parser has credentials in its environment"
+
 step "tokens of the two organisations' users"
 token() { # token <user> <password>
   U="$1" P="$2" REALM="$realm" dc exec -T -e U -e P -e REALM web python -c '
@@ -58,6 +71,13 @@ for _ in $(seq 1 30); do
 done
 test -n "${TA:-}" || fail "no token for alice-a"
 TB="$(token bob-b "$CI_USER_B_PASSWORD")"
+# diagnostics: claim names and the e-mail claims of the CI user (never the token itself)
+TA="$TA" python3 -c '
+import base64, json, os
+seg = os.environ["TA"].split(".")[1]
+c = json.loads(base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4)))
+keep = ("iss", "aud", "azp", "scope", "email", "email_verified")
+print("token claims:", sorted(c), {k: c.get(k) for k in keep})'
 test -n "$TB" || fail "no token for bob-b"
 
 call() { # call <method> <token> <org id or ""> <path> [curl args]; sets STATUS and BODY
@@ -109,4 +129,23 @@ for _ in $(seq 1 60); do
 done
 echo "eicar.txt: $verdict"
 [ "$verdict" = file.rejected ] || fail "EICAR file was not rejected as malware (got '$verdict'): $BODY"
+step "a clean KiCad project is parsed by the parser service"
+# a fresh project: the EICAR upload above made the other one's file set fail as a whole
+call POST "$TA" "$ORG_A" /v1/projects "${json[@]}" -d '{"name":"CI clean project"}'
+[ "$STATUS" = 201 ] || fail "create clean project: $STATUS $BODY"
+CLEAN="$(jq -r .id <<<"$BODY")"
+fixtures="$here/../../../evals/fixtures/kicad/pulse-ox"
+for f in "$fixtures"/*.kicad_sch "$fixtures"/*.kicad_pro; do
+  call POST "$TA" "$ORG_A" "/v1/projects/$CLEAN/files" -F "file=@$f;filename=$(basename "$f")"
+  [ "$STATUS" = 201 ] || fail "upload $(basename "$f"): $STATUS $BODY"
+done
+parsed=""
+for _ in $(seq 1 60); do
+  call GET "$TA" "$ORG_A" "/v1/projects/$CLEAN/files"
+  parsed="$(jq -r '[.[] | select(.name|endswith(".kicad_sch"))][0].status // ""' <<<"$BODY")"
+  if [ "$parsed" = parsed ] || [ "$parsed" = failed ]; then break; fi
+  sleep 3
+done
+echo "pulse-ox: $parsed"
+[ "$parsed" = parsed ] || fail "the clean project was not parsed through the parser spool (got '$parsed'): $BODY"
 step "done"

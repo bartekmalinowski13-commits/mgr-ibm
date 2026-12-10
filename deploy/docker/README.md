@@ -11,13 +11,13 @@ Build from the repository root.
 ## All-in-one image
 
 - `BOMAGENT_ROLE` selects what a container runs: `all` (default), `web` (API, web app, maintenance loop: outbox, reaper,
-  audit anchors) or `worker` (consumers only). See `services/all-in-one/README.md`.
+  audit anchors) `worker` (consumers only) or `parser` (the parser service: no database, queue or web app; jobs arrive through `BOMAGENT_PARSER_SPOOL_DIR`, ADR-0026). See `services/all-in-one/README.md`.
 - `BOMAGENT_ENVIRONMENT=prod` is baked in as the default (secure by default, ADR-0022); set `local`, `test` or `dev`
   explicitly for development.
 - Runs as the non-root user `10001:10001` (`app`); healthcheck on `/healthz`.
 - Data directories for single-host installs, created owned by uid 10001 so a fresh named volume stays writable:
-  `/var/lib/bomagent/objects` (`BOMAGENT_OBJECT_STORE_DIR`) and `/var/lib/bomagent/anchors`
-  (`BOMAGENT_AUDIT_ANCHOR_DIR`).
+  `/var/lib/bomagent/objects` (`BOMAGENT_OBJECT_STORE_DIR`), `/var/lib/bomagent/anchors`
+  (`BOMAGENT_AUDIT_ANCHOR_DIR`) and `/var/lib/bomagent/spool` (`BOMAGENT_PARSER_SPOOL_DIR`).
 
 The customer-facing bundle that uses this image is [`deploy/onprem/`](../onprem/README.md); runbooks:
 [`docs/platform/runbooks/onprem/`](../../docs/platform/runbooks/onprem/README.md).

@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "bomagent.fullname" . }}-worker
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "bomagent.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "bomagent.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "bomagent.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if and .Values.persistence.objects.coLocateWorker (eq .Values.persistence.objects.accessMode "ReadWriteOnce") }}
+      affinity:
+        podAffinity: # the object store volume is ReadWriteOnce: share the web pod's node
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  {{- include "bomagent.selectorLabels" . | nindent 18 }}
+                  app.kubernetes.io/component: web
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "bomagent.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: health
+              containerPort: 8000
+          env:
+            {{- include "bomagent.appEnv" . | nindent 12 }}
+            - name: BOMAGENT_ROLE
+              value: worker
+          volumeMounts:
+            {{- include "bomagent.commonMounts" . | nindent 12 }}
+            - { name: objects, mountPath: /var/lib/bomagent/objects }
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+          startupProbe:
+            httpGet: { path: /healthz, port: health }
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 6
+          readinessProbe:
+            httpGet: { path: /healthz, port: health }
+            periodSeconds: 15
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+      volumes:
+        {{- include "bomagent.commonVolumes" . | nindent 8 }}
+        - name: objects
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-objects" (include "bomagent.fullname" .)) .Values.persistence.objects.existingClaim }}
+        {{- include "bomagent.secretVolume" (dict "root" . "keys" (list "appDatabaseUrl" "platformDatabaseUrl" "llmGatewayKey")) | nindent 8 }}
+      {{- with .Values.worker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

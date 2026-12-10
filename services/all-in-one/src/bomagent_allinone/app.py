@@ -58,6 +58,7 @@ from bomagent_common.problems import ProblemError, problem_response
 from bomagent_common.shutdown import shutdown_of
 from bomagent_common.storage import InMemoryObjectStore, ObjectStore, make_object_store
 from bomagent_ingest.handler import IngestWorker
+from bomagent_ingest.parser_spool import ParserMode, client_from_settings, ensure_parser_configured
 from bomagent_ingest.scanner import ensure_real_scanner, ensure_scanner_configured
 from bomagent_kb import KnowledgeBase
 from bomagent_kb_indexer.handler import KbIndexer
@@ -174,6 +175,10 @@ class Settings(ApiSettings):
     #: refuse to start the workers without a real scanner (on-prem bundle sets it)
     malware_scan_required: bool = False
     malware_scan_clamd_addr: str | None = None  # BOMAGENT_MALWARE_SCAN_CLAMD_ADDR
+    #: ``inprocess`` (default) parses in a sandboxed child of the worker; ``spool`` hands files to
+    #: the separate ``BOMAGENT_ROLE=parser`` process through a shared directory (ADR-0026)
+    parser_mode: ParserMode = "inprocess"
+    parser_spool_dir: str | None = None  # BOMAGENT_PARSER_SPOOL_DIR
     start_workers: bool = True
     queue_wait_seconds: int = 5
     db_pool_size: int = 5  # app role; the platform role uses 2 (mind the pooler's limits)
@@ -271,6 +276,12 @@ class Settings(ApiSettings):
             problems.append("BOMAGENT_SESSION_IDLE_S must not exceed BOMAGENT_SESSION_ABSOLUTE_S")
         if problems:
             raise ValueError("; ".join(problems))  # names settings, never values
+        return self
+
+    @model_validator(mode="after")
+    def _parser_configured(self) -> Self:
+        if self.runs_workers:
+            ensure_parser_configured(self.parser_mode, self.parser_spool_dir)
         return self
 
     @model_validator(mode="after")
@@ -420,7 +431,13 @@ def create_app(
         )
         assert queue is not None  # postgres backend (validated in Settings)
         queues[name] = queue
-    ingest = IngestWorker(engine, store)
+    ingest = IngestWorker(
+        engine,
+        store,
+        parser=client_from_settings(settings.parser_mode, settings.parser_spool_dir)
+        if settings.runs_workers
+        else None,
+    )
     if settings.malware_scan_required and settings.runs_workers:
         ensure_real_scanner(ingest.scanner)  # the built scanner, not only the setting
     effective_chat = chat or default_chat
@@ -434,6 +451,7 @@ def create_app(
             retriever_factory=retriever_factory,
             allow_unregistered=local,
             trace_max_bytes=settings.run_trace_max_bytes,
+            parser=ingest.parser.parse if ingest.parser is not None else None,
         ).handle,
         "kb": KbIndexer(
             kb=kb,

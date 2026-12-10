@@ -1,0 +1,143 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy -}}
+{{- $fullname := include "bomagent.fullname" . -}}
+# Default deny: every pod of the release (web, worker, migrate, clamav) gets no ingress and no
+# egress unless a policy below allows it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-default-deny
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "bomagent.selectorLabels" . | nindent 6 }}
+  policyTypes: ["Ingress", "Egress"]
+---
+# DNS of the cluster resolver for every pod of the release.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-allow-dns
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "bomagent.selectorLabels" . | nindent 6 }}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            {{- toYaml $np.dns.namespaceSelector | nindent 12 }}
+          podSelector:
+            {{- toYaml $np.dns.podSelector | nindent 12 }}
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# Who may reach the web Service (your ingress controller).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-web-ingress
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "bomagent.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: web
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        {{- toYaml $np.ingress.from | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: {{ .Values.web.port }} }
+---
+# Egress of the application pods: only the destinations the operator lists.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-app-egress
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "bomagent.selectorLabels" . | nindent 6 }}
+    matchExpressions:
+      - { key: app.kubernetes.io/component, operator: In, values: [web, worker, migrate] }
+  policyTypes: ["Egress"]
+  egress:
+    {{- range $np.egress.database }}
+    - to:
+        {{- include "bomagent.peer" (dict "item" .) | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: {{ .port | default 5432 }} }
+    {{- end }}
+    {{- range $np.egress.llm }}
+    - to:
+        {{- include "bomagent.peer" (dict "item" .) | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: {{ .port | default 443 }} }
+    {{- end }}
+    {{- range $np.egress.idp }}
+    - to:
+        {{- include "bomagent.peer" (dict "item" .) | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: {{ .port | default 443 }} }
+    {{- end }}
+    {{- range $np.egress.clamd }}
+    - to:
+        {{- include "bomagent.peer" (dict "item" .) | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: {{ .port | default 3310 }} }
+    {{- end }}
+    {{- if .Values.clamav.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "bomagent.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: clamav
+      ports:
+        - { protocol: TCP, port: {{ .Values.clamav.port }} }
+    {{- end }}
+{{- if .Values.clamav.enabled }}
+---
+# The scanner accepts connections only from web and worker.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-clamav
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "bomagent.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: clamav
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "bomagent.selectorLabels" . | nindent 14 }}
+            matchExpressions:
+              - { key: app.kubernetes.io/component, operator: In, values: [web, worker] }
+      ports:
+        - { protocol: TCP, port: {{ .Values.clamav.port }} }
+  {{- if $np.egress.clamavUpdates }}
+  egress:
+    {{- range $np.egress.clamavUpdates }}
+    - to:
+        {{- include "bomagent.peer" (dict "item" .) | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: {{ .port | default 443 }} }
+    {{- end }}
+  {{- else }}
+  egress: []
+  {{- end }}
+{{- end }}
+{{- end }}

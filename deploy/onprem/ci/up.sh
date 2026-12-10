@@ -8,7 +8,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 dc() { "$here/dc.sh" "$@"; }
 
 # service:seconds. clamav gets the longest budget (signature download + clamd start).
-services=(postgres:300 keycloak:600 clamav:1200 web:600 worker:600 proxy:300)
+services=(postgres:300 keycloak:600 clamav:1200 parser:300 web:600 worker:600 proxy:300)
 
 diagnose() {
   echo "::group::docker compose ps -a"; dc ps -a || true; echo "::endgroup::"

@@ -14,6 +14,8 @@ from typing import Any, get_args
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 
+from bomagent_common.logging import register_secret
+
 
 def _accepts_text(field: FieldInfo) -> bool:
     annotation = field.annotation
@@ -46,5 +48,7 @@ class SecretFileSettingsSource(PydanticBaseSettingsSource):
                 content = Path(path).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as exc:
                 raise ValueError(f"cannot read {var}_FILE ({path}): {type(exc).__name__}") from None
-            values[name] = content.removesuffix("\n")
+            value = content.removesuffix("\n")
+            register_secret(value)  # never printed by log lines or tracebacks
+            values[name] = value
         return values

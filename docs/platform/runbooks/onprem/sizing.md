@@ -27,6 +27,9 @@ the starting point of the bundle. Measure under your own load before you rely on
 2. Size disk for `pgdata`, `objects` (design files, tenant prefixed), `anchors` (about 200 bytes per tenant and day), backups.
 3. After install, watch `sudo docker stats` and queue counts in the support bundle (`database.json`) under real use; change
    `mem_limit` in `compose.yaml` if a container is killed (`sudo docker compose ps`, `docker inspect`).
+4. The parse jobs live on the `spool` volume, a RAM-backed tmpfs capped at 1 GiB (`size=` in `compose.yaml`; the
+   `parser` container itself has a 6 GB limit). A project is at most 256 MiB in and 64 MiB out; the worker refuses a
+   job when less than that is free, and parses of larger projects need a larger `size=` and more RAM on the host.
 
 ## Check that it worked
 No container restarts for out-of-memory; queue age in `database.json` stays small; runs finish within your target.

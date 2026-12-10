@@ -17,6 +17,7 @@ needs a running stack says "not yet verified". Treat them as a reviewed draft an
 | [tls-and-secrets.md](tls-and-secrets.md) | certificates, a private CA, rotating secrets |
 | [diagnostics.md](diagnostics.md) | health checks, logs, the support bundle |
 | [audit-export.md](audit-export.md) | forward the audit log to a SIEM as JSON lines or syslog |
+| [logging.md](logging.md) | where logs go, rotation, what is scrubbed, shipping to a collector |
 | [airgap.md](airgap.md) | operate without internet: models, images, advisories, malware signatures |
 | [sizing.md](sizing.md) | hardware, with the limits that exist in code (nothing measured) |
 

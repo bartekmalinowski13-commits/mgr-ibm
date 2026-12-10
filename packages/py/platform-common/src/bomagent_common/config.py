@@ -16,6 +16,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from bomagent_common.logging import register_env_secrets, register_settings_secrets
 from bomagent_common.secret_files import SecretFileSettingsSource
 
 Environment = Literal["local", "test", "dev", "staging", "prod"]
@@ -150,6 +151,12 @@ class ServiceSettings(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         # init kwargs > environment > ``BOMAGENT_X_FILE`` files > defaults
         return (init_settings, env_settings, SecretFileSettingsSource(settings_cls))
+
+    @model_validator(mode="after")
+    def _register_secrets_for_log_scrubbing(self) -> Self:
+        register_env_secrets()
+        register_settings_secrets(self.model_dump())
+        return self
 
     @model_validator(mode="after")
     def _refuse_known_default_secrets(self) -> Self:

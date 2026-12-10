@@ -44,6 +44,7 @@ from bomagent_common.db import tenant_transaction
 from bomagent_common.logging import get_logger
 from bomagent_common.messaging import Message
 from bomagent_common.storage import ObjectStore, key_belongs_to
+from bomagent_ingest.parser_spool import SpoolClient
 from bomagent_ingest.scanner import (
     FileScanner,
     MalwareDetectedError,
@@ -79,6 +80,8 @@ class IngestWorker:
     # ClamAV when BOMAGENT_MALWARE_SCAN_CLAMD_ADDR is set, else the EICAR-only scanner (SEC-09)
     scanner: FileScanner = field(default_factory=scanner_from_env)
     scan_budget_s: float = SCAN_BUDGET_S
+    #: the parser service (ADR-0026); ``None`` = parse in a sandboxed child of this process
+    parser: SpoolClient | None = None
 
     async def _scan_one(self, f: FileRef, gate: asyncio.Semaphore) -> ScanResult | ScannerError:
         async with gate:
@@ -194,7 +197,10 @@ class IngestWorker:
                 files.append(FileRef(row.name, await self.store.get(row.object_key)))
             await self._scan_all(files)  # before any parser touches the bytes (SEC-09)
             # CPU-bound and untrusted input: resource-limited subprocess, off the event loop
-            design = await asyncio.to_thread(parse_files_sandboxed, files)
+            if self.parser is None:
+                design = await asyncio.to_thread(parse_files_sandboxed, files)
+            else:  # the parser process has no network and no secrets (ADR-0026)
+                design = await asyncio.to_thread(self.parser.parse, message.tenant_id, files)
             metrics.record_parse("ok", None, duration_s=time.monotonic() - started)
             status, fmt = "parsed", design.source_format
             summary = {
