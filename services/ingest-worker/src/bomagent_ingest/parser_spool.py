@@ -516,8 +516,12 @@ _SENSITIVE = re.compile(
     r"(DATABASE|PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|(^|_)KEY($|_)|CREDENTIAL|PRIVATE|CLAMD"
     r"|GATEWAY|^PG[A-Z_]*$|^(AWS|AZURE|GOOGLE|GCP|ANTHROPIC|OPENAI|MISTRAL)_)"
 )
-#: settings that only look sensitive (a number of days, a limit)
-_HARMLESS = re.compile(r"^BOMAGENT_(PARSER_|PARSE_)|_(DAYS|MB|SECONDS|MAX)$|^BOMAGENT_ROLE$")
+#: settings that only look sensitive (a number of days, a limit), and what the official
+#: python base image sets (GPG_KEY is the public fingerprint used to verify the Python build)
+_HARMLESS = re.compile(
+    r"^BOMAGENT_(PARSER_|PARSE_)|_(DAYS|MB|SECONDS|MAX)$|^BOMAGENT_ROLE$"
+    r"|^(GPG_KEY|PYTHON_VERSION|PYTHON_SHA256|PYTHON_GET_PIP_SHA256)$"
+)
 
 
 def forbidden_env(env: Mapping[str, str]) -> list[str]:

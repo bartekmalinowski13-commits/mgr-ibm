@@ -616,3 +616,21 @@ def test_parser_refuses_mounted_secrets(tmp_path: Path, spool: Path, capsys) -> 
     assert "app_database_url" not in err
     assert "never printed" not in err
     assert "secret" in err.lower()
+
+
+def test_base_image_environment_is_not_forbidden() -> None:
+    """The python:3.12-slim-bookworm image sets these; the parser must still start."""
+    from bomagent_ingest.parser_spool import forbidden_env
+
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin",
+        "LANG": "C.UTF-8",
+        "GPG_KEY": "7169605F62C751356D054A26A821E680E5FA6305",
+        "PYTHON_VERSION": "3.12.8",
+        "PYTHON_SHA256": "c909157bb25ec114e5869124cc2a9c4a4d4c1e957ca4ff553f1edc692101154e",
+        "HOME": "/home/app",
+        "HOSTNAME": "parser",
+        "BOMAGENT_ROLE": "parser",
+    }
+    assert forbidden_env(env) == []
+    assert forbidden_env({**env, "SIGNING_KEY": "x"}) == ["SIGNING_KEY"]
