@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { bffSignOut } from "../lib/bff";
 import { nextLanguage } from "../lib/i18n";
 import { type NewRunPreset, type PageOptions, type SheetSlotName, ShellCtx } from "../lib/layout";
 import { authConfig, logoutTarget } from "../lib/oidc";
@@ -209,9 +210,14 @@ export function Shell() {
             className={cn(navItem, "py-1.5 text-[14px]")}
             title={session.email}
             onClick={() => {
-              const token = session.token;
+              const { token, csrfToken } = session;
               signOut();
               void authConfig().then((cfg) => {
+                if (cfg.mode === "bff") {
+                  void bffSignOut(cfg, csrfToken ?? "").then((url) => {
+                    if (url) window.location.assign(url);
+                  });
+                }
                 if (cfg.mode === "oidc") {
                   void logoutTarget(cfg, token).then((url) => {
                     if (url) window.location.assign(url);

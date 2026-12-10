@@ -25,6 +25,7 @@
     "callbackError": "Die Anmeldung konnte nicht abgeschlossen werden (der Link ist abgelaufen oder wurde bereits verwendet).",
     "retry": "Erneut anmelden",
     "continue": "Weiter",
+    "bffNote": "Sie melden sich beim Identitätsanbieter Ihrer Organisation an. Die Sitzung bleibt auf dem Server: Dieser Browser speichert kein Zugriffstoken.",
     "reset": {
       "title": "Neues Passwort festlegen",
       "lead": "Geben Sie ein neues Passwort für Ihr Konto ein.",

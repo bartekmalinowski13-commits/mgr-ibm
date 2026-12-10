@@ -9,6 +9,7 @@ export const api = createApiClient({
   baseUrl: typeof window === "undefined" ? "http://localhost" : window.location.origin,
   getToken: () => auth.token,
   getOrgId: () => auth.orgId,
+  getCsrfToken: () => auth.csrfToken,
 });
 
 /** Data of a successful call, ApiError (RFC 9457) otherwise; 204 resolves to undefined. */
@@ -35,7 +36,10 @@ async function failure(resp: Response): Promise<ApiError> {
 }
 
 function headers(): Record<string, string> {
-  const h: Record<string, string> = { Authorization: `Bearer ${auth.token}` };
+  // bff mode: the session cookie authenticates, the CSRF token proves the request is ours
+  const h: Record<string, string> = auth.csrfToken
+    ? { "X-CSRF-Token": auth.csrfToken }
+    : { Authorization: `Bearer ${auth.token}` };
   if (auth.orgId) h["X-Org-Id"] = auth.orgId;
   return h;
 }

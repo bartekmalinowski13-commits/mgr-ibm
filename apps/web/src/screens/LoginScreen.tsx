@@ -2,6 +2,7 @@ import { Button, Input } from "@bomagent/ui";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { bffLogin } from "../lib/bff";
 import {
   type AuthConfig,
   authConfig,
@@ -28,6 +29,29 @@ export function LoginScreen() {
   if (session) return <Navigate to="/start" />;
   if (!cfg) return null;
   if (cfg.mode === "supabase") return <SupabaseLogin cfg={cfg} />;
+  if (cfg.mode === "bff") {
+    const bff = cfg;
+    const failed = new URLSearchParams(window.location.search).has("error");
+    return (
+      <AuthLayout title={t("login.title")} lead={t("login.lead")}>
+        <div className="flex flex-col gap-4 rounded-control border border-line bg-sheet p-6">
+          {failed ? (
+            <p role="alert" className="text-sm text-error">
+              {t("login.callbackError")}
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            className="self-start"
+            onClick={() => window.location.assign(bffLogin(bff))}
+          >
+            {t("login.continue")}
+          </Button>
+          <p className="text-sm text-muted">{t("login.bffNote")}</p>
+        </div>
+      </AuthLayout>
+    );
+  }
   if (cfg.mode === "oidc") {
     const oidc = cfg;
     const continueLogin = async (e: FormEvent) => {

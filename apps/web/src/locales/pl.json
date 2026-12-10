@@ -25,6 +25,7 @@
     "callbackError": "Nie udało się dokończyć logowania (link wygasł albo został już użyty).",
     "retry": "Zaloguj się ponownie",
     "continue": "Dalej",
+    "bffNote": "Logujesz się u dostawcy tożsamości Twojej organizacji. Sesja zostaje na serwerze: ta przeglądarka nie przechowuje żadnego tokenu dostępu.",
     "reset": {
       "title": "Ustaw nowe hasło",
       "lead": "Wpisz nowe hasło do swojego konta.",

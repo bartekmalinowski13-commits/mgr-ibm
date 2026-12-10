@@ -25,13 +25,20 @@ export interface Session {
   /** Supabase and generic OIDC only: refresh token and access-token expiry (epoch ms). */
   refreshToken?: string;
   expiresAt?: number;
+  /** bff mode only: CSRF token of the server-side session (memory only; `token` is "") */
+  csrfToken?: string;
 }
 
 const SESSION_KEY = "bomagent.session";
 const orgKey = (sub: string) => `bomagent.org.${sub}`;
 
 /** Read by the API client on every request (module-level, outside React). */
-export const auth = { token: "", orgId: undefined as string | undefined };
+export const auth = {
+  token: "",
+  orgId: undefined as string | undefined,
+  /** bff mode: sent as `X-CSRF-Token`; the browser's cookie authenticates the request */
+  csrfToken: undefined as string | undefined,
+};
 
 function read<T>(storage: Storage, key: string): T | null {
   try {
@@ -61,26 +68,39 @@ interface SessionState {
 
 const Ctx = createContext<SessionState | null>(null);
 
-export function SessionProvider({ children }: { children: ReactNode }) {
+export function SessionProvider({
+  children,
+  bff = false,
+  initialSession,
+}: {
+  children: ReactNode;
+  /** server-side session (cookie): nothing about the session is written to Web Storage */
+  bff?: boolean;
+  initialSession?: Session | null;
+}) {
   const [session, setSession] = useState<Session | null>(() =>
-    read<Session>(sessionStorage, SESSION_KEY),
+    bff ? (initialSession ?? null) : read<Session>(sessionStorage, SESSION_KEY),
   );
   const [orgId, setOrgId] = useState<string | undefined>(() =>
     session ? (read<string>(localStorage, orgKey(session.sub)) ?? undefined) : undefined,
   );
   auth.token = session?.token ?? "";
+  auth.csrfToken = session?.csrfToken;
   auth.orgId = orgId;
 
-  const signIn = useCallback((next: Session) => {
-    write(sessionStorage, SESSION_KEY, next);
-    setSession(next);
-    setOrgId(read<string>(localStorage, orgKey(next.sub)) ?? undefined);
-  }, []);
+  const signIn = useCallback(
+    (next: Session) => {
+      if (!bff) write(sessionStorage, SESSION_KEY, next);
+      setSession(next);
+      setOrgId(read<string>(localStorage, orgKey(next.sub)) ?? undefined);
+    },
+    [bff],
+  );
   const signOut = useCallback(() => {
-    write(sessionStorage, SESSION_KEY, null);
+    if (!bff) write(sessionStorage, SESSION_KEY, null);
     setSession(null);
     setOrgId(undefined);
-  }, []);
+  }, [bff]);
   // Supabase / OIDC mode: swap the access token for a fresh one shortly before it expires; when the
   // refresh fails (revoked or expired refresh token) the user is signed out.
   const { refreshToken, expiresAt } = session ?? {};
