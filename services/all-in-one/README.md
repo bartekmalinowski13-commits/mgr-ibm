@@ -62,3 +62,30 @@ uv run pytest services/all-in-one     # in-process: upload a KiCad project, run 
 ```
 
 The package registers its install checks (`settings`, `auth-config`, `egress-policy`) for `bomagent-ops check` through the entry-point group `bomagent.ops_checks` (`bomagent_allinone.ops_checks`).
+
+## Backend-for-frontend session (`BOMAGENT_AUTH_SESSION=bff`, ADR-0027, proposed)
+
+Off by default (`spa` = the SPA runs the OIDC flow and keeps the ID token in `sessionStorage`). With
+`bff` the server runs the authorization-code flow (PKCE, `state`, `nonce`) and the browser holds only
+the cookie `__Host-bomagent_session` (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`);
+no access, ID or refresh token reaches JavaScript or Web Storage. Needs `BOMAGENT_AUTH_MODE=oidc`,
+`BOMAGENT_OIDC_ISSUER`, `BOMAGENT_OIDC_CLIENT_ID`, `BOMAGENT_OIDC_REDIRECT_URI` (outside local/test)
+and `BOMAGENT_SESSION_KEY` (>= 32 random characters; `BOMAGENT_SESSION_KEY_FILE` works). Optional:
+`BOMAGENT_OIDC_CLIENT_SECRET` (confidential client), `BOMAGENT_SESSION_IDLE_S` (1800),
+`BOMAGENT_SESSION_ABSOLUTE_S` (28800). `BOMAGENT_OIDC_USERINFO_URL` and Supabase are not supported in this mode.
+
+| Route | What |
+|---|---|
+| `GET /auth/login[?return_to=/path]` | 303 to the provider; PKCE verifier, state and nonce travel in a sealed, 10-minute cookie |
+| `GET /auth/callback` | checks state and nonce, exchanges the code, creates the session (new id every login; the browser's old session is revoked), audits `auth.login` in each organisation of the user; failures redirect to `/login?error=signin_failed` |
+| `GET /auth/session` | `{sub,email,name,csrfToken}` or 401 |
+| `POST /auth/logout` | revokes the session, clears the cookie, audits `auth.logout`; returns `{endSessionUrl}` |
+
+The refresh token is stored AES-GCM encrypted in `app.auth_sessions` (migration 0018) and used on the
+server when the ID token expires; a failed refresh ends the session. `/v1` requests without an
+`Authorization` header are authenticated by the cookie; POST/PUT/PATCH/DELETE also need `X-CSRF-Token`
+(HMAC of the session id) and a matching `Origin` (403 `csrf-failed` otherwise). A bearer token (API
+keys, CLI) always wins and is exempt. `/config.json` returns `{"auth":{"mode":"bff",...}}`. In this
+mode `index.html` is served per response with a CSP nonce (`style-src 'self' 'nonce-...'`, no
+`'unsafe-inline'`); the default mode keeps `'unsafe-inline'` for styles because the Radix dialog and
+menu inject a `<style>` at run time.

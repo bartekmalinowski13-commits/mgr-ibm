@@ -119,6 +119,11 @@ API keys expire after at most 365 days (`BOMAGENT_API_KEY_MAX_DAYS`).
 The web UI runs without the research A/B choice (`BOMAGENT_RESEARCH_MODE=false`): new runs use the
 hybrid variant and no variant is named or badged on the run, BOM and start screens.
 
+Optional hardened sign-in: `BOMAGENT_AUTH_SESSION=bff` plus `BOMAGENT_SESSION_KEY_FILE` (>= 32 random
+characters) makes the server hold the tokens and gives the browser only an HttpOnly session cookie
+(ADR-0027, proposed; off by default; register the redirect URI `.../auth/callback` at the provider; a
+confidential client may set `BOMAGENT_OIDC_CLIENT_SECRET_FILE`). See `services/all-in-one/README.md`.
+
 `postgres`, `clamav`, `ollama`,
 `vllm` and `keycloak` run the vendors' images with `no-new-privileges`, memory limits and log rotation
 but without `read_only`/`cap_drop`/non-root user (their entrypoints need root to start); only the
