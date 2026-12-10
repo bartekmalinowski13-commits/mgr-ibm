@@ -52,4 +52,4 @@ jobs:
         with:
           directory: ${{ runner.temp }}/rendered.yaml
           config: ${{ env.CHART }}/ci/kube-linter.yaml
-          version: 0.8.3
+          version: v0.8.3

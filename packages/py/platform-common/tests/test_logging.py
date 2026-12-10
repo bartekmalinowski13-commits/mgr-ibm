@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 
 import pytest
@@ -295,7 +296,7 @@ def test_plain_env_secrets_and_url_passwords_are_registered():
     assert "plain-env-api-key-1" not in out
     assert "pw-in-url-77" not in out
     assert "oidc-mode-long" in out
-    assert "bom.example.com" in out
+    assert re.search(r"(?<![\w.-])bom\.example\.com(?![\w.-])", out)
     assert "not-bomagent-pw1" in out
 
 

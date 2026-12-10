@@ -58,6 +58,13 @@ for _ in $(seq 1 30); do
 done
 test -n "${TA:-}" || fail "no token for alice-a"
 TB="$(token bob-b "$CI_USER_B_PASSWORD")"
+# diagnostics: claim names and the e-mail claims of the CI user (never the token itself)
+TA="$TA" python3 -c '
+import base64, json, os
+seg = os.environ["TA"].split(".")[1]
+c = json.loads(base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4)))
+keep = ("iss", "aud", "azp", "scope", "email", "email_verified")
+print("token claims:", sorted(c), {k: c.get(k) for k in keep})'
 test -n "$TB" || fail "no token for bob-b"
 
 call() { # call <method> <token> <org id or ""> <path> [curl args]; sets STATUS and BODY
