@@ -107,6 +107,9 @@ class ServiceSettings(BaseSettings):
     # the Supabase pilot deployment without SQS; consumers need the platform role).
     queue_backend: QueueBackend = "sqs"
     queue_poll_interval_s: float = 1.0  # postgres backend: re-query interval while waiting
+    # postgres backend: LISTEN/NOTIFY wakes waiting consumers early (polling stays as the
+    # fallback). Off by default: transaction poolers (Supabase) break LISTEN.
+    queue_notify: bool = False
 
     # OpenTelemetry: OTLP/HTTP endpoint of the collector, e.g. http://otel-lgtm:4318
     otel_exporter_otlp_endpoint: str | None = Field(default=None)

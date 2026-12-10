@@ -278,3 +278,142 @@ async def test_retry_later_cycles_do_not_count_towards_dead_lettering(
     row = await _row(platform_engine, queue)
     assert row["dead_at"] is None
     assert row["receive_count"] <= 1
+
+
+# ---- LISTEN/NOTIFY wake-up (T-38) -------------------------------------------------------
+
+
+def _notify_queue(app_engine, platform_engine, **kw) -> PostgresQueue:
+    return PostgresQueue(
+        f"t-{uuid.uuid4().hex[:12]}",
+        producer_engine=app_engine,
+        consumer_engine=platform_engine,
+        poll_interval_s=5.0,
+        **kw,
+    )
+
+
+async def test_notify_wakes_receiver_before_poll_interval(app_engine, platform_engine, make_tenant):
+    import time
+
+    tenant = await make_tenant()
+    queue = _notify_queue(app_engine, platform_engine, notify=True)
+    try:
+        receiver = asyncio.create_task(queue.receive(wait_seconds=10))
+        await asyncio.sleep(0.5)  # the receiver is parked on LISTEN, poll interval is 5 s
+        assert not receiver.done()
+        started = time.monotonic()
+        await queue.send(Message.create("file.uploaded", tenant, {"file_id": "f1"}))
+        items = await asyncio.wait_for(receiver, 3)
+        assert len(items) == 1
+        assert time.monotonic() - started < 0.5
+    finally:
+        await queue.aclose()
+
+
+async def test_notify_payload_is_the_queue_name_only(app_engine, platform_engine, make_tenant):
+    import psycopg
+
+    tenant = await make_tenant()
+    queue = _notify_queue(app_engine, platform_engine, notify=True)
+    url = platform_engine.url.render_as_string(hide_password=False).replace(
+        "postgresql+psycopg", "postgresql"
+    )
+    async with await psycopg.AsyncConnection.connect(url, autocommit=True) as listener:
+        await listener.execute("LISTEN bomagent_queue")
+        await queue.send(Message.create("file.uploaded", tenant, {"secret": "customer-data"}))
+        async for note in listener.notifies(timeout=3, stop_after=1):
+            assert note.payload == queue.name
+
+
+async def test_notify_off_is_unchanged(app_engine, platform_engine, make_tenant):
+    import time
+
+    tenant = await make_tenant()
+    queue = _notify_queue(app_engine, platform_engine)  # default: off
+    receiver = asyncio.create_task(queue.receive(wait_seconds=1))
+    await asyncio.sleep(0.2)
+    await queue.send(Message.create("file.uploaded", tenant))
+    started = time.monotonic()
+    items = await receiver
+    # no listener, no early wake-up: found by the re-query at the wait deadline (~0.8 s later)
+    assert time.monotonic() - started > 0.5
+    assert len(items) == 1
+    assert queue._listener is None
+
+
+async def test_listen_connection_lost_falls_back_to_polling(
+    app_engine, platform_engine, make_tenant
+):
+    tenant = await make_tenant()
+    queue = PostgresQueue(
+        f"t-{uuid.uuid4().hex[:12]}",
+        producer_engine=app_engine,
+        consumer_engine=platform_engine,
+        poll_interval_s=0.2,
+        notify=True,
+    )
+    try:
+        assert await queue.receive(wait_seconds=1) == []  # starts the LISTEN connection
+        await asyncio.sleep(0.2)
+        assert queue._listener_for_tests() is not None
+        await queue._listener_for_tests().kill_connection()  # type: ignore[union-attr]
+        receiver = asyncio.create_task(queue.receive(wait_seconds=5))
+        await asyncio.sleep(0.1)
+        await queue.send(Message.create("file.uploaded", tenant))
+        items = await asyncio.wait_for(receiver, 3)  # found by polling although LISTEN is down
+        assert len(items) == 1
+    finally:
+        await queue.aclose()
+
+
+async def test_notify_for_another_queue_does_not_wake_this_one(
+    app_engine, platform_engine, make_tenant
+):
+    tenant = await make_tenant()
+    mine = _notify_queue(app_engine, platform_engine, notify=True)
+    other = _notify_queue(app_engine, platform_engine, notify=True)
+    try:
+        receiver = asyncio.create_task(mine.receive(wait_seconds=1))
+        await asyncio.sleep(0.3)
+        await other.send(Message.create("file.uploaded", tenant))
+        assert await receiver == []
+    finally:
+        await mine.aclose()
+        await other.aclose()
+
+
+async def test_make_queue_passes_the_notify_setting():
+    from bomagent_common.config import ServiceSettings
+    from bomagent_common.messaging import make_queue
+
+    s = ServiceSettings(queue_backend="postgres", queue_notify=True)
+    q = make_queue(s, "q1", sqs_url=None)
+    assert isinstance(q, PostgresQueue)
+    assert q._notify is True
+    s2 = ServiceSettings(queue_backend="postgres")
+    q2 = make_queue(s2, "q1", sqs_url=None)
+    assert isinstance(q2, PostgresQueue)
+    assert q2._notify is False
+
+
+async def test_listener_reconnects_and_wakes_again(app_engine, platform_engine, make_tenant):
+    import time
+
+    tenant = await make_tenant()
+    queue = _notify_queue(app_engine, platform_engine, notify=True)
+    try:
+        assert await queue.receive(wait_seconds=1) == []
+        await asyncio.sleep(0.2)
+        listener = queue._listener_for_tests()
+        assert listener is not None
+        await listener.kill_connection()
+        await asyncio.sleep(1.5)  # back-off 0.5 s, then LISTEN again
+        receiver = asyncio.create_task(queue.receive(wait_seconds=10))
+        await asyncio.sleep(0.3)
+        started = time.monotonic()
+        await queue.send(Message.create("file.uploaded", tenant))
+        assert len(await asyncio.wait_for(receiver, 3)) == 1
+        assert time.monotonic() - started < 0.5
+    finally:
+        await queue.aclose()
