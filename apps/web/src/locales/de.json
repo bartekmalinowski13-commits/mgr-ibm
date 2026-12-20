@@ -566,6 +566,7 @@
     "internal": "Auf unserer Seite ist etwas schiefgegangen. Versuchen Sie es gleich noch einmal; falls das Problem bestehen bleibt, wenden Sie sich an den Support.",
     "invalid-cursor": "Die Listenposition ist abgelaufen. Laden Sie die Liste neu.",
     "invalid-reference": "Die Referenz-BOM muss eine CSV-Datei mit einer Spalte für den Bestückungsbezeichner (z. B. Reference) und mindestens einer Zeile sein.",
+    "idp-unavailable": "Der Anmeldedienst ist vorübergehend nicht erreichbar. Versuchen Sie es gleich noch einmal.",
     "invalid-token": "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an.",
     "invitation-pending": "Für diese Person existiert bereits eine ausstehende Einladung.",
     "last-owner": "Eine Organisation muss mindestens einen Eigentümer behalten.",
