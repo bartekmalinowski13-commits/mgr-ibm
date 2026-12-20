@@ -31,10 +31,12 @@ if (nonce) (globalThis as { __webpack_nonce__?: string }).__webpack_nonce__ = no
 
 const root = createRoot(element);
 async function start() {
-  const cfg = await authConfig();
-  // bff: ask the server who is signed in before the first render (no flash of the login page)
-  const bff = cfg.mode === "bff";
-  const initialSession = cfg.mode === "bff" ? await fetchBffSession(cfg) : undefined;
+  // Only the server's bff index carries the style nonce: that is the one mode that must know
+  // who is signed in before the first render (no flash of the login page). Every other mode
+  // renders at once, as before; the router reads /config.json lazily.
+  const cfg = nonce ? await authConfig() : undefined;
+  const bff = cfg?.mode === "bff";
+  const initialSession = cfg?.mode === "bff" ? await fetchBffSession(cfg) : undefined;
   root.render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>

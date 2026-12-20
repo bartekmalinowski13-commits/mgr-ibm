@@ -19,6 +19,7 @@ export async function call<T>(
   const result = await promise;
   if (result.response.ok) return result.data as T;
   const { status, statusText } = result.response;
+  if (status === 401 && auth.csrfToken) auth.onUnauthorized?.();
   throw new ApiError(status, toProblem(status, statusText, result.error));
 }
 
@@ -28,6 +29,7 @@ export async function call<T>(
  * `SyntaxError` from `resp.json()`.
  */
 async function failure(resp: Response): Promise<ApiError> {
+  if (resp.status === 401 && auth.csrfToken) auth.onUnauthorized?.();
   let body: unknown;
   if (/^application\/(problem\+)?json/i.test(resp.headers.get("content-type") ?? "")) {
     body = await resp.json().catch(() => undefined);

@@ -38,6 +38,8 @@ export const auth = {
   orgId: undefined as string | undefined,
   /** bff mode: sent as `X-CSRF-Token`; the browser's cookie authenticates the request */
   csrfToken: undefined as string | undefined,
+  /** bff mode: called by the API client on a 401 (session expired or revoked on the server) */
+  onUnauthorized: undefined as (() => void) | undefined,
 };
 
 function read<T>(storage: Storage, key: string): T | null {
@@ -128,6 +130,23 @@ export function SessionProvider({
       clearTimeout(timer);
     };
   }, [refreshToken, expiresAt, signOut]);
+  // bff mode: a 401 from the API means the server ended the session (idle/absolute expiry,
+  // revocation, failed refresh). Clear the client state once; the router then shows the
+  // signed-out view. Parallel failing requests all land here but only the first one acts.
+  const csrfToken = session?.csrfToken;
+  useEffect(() => {
+    if (!bff || !csrfToken) return; // re-armed by every new sign-in (new csrfToken)
+    let handled = false;
+    auth.onUnauthorized = () => {
+      if (handled) return;
+      handled = true;
+      auth.csrfToken = undefined;
+      signOut();
+    };
+    return () => {
+      auth.onUnauthorized = undefined;
+    };
+  }, [bff, signOut, csrfToken]);
   const selectOrg = useCallback(
     (next: string | undefined) => {
       if (session) write(localStorage, orgKey(session.sub), next ?? null);
