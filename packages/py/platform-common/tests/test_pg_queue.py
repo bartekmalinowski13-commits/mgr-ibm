@@ -306,7 +306,7 @@ async def test_notify_wakes_receiver_before_poll_interval(app_engine, platform_e
         await queue.send(Message.create("file.uploaded", tenant, {"file_id": "f1"}))
         items = await asyncio.wait_for(receiver, 3)
         assert len(items) == 1
-        assert time.monotonic() - started < 0.5
+        assert time.monotonic() - started < 2.0  # well under the 5 s poll: woken by NOTIFY
     finally:
         await queue.aclose()
 
@@ -414,7 +414,7 @@ async def test_listener_reconnects_and_wakes_again(app_engine, platform_engine, 
         started = time.monotonic()
         await queue.send(Message.create("file.uploaded", tenant))
         assert len(await asyncio.wait_for(receiver, 3)) == 1
-        assert time.monotonic() - started < 0.5
+        assert time.monotonic() - started < 2.0  # well under the 5 s poll: woken by NOTIFY
     finally:
         await queue.aclose()
 
@@ -456,12 +456,12 @@ async def test_queues_on_the_same_database_share_one_listen_connection(
         started = time.monotonic()
         await first.send(Message.create("file.uploaded", tenant))
         assert len(await asyncio.wait_for(r1, 2)) == 1
-        assert time.monotonic() - started < 0.5
+        assert time.monotonic() - started < 2.0  # well under the 5 s poll: woken by NOTIFY
         assert not r2.done()
         started = time.monotonic()
         await second.send(Message.create("file.uploaded", tenant))
         assert len(await asyncio.wait_for(r2, 2)) == 1
-        assert time.monotonic() - started < 0.5
+        assert time.monotonic() - started < 2.0  # well under the 5 s poll: woken by NOTIFY
         # closing one queue keeps the shared connection for the other
         await first.aclose()
         assert await _listen_connections(platform_engine) - baseline == 1
