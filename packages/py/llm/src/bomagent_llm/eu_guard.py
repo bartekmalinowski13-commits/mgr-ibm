@@ -9,9 +9,10 @@ silently sending customer data outside the EU.
 
 from __future__ import annotations
 
+import ipaddress
 import re
-from collections.abc import Iterable, Mapping
-from typing import Any
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from bomagent_llm.catalog import ALLOWED_RESIDENCY, Catalog, ModelSpec
@@ -49,6 +50,28 @@ MISTRAL_EU_BASE = f"https://{_MISTRAL_HOST}/v1"
 _ENV_API_BASE = {"azure_openai": "os.environ/AZURE_API_BASE"}
 #: names that must never appear anywhere in a rendered config (no EU processing guarantee)
 _FORBIDDEN_MARKERS = ("dashscope", "aliyun", "alibaba", "api.openai.com", "api.anthropic.com")
+
+
+#: egress policy of a deployment: ``eu`` (today's behaviour, cloud EU hosts) or ``local-only``
+#: (air-gapped: only models and endpoints inside the customer's own network, ADR-0024)
+EgressPolicy = Literal["eu", "local-only"]
+_PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "169.254.0.0/16",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+#: a single-label host is private only if it is a real DNS label that starts with a letter;
+#: dotless numbers (``134744072``, ``0x08080808``) are IPv4 forms the OS resolver accepts
+_DNS_LABEL = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+_PRIVATE_SUFFIXES = (".internal", ".local", ".lan", ".home.arpa")
 
 
 class EuResidencyError(ValueError):
@@ -156,3 +179,77 @@ def assert_eu_only(problems: Iterable[str]) -> None:
     found = list(problems)
     if found:
         raise EuResidencyError("; ".join(found))
+
+
+def _host_of(url: str) -> str:
+    """Lower-cased host without trailing dot ('' when there is none); never resolves DNS."""
+    text = url.strip()
+    if "\\" in text or any(c.isspace() or not c.isprintable() for c in text):
+        return ""  # parser differentials (``evil.com\\@10.0.0.1``): refuse rather than guess
+    if "//" not in text:
+        text = "//" + text  # ``vllm:8000`` would otherwise parse as scheme ``vllm``
+    try:
+        host = urlparse(text).hostname or ""
+    except ValueError:
+        return ""
+    return host.rstrip(".").lower()
+
+
+def _is_private_ip(host: str) -> bool | None:
+    """True/False for an IP literal, None when ``host`` is a name."""
+    try:
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return any(ip in net for net in _PRIVATE_NETWORKS if net.version == ip.version)
+
+
+def is_private_endpoint(url: str, allowed_hosts: Sequence[str] = ()) -> bool:
+    """Whether ``url`` points inside the customer's own network (no DNS lookups).
+
+    Private means: an IP literal that is loopback, RFC 1918 / RFC 4193 or link-local; a
+    single-label host name (``vllm``, ``litellm``); a name ending in ``.internal``,
+    ``.local``, ``.lan`` or ``.home.arpa``; or a host matching ``allowed_hosts`` (an entry
+    starting with ``.`` is a suffix, any other entry an exact host name).
+    """
+    host = _host_of(url)
+    if not host:
+        return False
+    if (ip_private := _is_private_ip(host)) is not None:
+        return ip_private
+    if "." not in host or host.endswith(_PRIVATE_SUFFIXES):
+        return "." in host or _DNS_LABEL.match(host) is not None
+    for raw in allowed_hosts:
+        entry = raw.strip().rstrip(".").lower()
+        if raw.strip().startswith("."):
+            if len(entry) > 1 and host.endswith(entry):
+                return True
+        elif entry and host == entry:
+            return True
+    return False
+
+
+def check_local_only(
+    models: Iterable[ModelSpec],
+    endpoints: Mapping[str, str | None],
+    allowed_hosts: Sequence[str] = (),
+) -> list[str]:
+    """Problems of a ``local-only`` deployment: enabled non-local models, public endpoints.
+
+    ``endpoints`` maps a setting name to its URL; empty values are ignored. Messages name
+    the setting and the host only - never credentials, paths or query strings.
+    """
+    problems = [
+        f"model {m.id}: residency {m.residency} is not allowed under the local-only egress policy"
+        for m in models
+        if m.enabled and m.residency != "local"
+    ]
+    for name, url in endpoints.items():
+        if url is None or not url.strip():
+            continue
+        if not is_private_endpoint(url, allowed_hosts):
+            host = _host_of(url) or "<no host>"
+            problems.append(f"{name}: endpoint {host} is not a private address (local-only policy)")
+    return problems

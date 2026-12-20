@@ -387,3 +387,35 @@ async def test_replay_only_fake_raises_on_a_cassette_miss(tmp_path):
     with pytest.raises(CassetteMissError, match="mpn_select"):
         await replay.complete(_mistral_request("never recorded"))
     assert not issubclass(CassetteMissError, LlmError)  # a broken replay is not a model failure
+
+
+async def test_gateway_call_duration_is_recorded_per_model_without_changing_the_result():
+    from bomagent_common.config import ServiceSettings
+    from bomagent_common.telemetry import configure_telemetry, prometheus_reader
+
+    configure_telemetry(ServiceSettings(service_name="test", environment="test"))
+    ok = httpx.Response(
+        200,
+        json={
+            "model": "fake-closed",
+            "choices": [{"message": {"content": '{"mpn": "X1"}'}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        },
+    )
+    chat = GatewayChat(
+        "http://gw",
+        "k",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: ok), base_url="http://gw"),
+    )
+    reader = prometheus_reader()
+
+    def count() -> float:
+        for line in reader.render().splitlines():
+            if line.startswith('bomagent_llm_call_duration_s_count{model="fake-closed"}'):
+                return float(line.rsplit(" ", 1)[1])
+        return 0.0
+
+    before = count()
+    result = await chat.complete(_request())
+    assert result.data == {"mpn": "X1"}
+    assert count() == before + 1

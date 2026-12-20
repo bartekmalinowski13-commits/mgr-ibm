@@ -160,6 +160,13 @@ def killed_error(returncode: int, stderr: bytes) -> ParseError:
     )
 
 
+def netns_required(env: Mapping[str, str] | None = None) -> bool:
+    """``BOMAGENT_REQUIRE_NETNS=1``: the network-isolation test must fail instead of skipping
+    when the host refuses ``unshare`` (CI sets it; no effect on the running application)."""
+    env = os.environ if env is None else env
+    return env.get("BOMAGENT_REQUIRE_NETNS", "").lower() in {"1", "true"}
+
+
 def sandbox_disabled() -> bool:
     """``BOMAGENT_PARSE_SANDBOX=inprocess``: run in the calling process (unit tests only)."""
     return os.environ.get("BOMAGENT_PARSE_SANDBOX", "").lower() == "inprocess"

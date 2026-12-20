@@ -15,7 +15,7 @@ import {
 import { formatNumber } from "../lib/format";
 import { SheetSlot, usePageTitle } from "../lib/layout";
 import type { BomItem } from "../lib/provenance";
-import { useProjects } from "../lib/queries";
+import { useProjects, useResearchMode } from "../lib/queries";
 import { revisionName } from "../lib/revisions";
 import { useSession } from "../lib/session";
 import { useToast } from "../lib/toast";
@@ -41,6 +41,7 @@ export function BomScreen() {
     queryFn: () => call(api.GET("/v1/runs/{run_id}/bom", { params: { path: { run_id: runId } } })),
   });
   const projects = useProjects();
+  const researchMode = useResearchMode();
   const project = projects.data?.items.find((p) => p.id === run.data?.project_id);
   const [selected, setSelected] = useState<number>();
   const [evaluation, setEvaluation] = useState<Schemas["Evaluation"]>();
@@ -97,10 +98,12 @@ export function BomScreen() {
     <>
       {crumbs}
       <SheetSlot name="chips">
-        <VariantChip
-          variant={variant}
-          label={t(`variants.${variant}`, { defaultValue: variant })}
-        />
+        {researchMode ? (
+          <VariantChip
+            variant={variant}
+            label={t(`variants.${variant}`, { defaultValue: variant })}
+          />
+        ) : null}
       </SheetSlot>
       <SheetSlot name="actions">
         <a href="#reference" className={buttonClass("secondary")}>
@@ -121,10 +124,14 @@ export function BomScreen() {
               label: t("titleBlock.project"),
               value: `${project?.name ?? bom.data.bom.design_name} · ${revisionName(run.data?.revision_label, t)}`,
             },
-            {
-              label: t("titleBlock.variant"),
-              value: t(`variants.${variant}`, { defaultValue: variant }),
-            },
+            ...(researchMode
+              ? [
+                  {
+                    label: t("titleBlock.variant"),
+                    value: t(`variants.${variant}`, { defaultValue: variant }),
+                  },
+                ]
+              : []),
             {
               label: t("titleBlock.lines"),
               value: t("bomScreen.linesValue", {

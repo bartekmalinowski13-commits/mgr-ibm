@@ -768,6 +768,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{run_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Evidence of a run for design-history files (provenance of every BOM value) */
+        get: operations["run_evidence_v1_runs__run_id__evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{run_id}/rerun": {
         parameters: {
             query?: never;
@@ -1319,6 +1336,81 @@ export interface components {
             };
             /** Version */
             version: number;
+        };
+        /** EvidenceBomVersion */
+        EvidenceBomVersion: {
+            /** Content Sha256 */
+            content_sha256: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: number;
+        };
+        /** EvidenceLine */
+        EvidenceLine: {
+            /** Line */
+            line: number;
+            /** Provenance */
+            provenance: {
+                [key: string]: components["schemas"]["Provenance"];
+            };
+            /** Refdes */
+            refdes: string[];
+        };
+        /** EvidencePrompt */
+        EvidencePrompt: {
+            /** Prompt Id */
+            prompt_id: string | null;
+            /** Prompt Version */
+            prompt_version: string | null;
+        };
+        /** EvidenceRevision */
+        EvidenceRevision: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Label */
+            label: string | null;
+        };
+        /**
+         * EvidenceRun
+         * @description The run as stored. ``model_ids`` and ``prompt_versions`` are read from the provenance
+         *     of the BOM lines (the run record keeps one ``model_id`` only).
+         */
+        EvidenceRun: {
+            design_revision: components["schemas"]["EvidenceRevision"] | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Input Files */
+            input_files: components["schemas"]["RunInputFile"][];
+            /** Kb Snapshot Id */
+            kb_snapshot_id: string | null;
+            /** Model Id */
+            model_id: string;
+            /** Model Ids */
+            model_ids: string[];
+            /** Prompt Versions */
+            prompt_versions: components["schemas"]["EvidencePrompt"][];
+            /** Rule Pack */
+            rule_pack: string | null;
+            /** Rule Pack Version */
+            rule_pack_version: string | null;
+            /** Runtime */
+            runtime: string;
+            /** Started At */
+            started_at: string | null;
+            /** Variant */
+            variant: string;
         };
         /**
          * ExportDownload
@@ -1993,6 +2085,21 @@ export interface components {
              * @enum {string}
              */
             variant: "A" | "B";
+        };
+        /**
+         * RunEvidence
+         * @description Design-history evidence of one run: how each BOM value was produced (no file bytes).
+         */
+        RunEvidence: {
+            bom_version: components["schemas"]["EvidenceBomVersion"];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Lines */
+            lines: components["schemas"]["EvidenceLine"][];
+            run: components["schemas"]["EvidenceRun"];
         };
         /**
          * RunInputFile
@@ -6290,7 +6397,10 @@ export interface operations {
     };
     export_bom_v1_runs__run_id__bom_csv_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional comma-separated export column ids, in the order wanted. Valid ids: line, qty, refdes, value, footprint, package, manufacturer, mpn, description, dnp, decided_by, design_revision, kb_snapshot, demo. Unknown ids answer 422 and list the valid ones. Without it the default table is written. */
+                columns?: string | null;
+            };
             header?: {
                 authorization?: string | null;
                 "x-org-id"?: string | null;
@@ -6395,7 +6505,10 @@ export interface operations {
     };
     export_bom_xlsx_v1_runs__run_id__bom_xlsx_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional comma-separated export column ids, in the order wanted. Valid ids: line, qty, refdes, value, footprint, package, manufacturer, mpn, description, dnp, decided_by, design_revision, kb_snapshot, demo. Unknown ids answer 422 and list the valid ones. Without it the default table is written. */
+                columns?: string | null;
+            };
             header?: {
                 authorization?: string | null;
                 "x-org-id"?: string | null;
@@ -7161,6 +7274,111 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Problem details (RFC 9457) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Problem details (RFC 9457) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Problem details (RFC 9457) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Problem details (RFC 9457) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Problem details (RFC 9457) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Problem details (RFC 9457) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Problem details (RFC 9457) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Problem details (RFC 9457) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    run_evidence_v1_runs__run_id__evidence_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-org-id"?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunEvidence"];
+                };
             };
             /** @description Problem details (RFC 9457) */
             400: {

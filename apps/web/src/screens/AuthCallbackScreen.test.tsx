@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../lib/i18n";
 import { AuthCallbackScreen } from "./AuthCallbackScreen";
 
+let mockOidc = false;
 const navigate = vi.fn();
 const signIn = vi.fn();
 vi.mock("@tanstack/react-router", () => ({
@@ -13,11 +14,20 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("../lib/session", () => ({ useSession: () => ({ signIn }) }));
 vi.mock("../lib/oidc", async (orig) => ({
   ...(await orig<typeof import("../lib/oidc")>()),
-  authConfig: async () => ({ mode: "supabase", url: "https://p.supabase.co", anonKey: "a" }),
+  authConfig: async () =>
+    mockOidc
+      ? {
+          mode: "oidc",
+          issuer: "https://idp.example",
+          clientId: "web",
+          redirectUri: "https://a/cb",
+        }
+      : { mode: "supabase", url: "https://p.supabase.co", anonKey: "a" },
 }));
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => {
+  mockOidc = false;
   cleanup();
   vi.unstubAllGlobals();
   navigate.mockReset();
@@ -54,5 +64,19 @@ describe("callback in supabase mode", () => {
     render(<AuthCallbackScreen />);
     await waitFor(() => expect(signIn).toHaveBeenCalled());
     expect(navigate).toHaveBeenCalledWith({ to: "/start", replace: true });
+  });
+});
+
+describe("callback in generic oidc mode", () => {
+  it("shows an error and does not call any endpoint when the provider returned error=", async () => {
+    mockOidc = true;
+    sessionStorage.setItem("bomagent.pkce.state", "st");
+    window.history.replaceState(null, "", "/auth/callback?error=access_denied&state=st");
+    const fetchFn = vi.fn();
+    vi.stubGlobal("fetch", fetchFn);
+    render(<AuthCallbackScreen />);
+    await screen.findByRole("alert");
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(signIn).not.toHaveBeenCalled();
   });
 });

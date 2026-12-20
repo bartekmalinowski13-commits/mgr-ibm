@@ -32,7 +32,9 @@ const runs = [
     usage: { cost_eur: 0, wall_time_s: 4 },
   },
 ];
+let researchMode = true;
 vi.mock("../lib/queries", () => ({
+  useResearchMode: () => researchMode,
   useProjects: () => ({
     data: { items: projectItems },
   }),
@@ -95,6 +97,17 @@ describe("StartScreen", () => {
     expect(within(rows[1] as HTMLElement).getByText("#aaaaaaaa")).toBeTruthy();
     expect(within(rows[1] as HTMLElement).getByText("2 min 08 s")).toBeTruthy();
     expect(within(rows[2] as HTMLElement).getByText(/Nieudany: brak pliku/)).toBeTruthy();
+  });
+
+  it("shows the variant column of recent runs only in research mode", () => {
+    researchMode = true;
+    const { unmount } = render(<StartScreen />);
+    expect(within(screen.getByRole("table")).getAllByRole("columnheader")).toHaveLength(6);
+    unmount();
+    researchMode = false;
+    render(<StartScreen />);
+    expect(within(screen.getByRole("table")).getAllByRole("columnheader")).toHaveLength(5);
+    researchMode = true;
   });
 
   it("fills the title block", () => {

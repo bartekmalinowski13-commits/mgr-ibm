@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "bomagent.fullname" . }}
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+data:
+  oidc_issuer: {{ required "config.oidc.issuer is required" .Values.config.oidc.issuer | quote }}
+  oidc_client_id: {{ required "config.oidc.clientId is required" .Values.config.oidc.clientId | quote }}
+  oidc_redirect_uri: {{ required "config.oidc.redirectUri is required" .Values.config.oidc.redirectUri | quote }}
+  oidc_jwks_url: {{ required "config.oidc.jwksUrl is required" .Values.config.oidc.jwksUrl | quote }}
+  oidc_audience: {{ required "config.oidc.audience is required" .Values.config.oidc.audience | quote }}
+  llm_gateway_url: {{ required "config.llmGatewayUrl is required (local model endpoint)" .Values.config.llmGatewayUrl | quote }}
+  embedding_model: {{ required "config.embeddingModel is required" .Values.config.embeddingModel | quote }}
+  audit_ip_mode: {{ required "config.auditIpMode is required (full, truncated or off)" .Values.config.auditIpMode | quote }}
+  egress_allowed_hosts: {{ .Values.config.egressAllowedHosts | quote }}
+  csp_connect_src: {{ .Values.config.cspConnectSrc | quote }}
+---
+# Model catalogue override (BOMAGENT_CATALOG_OVERRIDE): hosted entries off, local model(s) on.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "bomagent.fullname" . }}-catalog
+  labels:
+    {{- include "bomagent.labels" . | nindent 4 }}
+data:
+  catalog-override.yaml: |
+    disable_hosted: true
+    {{- if .Values.config.catalogEnable }}
+    enable:
+    {{- range .Values.config.catalogEnable }}
+      - {{ . }}
+    {{- end }}
+    {{- else }}
+    enable: []
+    {{- end }}

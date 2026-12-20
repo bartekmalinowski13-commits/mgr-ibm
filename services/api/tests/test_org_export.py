@@ -15,7 +15,7 @@ from bomagent_api.app import Settings, create_app
 from bomagent_common.db import tenant_transaction
 from bomagent_common.messaging import InMemoryQueue
 from bomagent_common.org_export import MAX_EXPORTS_PER_DAY, archive_key
-from bomagent_common.storage import InMemoryObjectStore
+from bomagent_common.storage import InMemoryObjectStore, PresignUnsupportedError
 from bomagent_kb_indexer.handler import KbIndexer
 from bomagent_testing.kb import make_kb
 
@@ -173,3 +173,19 @@ async def test_idempotency_key_replays_the_same_job(env):
             )
         ).scalar()
     assert n == 1
+
+
+async def test_download_without_presign_support_is_a_problem_not_a_500(env, monkeypatch):
+    """A filesystem object store cannot sign links: a clear 501 problem+json."""
+    s = uuid.uuid4().hex[:6]
+    owner = await env.org(await env.login(f"fs-{s}"), f"fs-{s}")
+    job = (await env.c.post(env.url(owner), headers=owner)).json()
+    await env.run_worker()
+
+    async def no_presign(key: str, expires: int = 900) -> str:
+        raise PresignUnsupportedError("filesystem store")
+
+    monkeypatch.setattr(env.store, "presign_get", no_presign)
+    resp = await env.c.get(env.url(owner, f"/{job['id']}/download"), headers=owner)
+    assert resp.status_code == 501
+    assert resp.json()["type"].endswith("download-links-unsupported")

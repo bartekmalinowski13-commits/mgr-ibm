@@ -1,0 +1,5 @@
+# generated per installation: never commit
+secrets/
+certs/
+.env
+ci/realm.json

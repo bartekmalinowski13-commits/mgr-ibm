@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { bomToCsv, compressRefdes, matchesQuery, ruleLabel, validationOf } from "./bomView";
+import {
+  bomToCsv,
+  compressRefdes,
+  matchesQuery,
+  needsReview,
+  ruleLabel,
+  validationOf,
+} from "./bomView";
 import type { BomItem } from "./provenance";
 
 const it1 = {
@@ -60,5 +67,24 @@ describe("validationOf / ruleLabel", () => {
   it("shortens rule ids", () => {
     expect(ruleLabel("iec60601.isolation")).toBe("IEC 60601");
     expect(ruleLabel("mpn.dielectric")).toBe("mpn");
+  });
+});
+
+describe("needsReview", () => {
+  const ok = { ...it1, dnp: false };
+  const finding = (severity: string) => ({ severity });
+  it.each([
+    ["a complete line without findings", ok, [], false],
+    ["an info finding only", ok, [finding("info")], false],
+    ["a warning finding", ok, [finding("warning")], true],
+    ["an error finding", ok, [finding("error")], true],
+    ["an empty mpn", { ...ok, mpn: "" }, [], true],
+    ["a missing mpn", { ...ok, mpn: null }, [], true],
+    ["a blank manufacturer", { ...ok, manufacturer: "  " }, [], true],
+    ["a missing manufacturer", { ...ok, manufacturer: undefined }, [], true],
+    ["an empty value", { ...ok, value: "" }, [], true],
+    ["a missing value", { ...ok, value: null }, [], true],
+  ])("%s -> %s", (_name, item, findings, expected) => {
+    expect(needsReview(item as unknown as BomItem, findings)).toBe(expected);
   });
 });

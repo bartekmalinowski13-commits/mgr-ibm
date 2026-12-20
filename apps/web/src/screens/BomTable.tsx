@@ -17,8 +17,8 @@ import {
   type VisibilityState,
 } from "@tanstack/react-table";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, Copy } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, Copy, Keyboard } from "lucide-react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../lib/api";
 import {
@@ -26,6 +26,7 @@ import {
   type CsvColumn,
   compressRefdes,
   matchesQuery,
+  needsReview,
   ruleLabel,
   validationOf,
 } from "../lib/bomView";
@@ -38,8 +39,25 @@ export function findingsFor(item: BomItem, findings: Schemas["Finding"][]): Sche
 }
 
 const ROW_HEIGHT = 40;
-type Filter = "all" | "findings" | "agent";
+type Filter = "all" | "review" | "findings" | "agent";
 const FALLBACK_HEIGHT = 600;
+const SHORTCUTS: { keys: string[]; label: string }[] = [
+  { keys: ["j", "↓"], label: "bom.shortcuts.next" },
+  { keys: ["k", "↑"], label: "bom.shortcuts.previous" },
+  { keys: ["Enter"], label: "bom.shortcuts.open" },
+  { keys: ["Esc"], label: "bom.shortcuts.close" },
+  { keys: ["?"], label: "bom.shortcuts.help" },
+];
+
+/** True when the key press comes from something the user types into. */
+function isTypingTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  return (
+    el.isContentEditable ||
+    el.contentEditable === "true" ||
+    ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)
+  );
+}
 const COLUMN_IDS = [
   "line",
   "refdes",
@@ -75,7 +93,18 @@ export function BomTable({
     () => bom.items.filter((i) => lineProvenance(i) === "agent"),
     [bom.items],
   );
-  const data = filter === "findings" ? withFindings : filter === "agent" ? byAgent : bom.items;
+  const toReview = useMemo(
+    () => bom.items.filter((i) => needsReview(i, findingsFor(i, findings))),
+    [bom.items, findings],
+  );
+  const data =
+    filter === "review"
+      ? toReview
+      : filter === "findings"
+        ? withFindings
+        : filter === "agent"
+          ? byAgent
+          : bom.items;
   const columns = useMemo<ColumnDef<BomItem>[]>(
     () => [
       {
@@ -195,6 +224,74 @@ export function BomTable({
       observeElementRect(inst, (r) => cb({ width: r.width, height: r.height || FALLBACK_HEIGHT })),
   });
   const virtualRows = virtualizer.getVirtualItems();
+
+  // Keyboard cursor: the line moved with j/k. It is the highlighted row (aria-selected);
+  // Enter opens it in the panel through onSelect.
+  const [cursor, setCursor] = useState<number>();
+  const [helpOpen, setHelpOpen] = useState(false);
+  const pendingFocus = useRef(false);
+  const closeHelpRef = useRef<HTMLButtonElement>(null);
+  const current = cursor ?? selected;
+  const firstVisible = virtualRows[0]?.index;
+  const lastVisible = virtualRows[virtualRows.length - 1]?.index;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the rendered window moves
+  useEffect(() => {
+    if (!pendingFocus.current || cursor === undefined) return;
+    const index = rows.findIndex((r) => r.original.line === cursor);
+    if (index < 0) return;
+    const el = scrollRef.current?.querySelector<HTMLElement>(`tr[data-line="${cursor}"]`);
+    if (el) {
+      pendingFocus.current = false;
+      el.focus();
+      el.scrollIntoView?.({ block: "nearest" });
+    } else {
+      virtualizer.scrollToIndex(index);
+    }
+  }, [cursor, rows, virtualizer, firstVisible, lastVisible]);
+  useEffect(() => {
+    if (helpOpen) closeHelpRef.current?.focus();
+  }, [helpOpen]);
+
+  const closeHelp = () => {
+    setHelpOpen(false);
+    if (current !== undefined) {
+      pendingFocus.current = true;
+      setCursor(current);
+    }
+  };
+  const onGridKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    if (isTypingTarget(e.target)) return;
+    const row = e.target instanceof HTMLElement ? e.target.closest("tr[data-line]") : null;
+    if (!row) return; // only when a table row has focus (not header buttons, links, ...)
+    const base = Number(row.getAttribute("data-line"));
+    const index = rows.findIndex((r) => r.original.line === base);
+    const go = (to: number) => {
+      const target = rows[Math.max(0, Math.min(rows.length - 1, to))];
+      if (!target) return;
+      e.preventDefault();
+      pendingFocus.current = true;
+      setCursor(target.original.line);
+    };
+    switch (e.key) {
+      case "j":
+      case "ArrowDown":
+        return go(index + 1);
+      case "k":
+      case "ArrowUp":
+        return go(index - 1);
+      case "Enter":
+        if (index >= 0) {
+          e.preventDefault();
+          onSelect(base);
+        }
+        return;
+      case "?":
+        e.preventDefault();
+        setHelpOpen(true);
+        return;
+    }
+  };
   const padTop = virtualRows.length ? (virtualRows[0]?.start ?? 0) : 0;
   const padBottom = virtualRows.length
     ? virtualizer.getTotalSize() - (virtualRows[virtualRows.length - 1]?.end ?? 0)
@@ -222,6 +319,7 @@ export function BomTable({
   const filtered = filter !== "all" || query.trim() !== "";
   const filters: { id: Filter; label: string; count: number; glyph?: Provenance }[] = [
     { id: "all", label: t("bom.filters.all"), count: bom.items.length },
+    { id: "review", label: t("bom.filters.review"), count: toReview.length },
     { id: "findings", label: t("bom.filters.findings"), count: withFindings.length },
     { id: "agent", label: t("bom.filters.agent"), count: byAgent.length, glyph: "agent" },
   ];
@@ -295,12 +393,59 @@ export function BomTable({
         <button type="button" onClick={() => void copyCsv()} className={tool}>
           <Copy size={15} aria-hidden /> {t("bom.copyCsv")}
         </button>
+        <button
+          type="button"
+          onClick={() => setHelpOpen((v) => !v)}
+          aria-expanded={helpOpen}
+          className={tool}
+        >
+          <Keyboard size={15} aria-hidden /> {t("bom.shortcuts.button")}
+        </button>
         <span className="text-[13px] text-muted" aria-live="polite">
           {t("bom.count", { shown: rows.length, total: bom.items.length })}
         </span>
       </div>
+      {helpOpen ? (
+        <div
+          role="dialog"
+          aria-labelledby="bom-shortcuts-title"
+          className="rounded-control border border-ink bg-sheet p-4"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            e.nativeEvent.stopPropagation(); // the item panel closes on window-level Escape
+            closeHelp();
+          }}
+        >
+          <div className="mb-2 flex items-center justify-between gap-4">
+            <h2 id="bom-shortcuts-title" className="text-[15px] font-semibold">
+              {t("bom.shortcuts.title")}
+            </h2>
+            <button ref={closeHelpRef} type="button" onClick={closeHelp} className={tool}>
+              {t("bom.shortcuts.dismiss")}
+            </button>
+          </div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[14px]">
+            {SHORTCUTS.map((sc) => (
+              <div key={sc.label} className="contents">
+                <dt className="font-data">
+                  {sc.keys.map((k) => (
+                    <kbd key={k} className="mr-1 rounded-control border border-line px-1.5">
+                      {k}
+                    </kbd>
+                  ))}
+                </dt>
+                <dd>{t(sc.label)}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ) : null}
       <div ref={scrollRef} className="relative max-h-[70vh] overflow-auto">
-        <table className="w-full min-w-[720px] border-collapse text-left text-[14.5px]">
+        <table
+          onKeyDown={onGridKeyDown}
+          className="w-full min-w-[720px] border-collapse text-left text-[14.5px]"
+        >
           <thead className="sticky top-0 z-10 bg-sheet text-[14px] text-muted shadow-[inset_0_-2px_0_var(--color-ink)]">
             {table.getHeaderGroups().map((g) => (
               <tr key={g.id}>
@@ -355,17 +500,20 @@ export function BomTable({
               const row = rows[v.index];
               if (!row) return null;
               const kind = lineProvenance(row.original);
-              const active = row.original.line === selected;
+              const active = row.original.line === current;
               return (
                 <tr
                   key={row.id}
                   data-line={row.original.line}
                   aria-selected={active}
-                  tabIndex={0}
+                  tabIndex={active || (current === undefined && v.index === 0) ? 0 : -1}
                   style={{ height: ROW_HEIGHT }}
-                  onClick={() => onSelect(row.original.line)}
+                  onClick={() => {
+                    setCursor(row.original.line);
+                    onSelect(row.original.line);
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
+                    if (e.key === " ") {
                       e.preventDefault();
                       onSelect(row.original.line);
                     }

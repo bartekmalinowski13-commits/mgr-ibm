@@ -11,7 +11,7 @@
 | `refdes` | natural sort, kind from prefix (`R` resistor, `FB` ferrite bead...), `compress()` ranges |
 | `packages` | package from KiCad footprints (`R_0603_1608Metric` -> `0603`), from passive MPN series (Yageo RC, Murata GRM, Samsung CL, TDK C, Panasonic ERJ, Vishay CRCW, KEMET C) and from free text |
 | `grouping` | `group_components()` - deterministic normalisation + grouping (variant B core) |
-| `export` | `to_csv()` (formula-injection safe), `to_json()` |
+| `export` | `to_csv()` / `to_xlsx()` (formula-injection safe), `to_json()`; optional `columns=` (ids in `COLUMN_IDS`, order kept, `parse_columns()` raises `UnknownColumnError`); `to_xlsx(about=ExportAbout(...))` adds an "About" sheet (AI-assistance notice, run id, KB snapshot id, design revision) |
 | `schema` | JSON Schema 2020-12 of the BOM; committed in `schemas/bom.schema.json` (thesis appendix B) |
 
 ## Testing

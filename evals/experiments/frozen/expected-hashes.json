@@ -1,0 +1,56 @@
+{
+  "catalogue": {
+    "fake-closed": "sha256:632d8308a915dbb9bc51937075c4af398902c9e1b8feca33efb2207325a418c8",
+    "fake-open-weight": "sha256:d1e6d2d7dee4258c55ccf882ae97da5780b44dbdebda50704fd20c51db000a4c"
+  },
+  "configs": {
+    "evals/experiments/pilot-fake.yaml": "sha256:7da4ea36b72540563e1ca516bf05d0e11cec73b08e8cb83c7ba14acce49c893f"
+  },
+  "datasheets": {
+    "all_files": "sha256:9ac8e87338d4342b37939829ad8ee810dd08584de201730e06f38d64f1f7f7e2",
+    "files": 18,
+    "kb_snapshot_id": "sha256:9ac8e87338d4342b37939829ad8ee810dd08584de201730e06f38d64f1f7f7e2"
+  },
+  "designs": {
+    "evals/fixtures/kicad/ecg-frontend/afe.kicad_sch": "sha256:32560c3bb156108ce1e5b922256f2d7fc3a6dd3f2f2d40ea8ae6a0344d701f9f",
+    "evals/fixtures/kicad/ecg-frontend/ecg-frontend.kicad_pro": "sha256:2eaee5ed6e146742535bc2a6f7ade332789b59b60eb791a1f57c78cb7b72e6f6",
+    "evals/fixtures/kicad/ecg-frontend/ecg-frontend.kicad_sch": "sha256:8ef5883edf75214fee996c36a3f5369a6f5ba95157d359a28ea02a7bbe3f52a9",
+    "evals/fixtures/kicad/ecg-frontend/expected_components.json": "sha256:a7c4c5b7e2819be195c8c6c5e88de93d9dc1d7570dc8f80536a9279b7353f0c4",
+    "evals/fixtures/kicad/ecg-frontend/power.kicad_sch": "sha256:6d25a99daf94b1553a8b8f7718f06eb769bdd4e2b525b1b4694e4d34cc4941da",
+    "evals/fixtures/kicad/ecg-frontend/reference_bom.csv": "sha256:b2286a67a8c2b923966d06cfc002f6f47fbcc8847ac06f82beb89ff1152cba1f",
+    "evals/fixtures/kicad/eeg-2ch/channel.kicad_sch": "sha256:5845da75f3fc5aaf9fca49583188272cb0b0d3843245c0a7d960f0909b1c4caa",
+    "evals/fixtures/kicad/eeg-2ch/eeg-2ch.kicad_pro": "sha256:e4932c66043044abb2b2eec02ae7d7a1c0b8121f471fc3e6e33bca2044d52f14",
+    "evals/fixtures/kicad/eeg-2ch/eeg-2ch.kicad_sch": "sha256:bba74270a50fdb8413fffb853628b44000e1784fff424743fa948740ff30ee8b",
+    "evals/fixtures/kicad/eeg-2ch/expected_components.json": "sha256:9617b09ac2b4f6020186c908a03828cde4fc1a07651dd24c71192360631eaca4",
+    "evals/fixtures/kicad/eeg-2ch/reference_bom.csv": "sha256:064be3011f7820296805245836071b264927ae85357c04045639e96d8d16254e",
+    "evals/fixtures/kicad/pulse-ox/expected_components.json": "sha256:4de87436c2cc64d412e0df9e09252381e7be3015ba93c5aecdaccc8b1370e46f",
+    "evals/fixtures/kicad/pulse-ox/pulse-ox.kicad_pro": "sha256:4559ee9ccf336b02aba0a14d3a5b5480eeecf8221ded84b73b25b7c65db04eca",
+    "evals/fixtures/kicad/pulse-ox/pulse-ox.kicad_sch": "sha256:9fb47718eb958911615eb27bdb18a0218a1b2316565017d59c043b11615b536c",
+    "evals/fixtures/kicad/pulse-ox/reference_bom.csv": "sha256:6c359191d83fb534032ed551c199ad6ae76e068e25d8f7b88187f80f77bd1b28"
+  },
+  "prompts": {
+    "claude_agent_sdk": "1+f3dc57c3",
+    "compose": "1+032112a0",
+    "extract_group": "1+4833d397",
+    "mpn_select": "1+a0f2e546",
+    "repair": "1+86a22a00",
+    "validate": "1+3f516794"
+  },
+  "retrieval": {
+    "embedding": "HashingEmbeddings",
+    "embedding_dimensions": 1024,
+    "kb_k_experiment_budget": 5,
+    "kb_k_run_config": 5,
+    "reranker": "LexicalReranker"
+  },
+  "rule_pack": {
+    "source_sha256": {
+      "base.py": "sha256:9fd04416920dd1fdb6218624178e005cac46ff8407c18834ef1db8fbbadbc368",
+      "core_v1.py": "sha256:e8437ff7ae783f12477d67c49454534b48a71fb99981b8df0eef6a6569242dbd"
+    },
+    "version": "1.0.0"
+  },
+  "sampling": {
+    "temperature": 0.0
+  }
+}

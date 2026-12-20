@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from bomagent_bom.model import BomItem, BomVersion, Requirements
+from bomagent_bom.model import BomItem, BomVersion, Provenance, Requirements
 
 
 def _no_nul(value: Any) -> Any:
@@ -175,6 +175,57 @@ class Run(_M):
     revision_id: uuid.UUID | None = None
     revision_label: str | None = None
     input_files: list[RunInputFile] = Field(default_factory=list)
+
+
+class EvidencePrompt(_M):
+    prompt_id: str | None
+    prompt_version: str | None
+
+
+class EvidenceRevision(_M):
+    id: uuid.UUID
+    label: str | None
+
+
+class EvidenceRun(_M):
+    """The run as stored. ``model_ids`` and ``prompt_versions`` are read from the provenance
+    of the BOM lines (the run record keeps one ``model_id`` only)."""
+
+    id: uuid.UUID
+    variant: str
+    runtime: str
+    model_id: str
+    model_ids: list[str]
+    prompt_versions: list[EvidencePrompt]
+    rule_pack: str | None
+    rule_pack_version: str | None
+    kb_snapshot_id: str | None
+    design_revision: EvidenceRevision | None
+    input_files: list[RunInputFile]
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class EvidenceBomVersion(_M):
+    id: uuid.UUID
+    number: int
+    #: SHA-256 of the stored BOM content as canonical JSON (sorted keys, no whitespace)
+    content_sha256: str
+
+
+class EvidenceLine(_M):
+    line: int
+    refdes: list[str]
+    provenance: dict[str, Provenance]
+
+
+class RunEvidence(_M):
+    """Design-history evidence of one run: how each BOM value was produced (no file bytes)."""
+
+    run: EvidenceRun
+    bom_version: EvidenceBomVersion
+    lines: list[EvidenceLine]
+    generated_at: datetime
 
 
 class BomEnvelope(_M):

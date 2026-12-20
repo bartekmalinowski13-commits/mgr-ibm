@@ -17,7 +17,11 @@ dependencies = [
     "bomagent-agents",
     "bomagent-kb",
     "bomagent-llm",
+    "bomagent-cli",
 ]
+
+[project.entry-points."bomagent.ops_checks"]
+allinone = "bomagent_allinone.ops_checks:ops_checks"
 
 [build-system]
 requires = ["hatchling>=1.26"]
@@ -36,3 +40,4 @@ bomagent-kb-indexer = { workspace = true }
 bomagent-agents = { workspace = true }
 bomagent-kb = { workspace = true }
 bomagent-llm = { workspace = true }
+bomagent-cli = { workspace = true }

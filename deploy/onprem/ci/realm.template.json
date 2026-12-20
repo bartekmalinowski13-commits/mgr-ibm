@@ -1,0 +1,75 @@
+{
+  "realm": "bomagent-ci",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "bomagent-web",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": ["https://localhost/auth/callback"],
+      "webOrigins": ["https://localhost"],
+      "protocolMappers": [
+        {
+          "name": "api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "bomagent-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "email",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "config": {
+            "user.attribute": "email",
+            "claim.name": "email",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "email verified",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "config": {
+            "user.attribute": "emailVerified",
+            "claim.name": "email_verified",
+            "jsonType.label": "boolean",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice-a",
+      "enabled": true,
+      "email": "alice@org-a.example",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Org A",
+      "credentials": [{ "type": "password", "value": "${CI_USER_A_PASSWORD}", "temporary": false }]
+    },
+    {
+      "username": "bob-b",
+      "enabled": true,
+      "email": "bob@org-b.example",
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Org B",
+      "credentials": [{ "type": "password", "value": "${CI_USER_B_PASSWORD}", "temporary": false }]
+    }
+  ]
+}

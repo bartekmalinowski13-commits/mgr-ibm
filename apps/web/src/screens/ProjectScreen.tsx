@@ -30,6 +30,7 @@ import { useSession } from "../lib/session";
 import { useToast } from "../lib/toast";
 import { projectRoute } from "../router";
 import { LoadError, RunTable, Skeleton } from "./common";
+import { ParseReport } from "./ParseReport";
 
 const FILE_STATUS = { uploaded: "running", parsed: "ok", failed: "error" } as const;
 
@@ -285,6 +286,7 @@ export function ProjectScreen() {
                     <Trash2 size={16} aria-hidden />
                   </button>
                 ) : null}
+                <ParseReport status={f.status} summary={f.summary} />
               </li>
             ))}
           </ul>

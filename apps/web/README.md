@@ -5,11 +5,17 @@ Tailwind, components from `@bomagent/ui`), following `docs/design/UX_GUIDELINES.
 
 - **Responsibility:** the user interface of the SaaS: sign-in (mock IdP locally, Cognito in
   AWS from M6, e-mail + password through Supabase Auth when `/config.json` has
-  `auth.mode = "supabase"`), organisation onboarding and switching, projects and uploads, new run
-  (variant A / B / both), live run progress (SSE over fetch), BOM table with the
-  provenance stripe and item panel (rationale, knowledge-base sources, findings,
+  `auth.mode = "supabase"`), organisation onboarding and switching, projects and uploads (with a collapsible parse report per file), new run
+  (variant A / B / both; with `research_mode: false` in `/config.json`, i.e. on-prem, only variant B and
+  no variant badges), live run progress (SSE over fetch), BOM table with the
+  provenance stripe, a "Needs review" queue (errors, warnings, missing MPN/manufacturer/value; J/K
+  move within it) and item panel (rationale, knowledge-base sources, findings,
   correction as a new version), CSV export, audit log with chain verification, settings
-  (members, invitations, API keys, usage and limits, SSO placeholder). PL + EN.
+  (members, invitations, API keys, usage and limits, SSO placeholder). PL + EN + DE.
+- **Languages:** `src/locales/{pl,en,de}.json`; the sidebar button cycles pl, en, de, and a German browser
+  starts in German. `de.json` is a machine-drafted translation pending native review. Every key of
+  `en.json` must exist in `pl.json` and `de.json` with the same `{{placeholders}}`
+  (`src/lib/i18n.test.ts`).
 - **Talks to:** only the `/v1` API through the typed `@bomagent/api-client`.
 - **Errors and retries:** `problemMessage()` localises problems by slug, else the server detail,
   else a message for the HTTP status (413, 429, 5xx, generic). Creating requests reuse one
@@ -31,6 +37,28 @@ BOMAGENT_DEV_ADMIN_URL=postgresql+psycopg://postgres:...@localhost:5432/postgres
 pnpm --filter @bomagent/web dev          # http://127.0.0.1:5173, proxies /v1 to :8000
 ```
 The compose stack (`just up-core`) also serves the API on :8000 and works the same way.
+
+## Sign-in with your identity provider
+
+The SPA reads its auth configuration from the server's `/config.json`. For any OpenID Connect
+provider (Microsoft Entra ID, AD FS, Keycloak, Authentik) the server emits:
+
+```json
+{"auth": {"mode": "oidc", "issuer": "https://idp.example/realms/acme", "clientId": "...",
+          "redirectUri": "https://app.example/auth/callback", "scopes": "openid email profile"}}
+```
+
+- The SPA is a public client: authorization code flow with PKCE (S256), `state` and `nonce`; no
+  client secret. Register the client at the provider as a public/SPA client.
+- Endpoints come from `<issuer>/.well-known/openid-configuration`; its `issuer` must equal the
+  configured one exactly and endpoints must be https (http only for a localhost/private-network
+  development issuer, and then on the issuer's own origin).
+- Register `redirectUri` (`https://<host>/auth/callback`) as an allowed redirect URI, and the
+  `/login` URL as an allowed post-logout redirect URI if the provider has an end-session endpoint.
+- `scopes` is optional (default `openid email profile`). Entra ID (and some others) return a
+  refresh token only with the `offline_access` scope; without it the session ends when the ID
+  token expires.
+- The legacy Amazon Cognito config (`domain` instead of `issuer`) keeps working.
 
 ## Test
 ```bash

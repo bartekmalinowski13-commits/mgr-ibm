@@ -32,6 +32,7 @@ router = APIRouter(
     tags=["projects"],
     responses=problem_responses(400, 401, 403, 404, 409, 413, 422, 429),
 )
+#: default; the effective limit is ``Settings.upload_limit_bytes`` (``BOMAGENT_MAX_UPLOAD_MB``)
 MAX_UPLOAD = 64 * 1024 * 1024
 UPLOAD_CHUNK = 1024 * 1024
 
@@ -145,7 +146,7 @@ async def _upload(
     revision_id: uuid.UUID | None,
 ) -> FileInfo:
     require(ctx, "file.upload")
-    size, sha256 = await measure_upload(file, limit=MAX_UPLOAD)
+    size, sha256 = await measure_upload(file, limit=request.app.state.upload_limit_bytes)
     # the per-project limits are read here, at call time, and handed to the service
     return await service.upload_file(
         request.app.state.engine,

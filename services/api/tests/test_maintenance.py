@@ -8,8 +8,9 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+from bomagent_api import maintenance
 from bomagent_api.app import Settings, create_app
-from bomagent_api.maintenance import sweep
+from bomagent_api.maintenance import MAINTENANCE_LOCK_KEY, sweep
 from bomagent_common.db import tenant_transaction
 from bomagent_common.messaging import InMemoryQueue, Message
 from bomagent_common.storage import InMemoryObjectStore
@@ -442,3 +443,114 @@ async def test_sweep_expires_old_rate_windows_of_every_tenant(
     assert result["expired_windows"] >= 2
     assert await subjects(tenant.tenant_id) == {"active-user"}
     assert await subjects(other.tenant_id) == set()
+
+
+async def _lock_is_held(platform_engine) -> bool:
+    """True when another session holds the maintenance lock (probe, releases at once)."""
+    async with platform_engine.connect() as conn:
+        got = (
+            await conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": MAINTENANCE_LOCK_KEY})
+        ).scalar_one()
+        if got:
+            await conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": MAINTENANCE_LOCK_KEY})
+        await conn.rollback()
+    return not got
+
+
+async def test_second_replica_skips_while_the_first_holds_the_lock(
+    app_engine, platform_engine, make_tenant
+):
+    tenant = await make_tenant()
+    async with tenant_transaction(app_engine, tenant.tenant_id) as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO app.idempotency_keys (tenant_id, key, request_hash, status_code,"
+                " response, created_at) VALUES (:t, 'leader-old-12345', 'h', 201,"
+                " CAST('{}' AS jsonb), now() - interval '3 days')"
+            ),
+            {"t": tenant.tenant_id},
+        )
+
+    async def old_keys() -> int:
+        async with tenant_transaction(app_engine, tenant.tenant_id) as conn:
+            return int(
+                (await conn.execute(text("SELECT count(*) FROM app.idempotency_keys"))).scalar_one()
+            )
+
+    # the "first replica": a separate database session holding the lock
+    async with platform_engine.connect() as leader:
+        await leader.execute(text("SELECT pg_advisory_lock(:k)"), {"k": MAINTENANCE_LOCK_KEY})
+        try:
+            skipped = await sweep(app_engine, platform_engine, {}, run_timeout_s=3600)
+            assert skipped == dict.fromkeys(skipped, 0)
+            assert await old_keys() == 1  # nothing was swept
+        finally:
+            await leader.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": MAINTENANCE_LOCK_KEY})
+            await leader.rollback()
+
+    done = await sweep(app_engine, platform_engine, {}, run_timeout_s=3600)
+    assert done["expired_keys"] >= 1
+    assert await old_keys() == 0
+
+
+async def test_lock_is_released_after_the_sweep(app_engine, platform_engine, monkeypatch):
+    await sweep(app_engine, platform_engine, {}, run_timeout_s=3600)
+    assert not await _lock_is_held(platform_engine)
+
+    async def boom(*_a, **_k):
+        raise RuntimeError("sweep failed")
+
+    monkeypatch.setattr(maintenance, "_sweep", boom)
+    with pytest.raises(RuntimeError, match="sweep failed"):
+        await sweep(app_engine, platform_engine, {}, run_timeout_s=3600)
+    assert not await _lock_is_held(platform_engine)  # released although the sweep raised
+
+
+async def test_sweep_publishes_the_queue_depth_gauge(app_engine, platform_engine):
+    from bomagent_common.config import ServiceSettings
+    from bomagent_common.telemetry import configure_telemetry, prometheus_reader
+
+    configure_telemetry(ServiceSettings(service_name="test", environment="test"))
+    await maintenance.publish_queue_depth(platform_engine, {"never-used-queue": InMemoryQueue()})
+    text = prometheus_reader().render()
+    # a known queue without rows reports zero rather than being absent
+    assert 'bomagent_queue_messages{queue="never-used-queue",state="ready"} 0' in text
+    assert 'bomagent_queue_messages{queue="never-used-queue",state="dead"} 0' in text
+
+
+async def test_queue_gauge_is_cleared_without_leadership_and_on_a_failed_read(
+    app_engine, platform_engine, monkeypatch
+):
+    from bomagent_common import metrics
+    from bomagent_common.config import ServiceSettings
+    from bomagent_common.telemetry import configure_telemetry, prometheus_reader
+
+    configure_telemetry(ServiceSettings(service_name="test", environment="test"))
+    queues = {"gauge-queue": InMemoryQueue()}
+
+    def present() -> bool:
+        return "bomagent_queue_messages" in prometheus_reader().render()
+
+    # leader: fresh values are present
+    await sweep(app_engine, platform_engine, queues, run_timeout_s=3600, interval_s=30)
+    assert present()
+    # lost leadership (another session holds the lock): this process exports nothing
+    async with platform_engine.connect() as leader:
+        await leader.execute(text("SELECT pg_advisory_lock(:k)"), {"k": MAINTENANCE_LOCK_KEY})
+        try:
+            await sweep(app_engine, platform_engine, queues, run_timeout_s=3600, interval_s=30)
+            assert not present()
+        finally:
+            await leader.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": MAINTENANCE_LOCK_KEY})
+            await leader.rollback()
+    # a failed read clears values that were fresh a moment ago
+    await maintenance.publish_queue_depth(platform_engine, queues)
+    assert present()
+
+    async def broken(_conn):
+        raise ConnectionError("db down")
+
+    monkeypatch.setattr(maintenance, "read_queue_depth", broken)
+    await maintenance.publish_queue_depth(platform_engine, queues)
+    assert not present()
+    metrics.clear_queue_depth()

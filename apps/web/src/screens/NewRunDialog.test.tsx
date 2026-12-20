@@ -22,7 +22,9 @@ const rev = (id: string, label: string, ready: boolean) => ({
 });
 // newest first, as the API lists them
 let revisionItems = [rev("r3", "v3", false), rev("r2", "rev B", true), rev("r1", "v1", true)];
+let researchMode = true;
 vi.mock("../lib/queries", () => ({
+  useResearchMode: () => researchMode,
   useProjects: () => ({ data: { items: projectItems } }),
   useRevisions: () => ({ data: { items: revisionItems } }),
   useModels: () => ({
@@ -65,6 +67,7 @@ function renderDialog(onClose = vi.fn(), preset: NewRunPreset = { projectId: "p1
 
 beforeEach(() => {
   projectItems = DEFAULT_PROJECTS;
+  researchMode = true;
   revisionItems = [rev("r3", "v3", false), rev("r2", "rev B", true), rev("r1", "v1", true)];
   post.mockReset();
   navigate.mockReset();
@@ -234,5 +237,24 @@ describe("NewRunDialog version picker", () => {
     renderDialog();
     const submit = screen.getByRole("button", { name: /^(start run|uruchom)/i });
     expect((submit as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("NewRunDialog without research mode", () => {
+  it("hides the variant choice and starts variant B", async () => {
+    researchMode = false;
+    post.mockResolvedValueOnce(ok("run-b"));
+    renderDialog();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByText(/LLM only|tylko LLM/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^(start run|uruchom)/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(variantOf(post.mock.calls[0] as unknown[])).toBe("B");
+  });
+
+  it("keeps the choice of A, B or both in research mode", () => {
+    renderDialog();
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
   });
 });

@@ -71,3 +71,22 @@ numbers with `ollama ps` after a first request.
 
 `unset BOMAGENT_CATALOG_OVERRIDE BOMAGENT_LLM_GATEWAY_URL BOMAGENT_LLM_GATEWAY_KEY` and the
 CLI uses the fake provider again (`--model fake-closed`).
+
+## 6. On-prem: local-only
+
+For an air-gapped plant (ADR-0024, proposed) set `BOMAGENT_EGRESS_POLICY=local-only`. The platform then
+refuses to start when anything would leave the network.
+
+1. Switch the hosted catalogue entries off and enable your local ones in the override file:
+   `printf 'disable_hosted: true\nenable:\n  - ollama-qwen3-8b\n' > catalog-override.yaml` and
+   `export BOMAGENT_CATALOG_OVERRIDE=$PWD/catalog-override.yaml`.
+2. Point the model endpoint at your own server, e.g. `BOMAGENT_LLM_GATEWAY_URL=http://vllm:8000/v1`
+   (plain `http://` is accepted for a private host: an RFC 1918 address, a single-label name such as
+   `vllm`, or a name ending in `.internal`, `.local`, `.lan`, `.home.arpa`).
+3. A plant DNS name outside those patterns (`models.corp.example.com`) goes into
+   `BOMAGENT_EGRESS_ALLOWED_HOSTS` (comma separated; `.corp.example.com` matches the whole domain).
+4. Every other endpoint must be private too: `BOMAGENT_OTEL_EXPORTER_OTLP_ENDPOINT`,
+   `BOMAGENT_S3_ENDPOINT_URL` (required: without it the store would be AWS S3), `BOMAGENT_OIDC_JWKS_URL`,
+   `BOMAGENT_OIDC_USERINFO_URL`, `BOMAGENT_SMTP_HOST`.
+5. A refusal lists each problem by setting name and host (never values). With the default `eu` policy
+   none of this applies and nothing changes.

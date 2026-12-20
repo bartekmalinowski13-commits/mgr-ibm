@@ -43,7 +43,10 @@ message being redelivered. Limits: `SandboxLimits` / `BOMAGENT_PARSE_MEMORY_MB`,
 `BOMAGENT_PARSE_SANDBOX=inprocess` disables the subprocess (unit tests only). Linux
 enforces memory/CPU; elsewhere only the timeout applies. `run_sandboxed(module, payload,
 limits)` and `_sandbox_child.serve()` are the generic runner and child loop, reused by the
-kb-indexer for document extraction. Tests: `tests/test_sandbox.py`.
+kb-indexer for document extraction. Tests: `tests/test_sandbox.py`. `BOMAGENT_REQUIRE_NETNS=1` (CI)
+makes the network-isolation test fail instead of skip when the host refuses `unshare` (`netns_required()`).
+On-prem the worker hands files to a separate `parser` service instead (`BOMAGENT_PARSER_MODE=spool`, ADR-0026,
+`services/ingest-worker`), which runs this same sandboxed parse.
 
 `sexpr.parse` is iterative with limits on size (64 MB), depth (512) and token count; no
 recursion on file content; UTF-8 decoding is strict; files are never executed.

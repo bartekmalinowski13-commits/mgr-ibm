@@ -30,6 +30,7 @@ from bomagent_common.org_export import (
 )
 from bomagent_common.outbox import enqueue
 from bomagent_common.problems import ProblemError
+from bomagent_common.storage import PresignUnsupportedError
 from bomagent_common.tenancy import TenantContext
 
 
@@ -113,7 +114,16 @@ async def download_export(
         )
     if status.expires_at is not None and status.expires_at <= datetime.now(UTC):
         raise ProblemError(410, "Gone", "the export has expired; start a new one", slug="expired")
-    url = await store.presign_get(archive_key(ctx.tenant_id, job_id), DOWNLOAD_LINK_TTL_S)
+    try:
+        url = await store.presign_get(archive_key(ctx.tenant_id, job_id), DOWNLOAD_LINK_TTL_S)
+    except PresignUnsupportedError as exc:
+        raise ProblemError(
+            501,
+            "Not Implemented",
+            "download links need an S3-compatible object store; this installation keeps "
+            "files on a local volume",
+            slug="download-links-unsupported",
+        ) from exc
     async with tenant_transaction(engine) as conn:
         await emit_audit(
             conn,

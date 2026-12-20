@@ -4,6 +4,52 @@
 
 _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MASTER_PROMPT.md` §5)._
 
+## 2026-12-09 - on-prem night run (audit + first fixes, branch `audit/onprem-2026-12-09`)
+
+- Audit of the repository against the new direction (installs at European manufacturers, some
+  air-gapped): `docs/audit/onprem/` (report, Polish summary, tasks, checklist, progress, baseline).
+  Proposed ADRs 0022-0025 (on-prem as the primary model, customer OIDC, local LLM and egress
+  policy, air-gapped distribution); no existing ADR changed. Assumptions and `docs(spec)` drift
+  proposals wait for the owner in `docs/DECISIONS_LOG.md`.
+- Thesis protection: `packages/py/cli/tests/test_experiment_frozen.py` pins prompts, rule packs,
+  configs, catalogue entries, datasheets and designs of the frozen experiment.
+- Install path: secrets from files (`BOMAGENT_X_FILE`) and known default secrets refused outside
+  local/test; the all-in-one image defaults to `prod` and logs its security posture; file object
+  store (`BOMAGENT_OBJECT_STORE_DIR`); egress policy `eu` / `local-only`; internal CA bundle
+  (`BOMAGENT_CA_BUNDLE`, append by default); audit IP mode; generic OIDC sign-in in the SPA and
+  the all-in-one (with CSP and security headers); maintenance sweeps on one replica (advisory
+  lock); on-prem switches (organisation creation, API key lifetime cap, upload limit).
+- Customer IT: `deploy/onprem/` compose bundle (hardened, secrets from files, local models),
+  `bomagent-ops bundle` (redacted support bundle) and `bomagent-ops airgap-check --strict`,
+  runbooks in `docs/platform/runbooks/onprem/`, `SECURITY.md` with CRA reporting duties.
+- Product: export column selection and an "About" sheet stating AI assistance in XLSX;
+  `GET /v1/runs/{id}/evidence` (provenance of every BOM value, audited); keyboard navigation in
+  BOM review; German UI (machine-drafted, pending native review).
+- Tests and tooling: HTTP-level cross-tenant isolation suite over every route; committed OpenAPI
+  contract checked for freshness; hermetic `tests/tools` fly shims; reviewed gitleaks false
+  positives allowlisted.
+- Waves 2 and 3 (2026-12-09 to 2026-12-20): all 37 plan tasks are merged on `audit/onprem-2026-12-09`
+  (draft PR #137, not merged to `main`). Now available for on-prem, in code and docs only:
+  - T-36 trusted proxy CIDRs for the client IP (`BOMAGENT_TRUSTED_PROXIES`, Caddy `{client_ip}`)
+  - T-08 a real malware scanner is required on-prem, offline signature procedure
+  - T-37 `bomagent-ops check` validates an install (plugin checks per service)
+  - T-33 Prometheus `/metrics` (bearer token) and example alert rules
+  - T-40 parse report, review queue and research-mode switch in the web app
+  - T-38 LISTEN/NOTIFY wake-up for the Postgres queue (opt-in, on in the on-prem bundle)
+  - T-14 `bomagent-ops audit-export` for SIEM (JSON/syslog, resumable state file)
+  - T-43 on-prem compose CI job with smoke, egress and isolation checks over HTTP
+  - T-30 Helm chart (single replica) with kube-linter in CI
+  - T-42 JSON logs for every logger with secret scrubbing
+  - T-07 parser service without network, fed through a spool directory (ADR-0026; the KB indexer is not isolated)
+  - T-32 opt-in backend-for-frontend session with an HttpOnly cookie (ADR-0027)
+  - CI found and fixed a real bug: the bundle and chart now set standard OIDC claim names (`354e4f9`)
+- Waiting for the owner: ADRs 0022-0027 are Proposed; native review of the DE/PL/EN texts (T-41);
+  items in `docs/DECISIONS_LOG.md` marked pending. Final verification: `docs/audit/onprem/BASELINE.md`
+  (2026-12-20: all checks green apart from the 2 known macOS items).
+- Not done / not verified: nothing was deployed; `docker compose config` and the images were not
+  run (no Docker on the build machine); open follow-ups are listed in
+  `docs/audit/onprem/MORNING_SUMMARY_PL.md` and `PROGRESS.md`.
+
 ## 2026-12-08 - design versions (ADR-0021)
 
 - A project's design files now come in versions (`projects.revisions`, migration 0017): `v1`,

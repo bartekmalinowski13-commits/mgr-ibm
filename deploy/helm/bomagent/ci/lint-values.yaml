@@ -1,0 +1,24 @@
+# Placeholder values for `helm lint` / `helm template` in CI. No secret values: only the NAME of
+# a Secret that is never created here.
+existingSecret: bomagent-secrets
+config:
+  oidc:
+    issuer: https://idp.example.internal/realms/bomagent
+    clientId: bomagent
+    redirectUri: https://bom.example.internal/auth/callback
+    jwksUrl: https://idp.example.internal/realms/bomagent/protocol/openid-connect/certs
+    audience: bomagent
+  llmGatewayUrl: http://ollama.example.internal:11434
+  embeddingModel: bge-m3
+  auditIpMode: truncated
+networkPolicy:
+  egress:
+    database:
+      - cidr: 10.20.0.0/24
+        port: 5432
+    llm:
+      - cidr: 10.30.0.0/24
+        port: 11434
+    idp:
+      - cidr: 10.40.0.0/24
+        port: 443

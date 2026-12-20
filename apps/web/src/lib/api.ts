@@ -9,6 +9,7 @@ export const api = createApiClient({
   baseUrl: typeof window === "undefined" ? "http://localhost" : window.location.origin,
   getToken: () => auth.token,
   getOrgId: () => auth.orgId,
+  getCsrfToken: () => auth.csrfToken,
 });
 
 /** Data of a successful call, ApiError (RFC 9457) otherwise; 204 resolves to undefined. */
@@ -18,6 +19,7 @@ export async function call<T>(
   const result = await promise;
   if (result.response.ok) return result.data as T;
   const { status, statusText } = result.response;
+  if (status === 401 && auth.csrfToken) auth.onUnauthorized?.();
   throw new ApiError(status, toProblem(status, statusText, result.error));
 }
 
@@ -27,6 +29,7 @@ export async function call<T>(
  * `SyntaxError` from `resp.json()`.
  */
 async function failure(resp: Response): Promise<ApiError> {
+  if (resp.status === 401 && auth.csrfToken) auth.onUnauthorized?.();
   let body: unknown;
   if (/^application\/(problem\+)?json/i.test(resp.headers.get("content-type") ?? "")) {
     body = await resp.json().catch(() => undefined);
@@ -35,7 +38,10 @@ async function failure(resp: Response): Promise<ApiError> {
 }
 
 function headers(): Record<string, string> {
-  const h: Record<string, string> = { Authorization: `Bearer ${auth.token}` };
+  // bff mode: the session cookie authenticates, the CSRF token proves the request is ours
+  const h: Record<string, string> = auth.csrfToken
+    ? { "X-CSRF-Token": auth.csrfToken }
+    : { Authorization: `Bearer ${auth.token}` };
   if (auth.orgId) h["X-Org-Id"] = auth.orgId;
   return h;
 }

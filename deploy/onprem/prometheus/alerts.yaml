@@ -1,0 +1,61 @@
+# Example Prometheus alert rules for the on-prem bundle (T-33).
+#
+# Scrape the API's /metrics (set BOMAGENT_METRICS_ENABLED=true and, behind anything but a
+# private network, BOMAGENT_METRICS_TOKEN_FILE; Prometheus sends it with `authorization`).
+# Thresholds are starting points: tune them to your load. Check with:
+#   promtool check rules deploy/onprem/prometheus/alerts.yaml
+#
+# Scrape job (assumes the compose service name `app` and a token file):
+#   - job_name: bomagent
+#     metrics_path: /metrics
+#     authorization: { credentials_file: /etc/prometheus/bomagent-metrics-token }
+#     static_configs: [{ targets: ["app:8080"] }]
+# With BOMAGENT_ROLE=web / worker (split deployment) list every web AND worker instance as a
+# target: run and LLM metrics come from the workers, queue depth from the leading web process.
+groups:
+  - name: bomagent
+    rules:
+      - alert: BomagentScrapeAbsent
+        expr: absent(up{job="bomagent"} == 1)
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "No successful scrape of the BOM Agent API"
+          description: "The job `bomagent` has not been scraped for 5 minutes; the API is down or /metrics is unreachable."
+
+      - alert: BomagentQueueBacklog
+        expr: bomagent_queue_messages{state="ready"} > 100
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Queue {{ $labels.queue }} has a backlog"
+          description: "More than 100 messages have been waiting or in flight in {{ $labels.queue }} for 15 minutes: workers are down or too slow."
+
+      - alert: BomagentDeadLetters
+        expr: bomagent_queue_messages{state="dead"} > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Dead-lettered messages in {{ $labels.queue }}"
+          description: "Messages gave up after repeated delivery attempts. Inspect with `bomagent ops` and the worker logs."
+
+      - alert: BomagentRunFailureRatioHigh
+        expr: |
+          sum(increase(bomagent_runs_total{status="failed"}[30m]))
+            / clamp_min(sum(increase(bomagent_runs_total[30m])), 1) > 0.25
+          and sum(increase(bomagent_runs_total[30m])) >= 4
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 25% of agent runs failed in the last 30 minutes"
+          description: "Check the LLM gateway, the model endpoint and the worker logs."
+
+      - alert: BomagentLlmLatencyP95High
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, model) (rate(bomagent_llm_call_duration_s_bucket[10m]))) > 60
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "LLM p95 latency above 60 s for {{ $labels.model }}"
+          description: "The model endpoint or the GPU host is slow or saturated."

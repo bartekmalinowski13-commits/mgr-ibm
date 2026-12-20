@@ -51,6 +51,14 @@ async def create_organization(
     """The caller becomes the owner. Tenant creation runs with the platform role (the
     application role cannot create tenants); the audit event lands in the new tenant in
     the same transaction. A verified e-mail address is required."""
+    if not request.app.state.allow_organization_creation:
+        raise ProblemError(
+            403,
+            "Forbidden",
+            "organisations are created by the administrator of this installation"
+            " (BOMAGENT_ALLOW_ORGANIZATION_CREATION=false)",
+            slug="organization-creation-disabled",
+        )
     await require_verified_email(request, principal)
     owned = [m for m in await memberships(request, principal) if "owner" in m["roles"]]
     if len(owned) >= MAX_OWNED_ORGANIZATIONS:

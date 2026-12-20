@@ -119,3 +119,13 @@ describe("ProjectScreen versions", () => {
     expect(screen.queryByTestId("file-input")).toBeNull();
   });
 });
+
+describe("ProjectScreen parse report", () => {
+  it("offers a collapsible parse report under every parsed file", async () => {
+    revisions = [rev("r1", "v1", "frozen")];
+    renderScreen();
+    await screen.findByText("afe.kicad_sch");
+    const report = screen.getByTestId("parse-report");
+    expect(report.hasAttribute("open")).toBe(false);
+  });
+});

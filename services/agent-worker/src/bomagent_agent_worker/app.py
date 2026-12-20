@@ -19,6 +19,7 @@ from bomagent_common.messaging import (
     Handler,
     Message,
     Queue,
+    aclose_queue,
     consume_forever,
     consumer_queue,
     stop_consumer,
@@ -112,6 +113,8 @@ def _make_lifespan(settings: Settings, queue: Queue | None, handler: Handler) ->
             if task is not None:
                 await stop_consumer(task, stop, grace_s=settings.consumer_stop_grace_s)
             stop.set()
+            if queue is not None:
+                await aclose_queue(queue)  # the LISTEN connection, where the queue has one
             shutdown_telemetry()
 
     return lifespan

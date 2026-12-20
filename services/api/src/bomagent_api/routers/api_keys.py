@@ -31,7 +31,9 @@ async def list_keys(
 async def create_key(request: Request, ctx: OrgContext, body: ApiKeyCreate) -> ApiKeyCreated:
     """Not replayable with Idempotency-Key on purpose: the response holds a secret."""
     require(ctx, "apikey.manage")
-    return await service.create_key(request.app.state.engine, ctx, body)
+    return await service.create_key(
+        request.app.state.engine, ctx, body, max_days=request.app.state.api_key_max_days
+    )
 
 
 @router.post("/{key_id}/rotate", status_code=201, summary="Rotate an API key")

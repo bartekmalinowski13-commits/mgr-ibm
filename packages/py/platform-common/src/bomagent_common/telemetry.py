@@ -30,6 +30,7 @@ from opentelemetry.sdk.trace.export import (
 )
 
 from bomagent_common.logging import get_logger
+from bomagent_common.prometheus import PrometheusReader
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -43,6 +44,7 @@ _traced_engines: weakref.WeakSet[Engine] = weakref.WeakSet()
 _sql_warned = False
 log = get_logger(__name__)
 _metric_reader: InMemoryMetricReader | None = None
+_prometheus_reader: PrometheusReader | None = None
 #: seconds between metric exports to the collector
 METRIC_EXPORT_INTERVAL_MS = 30_000
 #: an unreachable collector must not hold up shutdown (container stop grace periods)
@@ -56,11 +58,19 @@ def metric_reader() -> InMemoryMetricReader:
     return _metric_reader
 
 
+def prometheus_reader() -> PrometheusReader | None:
+    """The reader behind ``/metrics``; None before :func:`configure_telemetry` ran."""
+    return _prometheus_reader
+
+
 def build_metric_readers(settings: ServiceSettings) -> list[MetricReader]:
     # the in-memory reader serves tests and diagnostics only; production keeps no extra copy
     readers: list[MetricReader] = (
         [InMemoryMetricReader()] if settings.environment in {"local", "test"} else []
     )
+    # pull-only and cheap: always attached, so ``/metrics`` is only a matter of the route
+    # (BOMAGENT_METRICS_ENABLED) and never of the order in which telemetry was configured
+    readers.append(PrometheusReader())
     if settings.otel_exporter_otlp_endpoint:
         from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 
@@ -78,7 +88,7 @@ def configure_telemetry(
     settings: ServiceSettings, *, extra_exporter: SpanExporter | None = None
 ) -> TracerProvider:
     """Install a global tracer provider for this process (idempotent)."""
-    global _provider, _metric_reader  # noqa: PLW0603 - process-wide singletons by design
+    global _provider, _metric_reader, _prometheus_reader  # noqa: PLW0603 - process-wide singletons by design
     if _provider is not None:
         if extra_exporter is not None:
             _provider.add_span_processor(SimpleSpanProcessor(extra_exporter))
@@ -105,6 +115,7 @@ def configure_telemetry(
     trace.set_tracer_provider(provider)
     readers = build_metric_readers(settings)
     _metric_reader = next((r for r in readers if isinstance(r, InMemoryMetricReader)), None)
+    _prometheus_reader = next((r for r in readers if isinstance(r, PrometheusReader)), None)
     otel_metrics.set_meter_provider(MeterProvider(resource=resource, metric_readers=readers))
     _provider = provider
     return provider

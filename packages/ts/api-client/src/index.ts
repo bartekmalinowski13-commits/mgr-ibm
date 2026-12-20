@@ -19,6 +19,8 @@ export interface ClientOptions {
   getToken: () => string | Promise<string>;
   /** Active organisation (X-Org-Id); omit for /v1/me and onboarding. */
   getOrgId?: () => string | undefined;
+  /** Cookie sessions (BFF mode): sent as `X-CSRF-Token`; an empty token sends no bearer header. */
+  getCsrfToken?: () => string | undefined;
   fetch?: typeof fetch;
 }
 
@@ -60,7 +62,10 @@ export function createApiClient(options: ClientOptions) {
   });
   const auth: Middleware = {
     async onRequest({ request }) {
-      request.headers.set("Authorization", `Bearer ${await options.getToken()}`);
+      const token = await options.getToken();
+      if (token || !options.getCsrfToken) request.headers.set("Authorization", `Bearer ${token}`);
+      const csrf = options.getCsrfToken?.();
+      if (csrf) request.headers.set("X-CSRF-Token", csrf);
       const org = options.getOrgId?.();
       if (org) request.headers.set("X-Org-Id", org);
       return request;

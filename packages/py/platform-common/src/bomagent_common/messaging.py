@@ -225,6 +225,137 @@ SQS_MAX_VISIBILITY_S = 12 * 3600
 _QUEUE_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")
 
 
+NOTIFY_CHANNEL = "bomagent_queue"
+LISTEN_BACKOFF_MIN_S = 0.5
+LISTEN_BACKOFF_MAX_S = 30.0
+LISTEN_LIVENESS_S = 30.0
+
+
+class _QueueListener:
+    """One ``LISTEN bomagent_queue`` connection per process and database (the registry is
+    keyed by the connection URL, so every consumer engine of the same database shares it),
+    serving every ``PostgresQueue`` receiver. It is a dedicated autocommit psycopg connection
+    opened with the consumer engine's URL and role (never a pooled connection, no transaction
+    held open, no table access, so RLS is not involved). A notification (payload = queue name,
+    never tenant data) only sets the events of that queue's waiters and wakes them early: a
+    lost connection or a missed notification costs at most one poll interval. Reconnects with
+    back-off (reset once the connection survived a liveness interval); every (re)connect wakes
+    all waiters once. The intervals and the sleep are injectable for tests."""
+
+    def __init__(
+        self,
+        conninfo: str,
+        *,
+        liveness_s: float | None = None,
+        backoff_min_s: float | None = None,
+        backoff_max_s: float | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._conninfo = conninfo  # holds the password: never logged, never exposed
+        self._liveness_s = LISTEN_LIVENESS_S if liveness_s is None else liveness_s
+        self._backoff_min_s = LISTEN_BACKOFF_MIN_S if backoff_min_s is None else backoff_min_s
+        self._backoff_max_s = LISTEN_BACKOFF_MAX_S if backoff_max_s is None else backoff_max_s
+        self._sleep = sleep
+        self._waiters: dict[str, set[asyncio.Event]] = defaultdict(set)
+        self._owners: set[int] = set()
+        self._task: asyncio.Task[None] | None = None
+        self._conn: Any = None
+        self.connects = 0  # successful LISTEN setups (observability / tests)
+        self.probes = 0  # successful liveness probes
+        self.loop = asyncio.get_running_loop()
+
+    @staticmethod
+    def conninfo_of(engine: AsyncEngine) -> str:
+        url = engine.url.set(drivername="postgresql")
+        return url.render_as_string(hide_password=False)
+
+    def attach(self, owner: object) -> None:
+        self._owners.add(id(owner))
+
+    def detach(self, owner: object) -> bool:
+        """Forget ``owner``; True when nobody uses the listener any more."""
+        self._owners.discard(id(owner))
+        return not self._owners
+
+    def subscribe(self, queue: str) -> asyncio.Event:
+        event = asyncio.Event()
+        self._waiters[queue].add(event)
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._run(), name="queue-listener")
+        return event
+
+    def unsubscribe(self, queue: str, event: asyncio.Event) -> None:
+        self._waiters[queue].discard(event)
+
+    def _wake(self, queue: str | None) -> None:
+        for name, events in self._waiters.items():
+            if queue is None or name == queue:
+                for event in events:
+                    event.set()
+
+    async def _run(self) -> None:
+        import psycopg
+
+        backoff = self._backoff_min_s
+        while True:
+            try:
+                async with await psycopg.AsyncConnection.connect(
+                    self._conninfo, autocommit=True, connect_timeout=10
+                ) as conn:
+                    self._conn = conn
+                    await conn.execute(f"LISTEN {NOTIFY_CHANNEL}")
+                    self.connects += 1
+                    self._wake(None)  # anything sent while we were not listening
+                    while True:
+                        async for note in conn.notifies(timeout=self._liveness_s):
+                            self._wake(note.payload)
+                        await conn.execute("SELECT 1")  # liveness probe, raises when lost
+                        self.probes += 1
+                        backoff = self._backoff_min_s  # the connection survived an interval
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # never log the exception text: it may carry connection details
+                log.warning("queue_listen_lost", error=type(exc).__name__, retry_in_s=backoff)
+            finally:
+                self._conn = None
+            await self._sleep(backoff)
+            backoff = min(backoff * 2, self._backoff_max_s)
+
+    async def kill_connection(self) -> None:
+        """Close the LISTEN connection (test hook; the loop then reconnects)."""
+        conn = self._conn
+        if conn is not None:
+            await conn.close()
+
+    async def aclose(self) -> None:
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+
+# one listener per database URL (not per engine: ids are reused after GC and every queue of
+# a worker process builds its own engine); an in-memory key only, never logged or exposed
+_LISTENERS: dict[str, _QueueListener] = {}
+
+
+def _listener_for(engine: AsyncEngine) -> _QueueListener:
+    key = _QueueListener.conninfo_of(engine)
+    listener = _LISTENERS.get(key)
+    if listener is None or listener.loop is not asyncio.get_running_loop():
+        listener = _LISTENERS[key] = _QueueListener(key)
+    return listener
+
+
+async def aclose_queue(queue: object) -> None:
+    """Close what a queue holds open (the LISTEN connection), where it has ``aclose``."""
+    aclose = getattr(queue, "aclose", None)
+    if aclose is not None:
+        await aclose()
+
+
 class PostgresQueue:
     """Queue in ``app.queue_messages`` (migration 0013) with SQS semantics.
 
@@ -239,6 +370,10 @@ class PostgresQueue:
     * Rows are claimed with ``FOR UPDATE SKIP LOCKED``: concurrent consumers (threads,
       processes, machines) never receive the same message at the same time.
     * ``receive(wait_seconds=...)`` long-polls by re-querying every ``poll_interval_s``.
+    * ``notify=True`` (``BOMAGENT_QUEUE_NOTIFY``; off by default because transaction poolers
+      break LISTEN): ``send`` also runs ``pg_notify('bomagent_queue', <queue name>)`` in its
+      transaction and waiting receivers wake on it instead of sleeping the full poll
+      interval. Only an optimisation - polling stays the source of truth.
     """
 
     def __init__(
@@ -250,6 +385,7 @@ class PostgresQueue:
         visibility_timeout_s: float = 900.0,
         max_receive_count: int = 5,
         poll_interval_s: float = 1.0,
+        notify: bool = False,
     ) -> None:
         if not _QUEUE_NAME.fullmatch(name):
             raise ValueError(f"invalid queue name {name!r}")
@@ -259,6 +395,21 @@ class PostgresQueue:
         self._visibility = visibility_timeout_s
         self._max_receive = max_receive_count
         self._poll = poll_interval_s
+        self._notify = notify
+        self._listener: _QueueListener | None = None
+
+    def _listener_for_tests(self) -> _QueueListener | None:
+        return self._listener
+
+    async def aclose(self) -> None:
+        """Stop the shared LISTEN connection (idempotent; polling keeps working)."""
+        listener, self._listener = self._listener, None
+        if listener is not None and listener.detach(self):
+            # last queue on this database: stop the shared connection
+            for key, known in list(_LISTENERS.items()):
+                if known is listener:
+                    del _LISTENERS[key]
+            await listener.aclose()
 
     def _engine(self, side: str) -> AsyncEngine:
         engine = self._producer if side == "producer" else self._consumer
@@ -283,6 +434,11 @@ class PostgresQueue:
                     "m": message.model_dump_json(),
                 },
             )
+            if self._notify:
+                # delivered on commit; the payload is the queue name, never message content
+                await conn.execute(
+                    text("SELECT pg_notify(:c, :q)"), {"c": NOTIFY_CHANNEL, "q": self.name}
+                )
 
     async def _receive_once(self, max_messages: int) -> list[Received]:
         async with platform_transaction(self._engine("consumer")) as conn:
@@ -328,11 +484,26 @@ class PostgresQueue:
 
     async def receive(self, *, max_messages: int = 10, wait_seconds: int = 10) -> list[Received]:
         deadline = time.monotonic() + max(wait_seconds, 0)
-        while True:
-            out = await self._receive_once(max_messages)
-            if out or time.monotonic() >= deadline:
-                return out
-            await asyncio.sleep(min(self._poll, max(deadline - time.monotonic(), 0)))
+        if not (self._notify and wait_seconds > 0):
+            while True:
+                out = await self._receive_once(max_messages)
+                if out or time.monotonic() >= deadline:
+                    return out
+                await asyncio.sleep(min(self._poll, max(deadline - time.monotonic(), 0)))
+        listener = self._listener = _listener_for(self._engine("consumer"))
+        listener.attach(self)
+        event = listener.subscribe(self.name)  # before the query: no wake-up can slip between
+        try:
+            while True:
+                event.clear()
+                out = await self._receive_once(max_messages)
+                if out or time.monotonic() >= deadline:
+                    return out
+                timeout = min(self._poll, max(deadline - time.monotonic(), 0))
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(event.wait(), timeout)
+        finally:
+            listener.unsubscribe(self.name, event)
 
     async def ack(self, received: Received) -> None:
         """Delete the message - only while ``received`` is its latest delivery (a stale
@@ -429,6 +600,7 @@ def make_queue(
             visibility_timeout_s=QUEUE_VISIBILITY_S.get(name, 900.0),
             max_receive_count=MAX_RECEIVE_COUNT,
             poll_interval_s=settings.queue_poll_interval_s,
+            notify=settings.queue_notify,
         )
     if sqs_url:
         return SqsQueue(sqs_url, region=settings.aws_region, endpoint_url=settings.aws_endpoint_url)
