@@ -78,6 +78,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: "prod"
 - name: BOMAGENT_QUEUE_BACKEND
   value: "postgres"
+# LISTEN/NOTIFY wake-up (T-38); needs a direct Postgres connection, not a transaction pooler
+- name: BOMAGENT_QUEUE_NOTIFY
+  value: "true"
 - name: BOMAGENT_AUTH_MODE
   value: "oidc"
 - name: BOMAGENT_OIDC_ISSUER
