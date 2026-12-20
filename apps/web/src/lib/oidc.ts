@@ -6,6 +6,7 @@
  * ID token is sent to the API as the bearer token; the API verifies issuer, audience,
  * expiry and the verified e-mail. Locally `/config.json` is absent and the mock IdP is used.
  */
+import type { BffConfig } from "./bff";
 import type { Session } from "./session";
 
 /** Generic OIDC provider (the server contract of the all-in-one `/config.json`). */
@@ -35,6 +36,7 @@ export type OidcConfig = GenericOidcConfig | CognitoOidcConfig;
 export type AuthConfig =
   | { mode: "local" }
   | OidcConfig
+  | BffConfig
   | { mode: "supabase"; url: string; anonKey: string; providers?: string[] };
 
 const VERIFIER = "bomagent.pkce.verifier";

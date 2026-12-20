@@ -24,6 +24,22 @@ describe("api client", () => {
     expect(seen[0]?.url).toContain("limit=10");
   });
 
+  it("cookie mode: no Authorization header for an empty token, CSRF token when given", async () => {
+    const seen: Request[] = [];
+    const client = createApiClient({
+      baseUrl: "https://api.example.eu",
+      getToken: () => "",
+      getCsrfToken: () => "csrf-1",
+      fetch: async (input) => {
+        seen.push(input as Request);
+        return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+      },
+    });
+    await client.GET("/v1/me");
+    expect(seen[0]?.headers.has("authorization")).toBe(false);
+    expect(seen[0]?.headers.get("x-csrf-token")).toBe("csrf-1");
+  });
+
   it("throws ApiError with problem details", async () => {
     const client = createApiClient({
       baseUrl: "https://api.example.eu",

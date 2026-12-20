@@ -30,3 +30,4 @@ Format: Context → Decision → Consequences → Alternatives considered. Statu
 | [0024](0024-local-llm-serving-egress-policy.md) | Local LLM serving and an egress policy for model calls (proposed) |
 | [0025](0025-air-gapped-distribution-updates.md) | Air-gapped distribution, supply-chain evidence, updates and secrets on-prem (proposed) |
 | [0026](0026-parser-isolation-service.md) | Parser isolation service without network (proposed) |
+| [0027](0027-bff-session.md) | Backend-for-frontend session (HttpOnly cookie) instead of tokens in the browser (proposed) |

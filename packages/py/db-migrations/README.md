@@ -65,6 +65,11 @@ PostgreSQL queue of the Supabase pilot): SELECT/DELETE and UPDATE of the deliver
 only (`visible_at`, `receive_count`, `receipt`, `dead_at`), no INSERT. The app role may
 only INSERT queue rows of its own tenant (no SELECT). Rationale in the migration docstring.
 
+Since 0018 `app.auth_sessions` (browser sessions of `BOMAGENT_AUTH_SESSION=bff`, ADR-0027) is a
+platform table without tenant data: only `bomagent_platform` has privileges (one named policy, RLS
+forced), the app role has none. The session id is stored as its SHA-256, the provider's refresh
+token encrypted. Isolation test: `tests/isolation/test_auth_sessions_isolation.py`.
+
 ## Adding a tenant table
 
 Use `bomagent_migrations.rls.tenant_table_rls("schema.table")` and add isolation tests in

@@ -24,6 +24,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import Depends, Header, Request
 from jwt import PyJWKClient
+from jwt.exceptions import PyJWKClientConnectionError
 from sqlalchemy import text
 
 from bomagent_api.sso import join_on_first_sign_in, require_sso_if_enforced
@@ -37,6 +38,8 @@ ASYMMETRIC_ALGORITHMS = frozenset(
     {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
 )
 API_KEY_PREFIX = "bomk_"
+#: cookie of the server-side browser session (BFF mode, ADR-0027); ``__Host-``: Secure, Path=/
+SESSION_COOKIE = "__Host-bomagent_session"
 LOCAL_ISSUER = "https://local-idp.bomagent.invalid"
 
 
@@ -143,6 +146,11 @@ class TokenVerifier:
         )
 
     def verify(self, token: str) -> Principal:
+        return self.verify_claims(token)[0]
+
+    def verify_claims(self, token: str) -> tuple[Principal, Mapping[str, Any]]:
+        """:meth:`verify`, plus the verified claims (the BFF sign-in checks ``nonce`` and
+        ``exp`` of the ID token it received)."""
         try:
             key = (
                 self._jwk_client.get_signing_key_from_jwt(token).key
@@ -157,13 +165,20 @@ class TokenVerifier:
                 issuer=self.issuer,
                 options={"require": ["exp", "sub", "iss"]},
             )
+        except PyJWKClientConnectionError as exc:  # keys not fetchable: not the token's fault
+            raise ProblemError(
+                503,
+                "Service Unavailable",
+                "the identity provider's keys could not be fetched; try again",
+                slug="idp-unavailable",
+            ) from exc
         except jwt.PyJWTError as exc:
             raise ProblemError(
                 401, "Unauthorized", "invalid or expired token", slug="invalid-token"
             ) from exc
         names = (claim(claims, path) for path in self.name_claims)
         email = claim(claims, self.email_claim)
-        return Principal(
+        principal = Principal(
             sub=str(claims["sub"]),
             email=str(email) if isinstance(email, str) else "",
             name=next((str(n) for n in names if isinstance(n, str) and n), ""),
@@ -173,6 +188,7 @@ class TokenVerifier:
             identity_provider=_identity_provider(claims.get("identities")),
             mfa=mfa_from_claims(claims, self.mfa_amr_values),
         )
+        return principal, claims
 
 
 class OidcSettings(Protocol):
@@ -253,9 +269,34 @@ def _bearer(authorization: str | None) -> str:
     return authorization.split(" ", 1)[1].strip()
 
 
+class CookieSessions(Protocol):
+    """Server-side browser sessions (``BOMAGENT_AUTH_SESSION=bff``, ADR-0027).
+
+    ``principal`` is called only for a request without an ``Authorization`` header. It returns
+    the signed-in user, ``None`` when there is no valid session, and raises ``ProblemError``
+    403 when a state-changing request fails the CSRF or origin check."""
+
+    async def principal(self, request: Request) -> Principal | None: ...
+
+
+async def _cookie_principal(request: Request, authorization: str | None) -> Principal | None:
+    """The user of the session cookie; ``None`` when this request is not cookie-authenticated
+    (an ``Authorization`` header always wins, so API keys and the CLI are unchanged)."""
+    sessions: CookieSessions | None = getattr(request.app.state, "cookie_sessions", None)
+    if sessions is None or authorization:
+        return None
+    principal = await sessions.principal(request)
+    if principal is None:
+        raise ProblemError(401, "Unauthorized", "missing bearer token", slug="missing-token")
+    return principal
+
+
 async def current_principal(
     request: Request, authorization: Annotated[str | None, Header()] = None
 ) -> Principal:
+    cookie_user = await _cookie_principal(request, authorization)
+    if cookie_user is not None:
+        return cookie_user
     token = _bearer(authorization)
     if token.startswith(API_KEY_PREFIX):
         raise ProblemError(
@@ -402,8 +443,10 @@ async def org_context(
 ) -> Any:
     """Dependency: the active organisation as TenantContext. A user token needs
     ``X-Org-Id`` and a membership (403 otherwise); an API key is bound to its own
-    organisation (``X-Org-Id`` optional, must match)."""
-    token = _bearer(authorization)
+    organisation (``X-Org-Id`` optional, must match). In ``bff`` mode a request without
+    ``Authorization`` is authenticated by the session cookie instead."""
+    principal = await _cookie_principal(request, authorization)
+    token = "" if principal is not None else _bearer(authorization)
     if token.startswith(API_KEY_PREFIX):
         key_ctx = await api_key_context(request, token)
         if x_org_id and x_org_id != str(key_ctx.tenant_id):
@@ -414,7 +457,8 @@ async def org_context(
         with tenant_scope(key_ctx):
             yield key_ctx
         return
-    principal = await _verify_user(request, token)
+    if principal is None:
+        principal = await _verify_user(request, token)
     if not x_org_id:
         raise ProblemError(400, "Bad Request", "header X-Org-Id is required", slug="org-required")
     try:

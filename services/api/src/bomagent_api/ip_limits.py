@@ -28,6 +28,7 @@ from dataclasses import dataclass
 
 from fastapi import FastAPI, Request, Response
 
+from bomagent_api.auth import SESSION_COOKIE
 from bomagent_common.logging import get_logger
 from bomagent_common.problems import ProblemError, problem_response
 from bomagent_common.request_origin import AuditIpMode, parse_ip, source_ip_scope
@@ -284,7 +285,9 @@ def install_ip_limits(
     ) -> Response:
         path = request.url.path
         if path.startswith("/v1/"):
-            has_credentials = "authorization" in request.headers
+            has_credentials = (
+                "authorization" in request.headers or SESSION_COOKIE in request.cookies
+            )
             ip = client_ip(request, header, trusted_proxies)
             failure_rules = []
             for rule in rules:

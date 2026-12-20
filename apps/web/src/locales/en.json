@@ -25,6 +25,7 @@
     "callbackError": "Sign-in could not be completed (the link expired or was already used).",
     "retry": "Sign in again",
     "continue": "Continue",
+    "bffNote": "You sign in at your organisation's identity provider. The session stays on the server: this browser keeps no access token.",
     "reset": {
       "title": "Set a new password",
       "lead": "Enter a new password for your account.",
@@ -565,6 +566,7 @@
     "internal": "Something went wrong on our side. Try again in a moment; if it keeps happening, contact support.",
     "invalid-cursor": "The list position has expired. Reload the list.",
     "invalid-reference": "The reference BOM must be a CSV file with a designator column (for example Reference) and at least one line.",
+    "idp-unavailable": "The sign-in service is temporarily unavailable. Try again in a moment.",
     "invalid-token": "Your session has expired. Sign in again.",
     "invitation-pending": "A pending invitation for this person already exists.",
     "last-owner": "An organisation must keep at least one owner.",

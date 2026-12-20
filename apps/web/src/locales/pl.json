@@ -25,6 +25,7 @@
     "callbackError": "Nie udało się dokończyć logowania (link wygasł albo został już użyty).",
     "retry": "Zaloguj się ponownie",
     "continue": "Dalej",
+    "bffNote": "Logujesz się u dostawcy tożsamości Twojej organizacji. Sesja zostaje na serwerze: ta przeglądarka nie przechowuje żadnego tokenu dostępu.",
     "reset": {
       "title": "Ustaw nowe hasło",
       "lead": "Wpisz nowe hasło do swojego konta.",
@@ -583,6 +584,7 @@
     "internal": "Wystąpił błąd po naszej stronie. Spróbuj ponownie za chwilę; jeśli błąd się powtarza, skontaktuj się z pomocą techniczną.",
     "invalid-cursor": "Pozycja na liście wygasła. Odśwież listę.",
     "invalid-reference": "BOM referencyjny musi być plikiem CSV z kolumną oznaczeń (np. Reference) i co najmniej jedną linią.",
+    "idp-unavailable": "Usługa logowania jest chwilowo niedostępna. Spróbuj ponownie za chwilę.",
     "invalid-token": "Sesja wygasła. Zaloguj się ponownie.",
     "invitation-pending": "Zaproszenie dla tej osoby już oczekuje.",
     "last-owner": "Organizacja musi mieć co najmniej jednego właściciela.",

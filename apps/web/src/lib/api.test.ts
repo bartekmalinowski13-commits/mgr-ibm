@@ -69,3 +69,19 @@ describe("error bodies that are not RFC 9457 (I-1)", () => {
     expect(() => problemMessage(err)).not.toThrow();
   });
 });
+
+describe("cookie (bff) requests", () => {
+  it("send the CSRF header and no Authorization header", async () => {
+    const { auth } = await import("./session");
+    const fetchMock = vi.fn(async () => new Response("a,b", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    auth.token = "";
+    auth.csrfToken = "csrf-1";
+    auth.orgId = "org-1";
+    await downloadCsv("run-1");
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(init.headers).toEqual({ "X-CSRF-Token": "csrf-1", "X-Org-Id": "org-1" });
+    auth.csrfToken = undefined;
+    auth.orgId = undefined;
+  });
+});

@@ -204,6 +204,14 @@ async def test_anonymous_bucket_does_not_apply_to_authenticated_requests():
             assert (await c.get("/v1/projects", headers=authed)).status_code == 200
 
 
+async def test_a_session_cookie_counts_as_credentials_for_the_anonymous_bucket():
+    """BFF mode (ADR-0027): the browser sends a cookie, not an Authorization header."""
+    async with _client(_app(RULES)) as c:
+        h = {"Fly-Client-IP": "203.0.113.9", "Cookie": "__Host-bomagent_session=abc"}
+        for _ in range(10):
+            assert (await c.get("/v1/projects", headers=h)).status_code == 200
+
+
 async def test_tokens_return_with_time_and_health_checks_are_never_limited():
     clock = Clock()
     async with _client(_app(RULES, clock=clock)) as c:
