@@ -46,6 +46,12 @@ An opt-in mode `BOMAGENT_AUTH_SESSION=bff` (default `spa`: today's behaviour, un
   errors and 5xx keep it and answer the request with 503 `idp-unavailable` (the SPA signs out on 401 only); the
   next request retries until the absolute expiry. A refresh response without `id_token` (optional, OIDC Core 12.2)
   keeps the session's identity and extends it by `expires_in` (60 s to 1 h, default 5 min).
+- A JWKS fetch failure while verifying a refreshed ID token is transient too (503, session kept); a token that
+  fails verification (signature, `iss`, `aud`, `nonce`, another `sub`) revokes.
+- Revocation latency: a user disabled at the provider keeps a session until the ID token (or, without one, the
+  `expires_in` window of at most 1 h) runs out and the refresh is refused. A misconfigured client
+  (`invalid_client`, not `invalid_grant`) is not treated as a dead refresh token: requests answer 503 until the
+  session's absolute expiry.
 - The `iss` authorization-response parameter (RFC 9207) is checked when the provider sends it.
 
 ## Alternatives considered

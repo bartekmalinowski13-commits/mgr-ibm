@@ -534,6 +534,36 @@ async def test_concurrent_requests_refresh_once_and_leave_no_lock_behind(env, pl
     assert fake.refresh_tokens_seen == ["refresh-1"]
 
 
+async def test_a_jwks_outage_during_refresh_keeps_the_session(env, platform_engine, monkeypatch):
+    from jwt.exceptions import PyJWKClientConnectionError
+
+    client, fake = env
+    await sign_in(client, fake)
+    sid = client.cookies[SESSION_COOKIE]
+    await backdate(platform_engine, sid, id_expires_at="1 minute")
+    verifier = client.app.state.verifier  # type: ignore[attr-defined]
+
+    class DownJwks:
+        def get_signing_key_from_jwt(self, token: str) -> Any:
+            raise PyJWKClientConnectionError("jwks unreachable")
+
+    with monkeypatch.context() as m:
+        m.setattr(verifier, "_jwk_client", DownJwks())
+        assert (await client.get("/v1/me")).status_code == 503
+    assert (await session_row(platform_engine, sid)).revoked_at is None
+    assert (await client.get("/v1/me")).status_code == 200  # JWKS back: the retry succeeds
+
+
+async def test_a_refreshed_id_token_of_another_user_revokes(env, platform_engine):
+    client, fake = env
+    await sign_in(client, fake)
+    sid = client.cookies[SESSION_COOKIE]
+    await backdate(platform_engine, sid, id_expires_at="1 minute")
+    fake.sub = "someone-else"  # the refresh answers with a token of another subject
+    assert (await client.get("/v1/me")).status_code == 401
+    assert (await session_row(platform_engine, sid)).revoked_at is not None
+
+
 async def test_a_refresh_response_without_an_id_token_keeps_the_identity(env, platform_engine):
     client, fake = env
     await sign_in(client, fake)

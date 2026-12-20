@@ -517,6 +517,14 @@ class BffSessions:
                         new_refresh if isinstance(new_refresh, str) and new_refresh else None,
                         id_exp,
                     )
+                except ProblemError as exc:
+                    if (
+                        exc.problem.status == 503
+                    ):  # e.g. the JWKS could not be fetched: not the token's fault
+                        return self._refresh_unavailable(exc)
+                    log.warning("bff_refresh_failed", error=type(exc).__name__)
+                    await self.store.revoke(session_id)
+                    return None
                 except Exception as exc:  # a verified-bad answer: fail closed
                     log.warning("bff_refresh_failed", error=type(exc).__name__)
                     await self.store.revoke(session_id)

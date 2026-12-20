@@ -24,6 +24,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import Depends, Header, Request
 from jwt import PyJWKClient
+from jwt.exceptions import PyJWKClientConnectionError
 from sqlalchemy import text
 
 from bomagent_api.sso import join_on_first_sign_in, require_sso_if_enforced
@@ -164,6 +165,13 @@ class TokenVerifier:
                 issuer=self.issuer,
                 options={"require": ["exp", "sub", "iss"]},
             )
+        except PyJWKClientConnectionError as exc:  # keys not fetchable: not the token's fault
+            raise ProblemError(
+                503,
+                "Service Unavailable",
+                "the identity provider's keys could not be fetched; try again",
+                slug="idp-unavailable",
+            ) from exc
         except jwt.PyJWTError as exc:
             raise ProblemError(
                 401, "Unauthorized", "invalid or expired token", slug="invalid-token"
