@@ -57,6 +57,7 @@ Names only - values are project-specific. **Secret** = set with `fly secrets set
 | `BOMAGENT_DB_POOL_SIZE` | no | app-role pool (default 5, +5 overflow); the platform role uses 2 (+2) |
 | `BOMAGENT_QUEUE_BACKEND` | no | `postgres` (the only value the all-in-one accepts; also the default) |
 | `BOMAGENT_QUEUE_WAIT_SECONDS`, `BOMAGENT_QUEUE_POLL_INTERVAL_S` | no | long-poll window (5 s) and re-query interval (1 s) |
+| `BOMAGENT_QUEUE_NOTIFY` | no | keep `false` (default): the transaction pooler breaks `LISTEN`; the queue polls |
 | `BOMAGENT_DEAD_LETTER_RETENTION_S` | no | dead queue rows are deleted after 14 days |
 | `BOMAGENT_SUPABASE_URL` | no | `https://<project-ref>.supabase.co`; issuer and JWKS URL are derived from it |
 | `BOMAGENT_SUPABASE_ANON_KEY` | no | anon / publishable key, served to the SPA in `/config.json` (public by design) |

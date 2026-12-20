@@ -152,6 +152,7 @@ def test_the_application_settings_are_the_on_prem_ones() -> None:
         env = _environment(SERVICES[name])
         assert env["BOMAGENT_ENVIRONMENT"] == "prod"
         assert env["BOMAGENT_QUEUE_BACKEND"] == "postgres"
+        assert env["BOMAGENT_QUEUE_NOTIFY"] == "true"
         assert env["BOMAGENT_EGRESS_POLICY"] == "local-only"
         assert env["BOMAGENT_AUTH_MODE"] == "oidc"
         assert env["BOMAGENT_OBJECT_STORE_DIR"] == "/var/lib/bomagent/objects"

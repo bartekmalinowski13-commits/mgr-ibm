@@ -51,6 +51,7 @@ from bomagent_common.messaging import (
     Handler,
     PostgresQueue,
     Queue,
+    aclose_queue,
     consume_forever,
     make_queue,
 )
@@ -584,11 +585,15 @@ class _Workers:
         self._stop.set()
         if not self.tasks:
             return
-        _, pending = await asyncio.wait(self.tasks, timeout=grace_s)
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        self.tasks.clear()
+        try:
+            _, pending = await asyncio.wait(self.tasks, timeout=grace_s)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            self.tasks.clear()
+        finally:
+            for queue in self._queues.values():
+                await aclose_queue(queue)  # the shared LISTEN connection, where there is one
 
 
 def _wrap_lifespan(app: FastAPI, workers: _Workers, posture: dict[str, str | bool]) -> None:

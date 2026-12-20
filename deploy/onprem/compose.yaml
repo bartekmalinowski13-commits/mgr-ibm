@@ -27,6 +27,7 @@ x-app: &app
 x-app-env: &app-env
   BOMAGENT_ENVIRONMENT: prod
   BOMAGENT_QUEUE_BACKEND: postgres
+  BOMAGENT_QUEUE_NOTIFY: "true"  # LISTEN/NOTIFY wake-up; direct Postgres connection, no pooler
   BOMAGENT_AUTH_MODE: oidc
   BOMAGENT_OIDC_ISSUER: "${BOMAGENT_OIDC_ISSUER:?set the identity provider issuer in .env}"
   BOMAGENT_OIDC_CLIENT_ID: "${BOMAGENT_OIDC_CLIENT_ID:?set the OIDC client id in .env}"
