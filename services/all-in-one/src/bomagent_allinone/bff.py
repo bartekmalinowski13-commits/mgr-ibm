@@ -19,7 +19,8 @@ response body.
 The session lives in ``app.auth_sessions`` (a platform table, no tenant data): the SHA-256 of
 the id, the identity claims, the provider's refresh token encrypted with the session key, an
 idle and an absolute expiry. When the ID token has expired the refresh token is used on the
-server; when that fails the session is revoked.
+server; a definitive refusal (``invalid_grant``) revokes the session, a transient failure
+answers 503 and is retried by the next request.
 
 Authentication of ``/v1`` requests plugs in through ``app.state.cookie_sessions``
 (:class:`bomagent_api.auth.CookieSessions`): a request without an ``Authorization`` header is
@@ -373,6 +374,24 @@ def _cookie_value(request: Request, name: str) -> str | None:
     return value if value and len(value) <= MAX_COOKIE_VALUE else None
 
 
+def _is_invalid_grant(resp: httpx.Response) -> bool:
+    """RFC 6749 5.2: the one answer that says the refresh token is dead (HTTP 400)."""
+    if resp.status_code != 400:
+        return False
+    try:
+        body = resp.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("error") == "invalid_grant"
+
+
+def _access_window(expires_in: object) -> float:
+    """Seconds to trust the session after a refresh without an ID token (60 s .. 1 h)."""
+    if isinstance(expires_in, int | float) and not isinstance(expires_in, bool):
+        return min(max(float(expires_in), 60.0), 3600.0)
+    return 300.0
+
+
 def _id_exp(claims: Mapping[str, Any]) -> float:
     exp = claims.get("exp")
     if isinstance(exp, bool) or not isinstance(exp, int | float):
@@ -397,7 +416,7 @@ class BffSessions:
         self._verifier_of = verifier_of
         self._engine = engine
         self.allowed_origins = allowed_origins
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: dict[str, tuple[asyncio.Lock, int]] = {}  # lock, users (holder + waiters)
 
     # -------------------------------------------------- CookieSessions (API auth hook)
 
@@ -431,9 +450,28 @@ class BffSessions:
         if not hmac.compare_digest(given.encode(), self.keys.csrf_token(session_id).encode()):
             raise problem
 
-    async def _refresh(self, session_id: str, row: SessionRow) -> SessionRow | None:
-        """Swap the refresh token for a new ID token on the server; a failure ends the session."""
-        lock = self._locks.setdefault(row.id_hash, asyncio.Lock())
+    def _acquire(self, key: str) -> asyncio.Lock:
+        lock, users = self._locks.get(key) or (asyncio.Lock(), 0)
+        self._locks[key] = (lock, users + 1)
+        return lock
+
+    def _release(self, key: str) -> None:
+        lock, users = self._locks[key]
+        if users <= 1:
+            del self._locks[key]  # nobody holds or waits for this lock any more
+        else:
+            self._locks[key] = (lock, users - 1)
+
+    async def _refresh(self, session_id: str, row: SessionRow) -> SessionRow | None:  # noqa: PLR0911 - one exit per outcome
+        """Swap the refresh token for a new ID token on the server.
+
+        Only a definitive answer of the provider ends the session (``invalid_grant``, an ID token
+        that fails verification, another user). A transient failure (network error, timeout, 5xx,
+        unparsable answer) keeps the session and answers this request with 503
+        ``idp-unavailable``; the next request retries, bounded by the session's absolute expiry.
+        503 and not 401: the SPA signs the user out on 401 only.
+        """
+        lock = self._acquire(row.id_hash)
         try:
             async with lock:
                 current = await self.store.load(session_id)  # another request may have done it
@@ -453,23 +491,49 @@ class BffSessions:
                     tokens = await self.provider.token_request(
                         {"grant_type": "refresh_token", "refresh_token": refresh.decode()}
                     )
-                    principal, claims = await self._verify(tokens)
-                    if principal.sub != current.principal.sub:
-                        raise ValueError("refreshed ID token belongs to another user")  # noqa: TRY301 - caught by the broad fail-closed handler
-                    new_refresh = tokens.get("refresh_token")
+                except httpx.HTTPStatusError as exc:
+                    if _is_invalid_grant(exc.response):
+                        log.info("bff_refresh_refused", status=exc.response.status_code)
+                        await self.store.revoke(session_id)
+                        return None
+                    return self._refresh_unavailable(exc)
+                except (httpx.HTTPError, ValueError, TypeError, OSError) as exc:
+                    return self._refresh_unavailable(exc)
+                new_refresh = tokens.get("refresh_token")
+                try:
+                    if tokens.get("id_token"):
+                        principal, claims = await self._verify(tokens)
+                        if principal.sub != current.principal.sub:
+                            raise ValueError("refreshed ID token belongs to another user")  # noqa: TRY301 - caught by the fail-closed handler
+                        id_exp = _id_exp(claims)
+                    else:
+                        # OIDC Core 12.2: the ID token of a refresh response is optional. Keep
+                        # the identity of the session and extend the window briefly.
+                        principal = current.principal
+                        id_exp = time.time() + _access_window(tokens.get("expires_in"))
                     await self.store.renew(
                         current,
                         principal,
                         new_refresh if isinstance(new_refresh, str) and new_refresh else None,
-                        _id_exp(claims),
+                        id_exp,
                     )
-                except Exception as exc:  # the provider refused or is unreachable: fail closed
+                except Exception as exc:  # a verified-bad answer: fail closed
                     log.warning("bff_refresh_failed", error=type(exc).__name__)
                     await self.store.revoke(session_id)
                     return None
                 return SessionRow(current.id_hash, principal, current.refresh_token_enc, False)
         finally:
-            self._locks.pop(row.id_hash, None)
+            self._release(row.id_hash)
+
+    @staticmethod
+    def _refresh_unavailable(exc: Exception) -> SessionRow:
+        log.warning("bff_refresh_unavailable", error=type(exc).__name__)
+        raise ProblemError(
+            503,
+            "Service Unavailable",
+            "the identity provider could not be reached; try again",
+            slug="idp-unavailable",
+        ) from exc
 
     async def _verify(self, tokens: Mapping[str, Any]) -> tuple[Principal, Mapping[str, Any]]:
         id_token = tokens.get("id_token")
@@ -558,6 +622,9 @@ class BffSessions:
             return self._failure("no-login")
         if "error" in params:
             return self._failure("provider-error")
+        iss = params.get("iss")  # RFC 9207: present only when the provider supports it
+        if iss is not None and iss.rstrip("/") != self.provider.issuer:
+            return self._failure("iss")
         code, state = params.get("code"), params.get("state", "")
         if not code or not hmac.compare_digest(state.encode(), login["s"].encode()):
             return self._failure("state")

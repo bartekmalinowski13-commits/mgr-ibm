@@ -49,6 +49,7 @@ class FakeIdp:
         self.issue_refresh = True
         self.fail_exchange = False
         self.fail_refresh = False
+        self.refresh_mode = "ok"  # ok | 500 | timeout | no_id_token
         self.refresh_tokens_seen: list[str] = []
         self.exchanges: list[dict[str, str]] = []
 
@@ -86,6 +87,12 @@ class FakeIdp:
                 self.refresh_tokens_seen.append(form["refresh_token"])
                 if self.fail_refresh:
                     return httpx.Response(400, json={"error": "invalid_grant"})
+                if self.refresh_mode == "500":
+                    return httpx.Response(503, json={"error": "temporarily_unavailable"})
+                if self.refresh_mode == "timeout":
+                    raise httpx.ReadTimeout("slow idp", request=request)
+                if self.refresh_mode == "no_id_token":
+                    return httpx.Response(200, json={"access_token": "at", "expires_in": 600})
                 n = len(self.refresh_tokens_seen) + 1
                 return httpx.Response(
                     200, json={"id_token": self._id_token(None), "refresh_token": f"refresh-{n}"}
@@ -318,6 +325,25 @@ async def test_callback_failures_start_no_session(env, failure):
     assert (await client.get("/v1/me")).status_code == 401
 
 
+async def test_callback_checks_the_iss_response_parameter_when_present(env):
+    client, fake = env
+    login = await start_login(client, fake)
+    state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+    bad = await client.get(
+        "/auth/callback",
+        params={"code": "good-code", "state": state, "iss": "https://evil.example"},
+    )
+    assert bad.headers["location"].startswith("/login?error=")  # RFC 9207 mix-up defence
+    assert SESSION_COOKIE not in client.cookies
+    login = await start_login(client, fake)
+    state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+    ok = await client.get(
+        "/auth/callback", params={"code": "good-code", "state": state, "iss": ISSUER}
+    )
+    assert ok.headers["location"] == "/"
+    assert SESSION_COOKIE in client.cookies
+
+
 async def test_callback_with_a_provider_error_is_refused(env):
     client, fake = env
     await start_login(client, fake)
@@ -477,6 +503,50 @@ async def test_a_failed_refresh_ends_the_session(env, platform_engine):
     assert (await session_row(platform_engine, sid)).revoked_at is not None
     fake.fail_refresh = False
     assert (await client.get("/v1/me")).status_code == 401  # stays revoked
+
+
+@pytest.mark.parametrize("mode", ["500", "timeout"])
+async def test_a_transient_refresh_failure_keeps_the_session(env, platform_engine, mode):
+    client, fake = env
+    await sign_in(client, fake)
+    sid = client.cookies[SESSION_COOKIE]
+    await backdate(platform_engine, sid, id_expires_at="1 minute")
+    fake.refresh_mode = mode
+    res = await client.get("/v1/me")
+    assert res.status_code == 503  # not 401: the SPA must not sign the user out
+    row = await session_row(platform_engine, sid)
+    assert row.revoked_at is None
+    assert row.refresh_token_enc is not None
+    fake.refresh_mode = "ok"
+    assert (await client.get("/v1/me")).status_code == 200  # the next request retries
+    assert fake.refresh_tokens_seen == ["refresh-1", "refresh-1"]
+
+
+async def test_concurrent_requests_refresh_once_and_leave_no_lock_behind(env, platform_engine):
+    import asyncio
+
+    client, fake = env
+    await sign_in(client, fake)
+    sid = client.cookies[SESSION_COOKIE]
+    await backdate(platform_engine, sid, id_expires_at="1 minute")
+    results = await asyncio.gather(*(client.get("/v1/me") for _ in range(4)))
+    assert [r.status_code for r in results] == [200] * 4
+    assert fake.refresh_tokens_seen == ["refresh-1"]
+
+
+async def test_a_refresh_response_without_an_id_token_keeps_the_identity(env, platform_engine):
+    client, fake = env
+    await sign_in(client, fake)
+    sid = client.cookies[SESSION_COOKIE]
+    await backdate(platform_engine, sid, id_expires_at="1 minute")
+    fake.refresh_mode = "no_id_token"
+    me = await client.get("/v1/me")
+    assert me.status_code == 200
+    assert me.json()["sub"] == fake.sub
+    row = await session_row(platform_engine, sid)
+    assert row.revoked_at is None
+    assert (await client.get("/v1/me")).status_code == 200
+    assert fake.refresh_tokens_seen == ["refresh-1"]  # id_expires_at moved forward
 
 
 async def test_without_a_refresh_token_the_session_ends_with_the_id_token(env, platform_engine):

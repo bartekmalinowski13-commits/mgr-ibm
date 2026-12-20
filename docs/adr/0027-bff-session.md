@@ -39,6 +39,14 @@ An opt-in mode `BOMAGENT_AUTH_SESSION=bff` (default `spa`: today's behaviour, un
 - Limits: generic OIDC only (no Supabase, no `BOMAGENT_OIDC_USERINFO_URL`); refresh is serialised per process, so
   replicas can race on a rotating refresh token (the loser is signed in again); the nonce-based style CSP is
   covered by header tests, not yet verified in a real browser.
+- Known limitation: the session key has no key id, so rotating `BOMAGENT_SESSION_KEY` invalidates every existing
+  session (stored refresh tokens and in-flight login cookies no longer open; users sign in again). Rotate in a
+  quiet window; a key-id prefix with a previous-key fallback is a possible follow-up.
+- Refresh failures: only a definitive provider answer (`invalid_grant`) revokes a session. Timeouts, network
+  errors and 5xx keep it and answer the request with 503 `idp-unavailable` (the SPA signs out on 401 only); the
+  next request retries until the absolute expiry. A refresh response without `id_token` (optional, OIDC Core 12.2)
+  keeps the session's identity and extends it by `expires_in` (60 s to 1 h, default 5 min).
+- The `iss` authorization-response parameter (RFC 9207) is checked when the provider sends it.
 
 ## Alternatives considered
 Keep tokens in memory only (lost on reload, still readable by XSS); a stateless encrypted cookie holding the
