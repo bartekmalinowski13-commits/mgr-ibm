@@ -167,7 +167,7 @@ Use the same values as in your `.env` for `airgap-check`. Do not attach `.env` o
 to a ticket.
 
 Queue wake-up: the bundle sets `BOMAGENT_QUEUE_NOTIFY=true`, so workers wake on PostgreSQL `LISTEN/NOTIFY`
-instead of waiting for the next poll (one extra database connection per worker; polling stays as the fallback).
+instead of waiting for the next poll (one extra database connection per worker process, shared by all queues of that process, on top of the pool; polling stays as the fallback).
 Keep the database connection direct: a transaction pooler in front of PostgreSQL breaks `LISTEN`, so set
 `BOMAGENT_QUEUE_NOTIFY=false` there. Numbers: `docs/audit/onprem/perf/QUEUE_CAPACITY.md`.
 

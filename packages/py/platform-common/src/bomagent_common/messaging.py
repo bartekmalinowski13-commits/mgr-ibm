@@ -232,20 +232,50 @@ LISTEN_LIVENESS_S = 30.0
 
 
 class _QueueListener:
-    """One ``LISTEN bomagent_queue`` connection per process (and consumer engine), shared by
-    every ``PostgresQueue`` receiver. It is a dedicated autocommit psycopg connection opened
-    with the consumer engine's URL and role (never a pooled connection, no transaction held
-    open, no table access, so RLS is not involved). A notification (payload = queue name,
-    never tenant data) only sets an event that wakes parked receivers early: a lost
-    connection or a missed notification costs at most one poll interval. Reconnects with
-    back-off; every (re)connect wakes all waiters once."""
+    """One ``LISTEN bomagent_queue`` connection per process and database (the registry is
+    keyed by the connection URL, so every consumer engine of the same database shares it),
+    serving every ``PostgresQueue`` receiver. It is a dedicated autocommit psycopg connection
+    opened with the consumer engine's URL and role (never a pooled connection, no transaction
+    held open, no table access, so RLS is not involved). A notification (payload = queue name,
+    never tenant data) only sets the events of that queue's waiters and wakes them early: a
+    lost connection or a missed notification costs at most one poll interval. Reconnects with
+    back-off (reset once the connection survived a liveness interval); every (re)connect wakes
+    all waiters once. The intervals and the sleep are injectable for tests."""
 
-    def __init__(self, engine: AsyncEngine) -> None:
-        self._engine = engine
+    def __init__(
+        self,
+        conninfo: str,
+        *,
+        liveness_s: float | None = None,
+        backoff_min_s: float | None = None,
+        backoff_max_s: float | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._conninfo = conninfo  # holds the password: never logged, never exposed
+        self._liveness_s = LISTEN_LIVENESS_S if liveness_s is None else liveness_s
+        self._backoff_min_s = LISTEN_BACKOFF_MIN_S if backoff_min_s is None else backoff_min_s
+        self._backoff_max_s = LISTEN_BACKOFF_MAX_S if backoff_max_s is None else backoff_max_s
+        self._sleep = sleep
         self._waiters: dict[str, set[asyncio.Event]] = defaultdict(set)
+        self._owners: set[int] = set()
         self._task: asyncio.Task[None] | None = None
         self._conn: Any = None
+        self.connects = 0  # successful LISTEN setups (observability / tests)
+        self.probes = 0  # successful liveness probes
         self.loop = asyncio.get_running_loop()
+
+    @staticmethod
+    def conninfo_of(engine: AsyncEngine) -> str:
+        url = engine.url.set(drivername="postgresql")
+        return url.render_as_string(hide_password=False)
+
+    def attach(self, owner: object) -> None:
+        self._owners.add(id(owner))
+
+    def detach(self, owner: object) -> bool:
+        """Forget ``owner``; True when nobody uses the listener any more."""
+        self._owners.discard(id(owner))
+        return not self._owners
 
     def subscribe(self, queue: str) -> asyncio.Event:
         event = asyncio.Event()
@@ -263,27 +293,25 @@ class _QueueListener:
                 for event in events:
                     event.set()
 
-    def _conninfo(self) -> str:
-        url = self._engine.url.set(drivername="postgresql")
-        return url.render_as_string(hide_password=False)
-
     async def _run(self) -> None:
         import psycopg
 
-        backoff = LISTEN_BACKOFF_MIN_S
+        backoff = self._backoff_min_s
         while True:
             try:
                 async with await psycopg.AsyncConnection.connect(
-                    self._conninfo(), autocommit=True, connect_timeout=10
+                    self._conninfo, autocommit=True, connect_timeout=10
                 ) as conn:
                     self._conn = conn
                     await conn.execute(f"LISTEN {NOTIFY_CHANNEL}")
-                    backoff = LISTEN_BACKOFF_MIN_S
+                    self.connects += 1
                     self._wake(None)  # anything sent while we were not listening
                     while True:
-                        async for note in conn.notifies(timeout=LISTEN_LIVENESS_S):
+                        async for note in conn.notifies(timeout=self._liveness_s):
                             self._wake(note.payload)
                         await conn.execute("SELECT 1")  # liveness probe, raises when lost
+                        self.probes += 1
+                        backoff = self._backoff_min_s  # the connection survived an interval
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -291,8 +319,8 @@ class _QueueListener:
                 log.warning("queue_listen_lost", error=type(exc).__name__, retry_in_s=backoff)
             finally:
                 self._conn = None
-            await asyncio.sleep(backoff)
-            backoff = min(backoff * 2, LISTEN_BACKOFF_MAX_S)
+            await self._sleep(backoff)
+            backoff = min(backoff * 2, self._backoff_max_s)
 
     async def kill_connection(self) -> None:
         """Close the LISTEN connection (test hook; the loop then reconnects)."""
@@ -308,14 +336,24 @@ class _QueueListener:
                 await task
 
 
-_LISTENERS: dict[int, _QueueListener] = {}
+# one listener per database URL (not per engine: ids are reused after GC and every queue of
+# a worker process builds its own engine); an in-memory key only, never logged or exposed
+_LISTENERS: dict[str, _QueueListener] = {}
 
 
 def _listener_for(engine: AsyncEngine) -> _QueueListener:
-    listener = _LISTENERS.get(id(engine))
+    key = _QueueListener.conninfo_of(engine)
+    listener = _LISTENERS.get(key)
     if listener is None or listener.loop is not asyncio.get_running_loop():
-        listener = _LISTENERS[id(engine)] = _QueueListener(engine)
+        listener = _LISTENERS[key] = _QueueListener(key)
     return listener
+
+
+async def aclose_queue(queue: object) -> None:
+    """Close what a queue holds open (the LISTEN connection), where it has ``aclose``."""
+    aclose = getattr(queue, "aclose", None)
+    if aclose is not None:
+        await aclose()
 
 
 class PostgresQueue:
@@ -366,8 +404,11 @@ class PostgresQueue:
     async def aclose(self) -> None:
         """Stop the shared LISTEN connection (idempotent; polling keeps working)."""
         listener, self._listener = self._listener, None
-        if listener is not None:
-            _LISTENERS.pop(id(listener._engine), None)
+        if listener is not None and listener.detach(self):
+            # last queue on this database: stop the shared connection
+            for key, known in list(_LISTENERS.items()):
+                if known is listener:
+                    del _LISTENERS[key]
             await listener.aclose()
 
     def _engine(self, side: str) -> AsyncEngine:
@@ -450,6 +491,7 @@ class PostgresQueue:
                     return out
                 await asyncio.sleep(min(self._poll, max(deadline - time.monotonic(), 0)))
         listener = self._listener = _listener_for(self._engine("consumer"))
+        listener.attach(self)
         event = listener.subscribe(self.name)  # before the query: no wake-up can slip between
         try:
             while True:

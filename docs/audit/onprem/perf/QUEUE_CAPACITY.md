@@ -54,7 +54,11 @@ Run 3, saturation: `--designers 10 --consumers 4 --messages 2000 --send-interval
 ## Operational notes
 
 - The LISTEN connection is one extra dedicated Postgres connection per consumer process (worker or
-  all-in-one), outside the SQLAlchemy pool; budget `max_connections` accordingly.
+  all-in-one) and database, outside the SQLAlchemy pool and shared by all queues of that process
+  (the registry is keyed by the connection URL); budget `max_connections` accordingly: pools plus one
+  per worker process.
+- A notification wakes every waiter of that queue in every process, each of which runs one
+  `FOR UPDATE SKIP LOCKED` query; fine at a few consumers, a thundering herd at tens of consumers.
 - It needs a direct connection to PostgreSQL. Transaction poolers (PgBouncer in transaction mode,
   Supabase Supavisor) break LISTEN, so the setting is off by default and off for the Supabase pilot.
   The on-prem compose bundle turns it on (`BOMAGENT_QUEUE_NOTIFY=true`).

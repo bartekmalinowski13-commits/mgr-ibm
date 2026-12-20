@@ -417,3 +417,250 @@ async def test_listener_reconnects_and_wakes_again(app_engine, platform_engine, 
         assert time.monotonic() - started < 0.5
     finally:
         await queue.aclose()
+
+
+# ---- LISTEN/NOTIFY: one listener per database, exactly-once, rollback, liveness (T-38) ----
+
+
+async def _listen_connections(engine) -> int:
+    async with platform_transaction(engine) as conn:
+        return int(
+            await conn.scalar(
+                text("SELECT count(*) FROM pg_stat_activity WHERE query = 'LISTEN bomagent_queue'")
+            )
+            or 0
+        )
+
+
+async def test_queues_on_the_same_database_share_one_listen_connection(
+    app_engine, platform_engine, make_tenant
+):
+    import time
+
+    from bomagent_common.db import make_engine
+
+    tenant = await make_tenant()
+    # a second engine on the same URL, as consumer_queue builds one per queue
+    engine2 = make_engine(platform_engine.url.render_as_string(hide_password=False), pool_size=1)
+    first = _notify_queue(app_engine, platform_engine, notify=True)
+    second = _notify_queue(app_engine, engine2, notify=True)
+    baseline = await _listen_connections(platform_engine)
+    try:
+        r1 = asyncio.create_task(first.receive(wait_seconds=4))
+        r2 = asyncio.create_task(second.receive(wait_seconds=4))
+        await asyncio.sleep(0.7)
+        assert first._listener is not None
+        assert first._listener is second._listener
+        assert await _listen_connections(platform_engine) - baseline == 1
+        # each one wakes on its own queue's notify only (fan-out by the payload)
+        started = time.monotonic()
+        await first.send(Message.create("file.uploaded", tenant))
+        assert len(await asyncio.wait_for(r1, 2)) == 1
+        assert time.monotonic() - started < 0.5
+        assert not r2.done()
+        started = time.monotonic()
+        await second.send(Message.create("file.uploaded", tenant))
+        assert len(await asyncio.wait_for(r2, 2)) == 1
+        assert time.monotonic() - started < 0.5
+        # closing one queue keeps the shared connection for the other
+        await first.aclose()
+        assert await _listen_connections(platform_engine) - baseline == 1
+    finally:
+        await first.aclose()
+        await second.aclose()
+        await engine2.dispose()
+    await asyncio.sleep(0.2)
+    assert await _listen_connections(platform_engine) == baseline
+
+
+async def test_several_consumers_get_every_message_exactly_once(
+    app_engine, platform_engine, make_tenant
+):
+    tenant = await make_tenant()
+    name = f"t-{uuid.uuid4().hex[:12]}"
+    consumers = [
+        PostgresQueue(
+            name,
+            producer_engine=app_engine,
+            consumer_engine=platform_engine,
+            poll_interval_s=5.0,
+            notify=True,
+        )
+        for _ in range(3)
+    ]
+    total = 60
+    seen: list[uuid.UUID] = []
+    done = asyncio.Event()
+
+    async def consume(queue: PostgresQueue) -> None:
+        while not done.is_set():
+            for item in await queue.receive(max_messages=2, wait_seconds=1):
+                seen.append(item.message.message_id)
+                await queue.ack(item)
+                if len(seen) >= total:
+                    done.set()
+
+    workers = [asyncio.create_task(consume(q)) for q in consumers]
+    try:
+        await asyncio.sleep(0.3)
+        sent = [Message.create("x.y", tenant, {"n": i}) for i in range(total)]
+        for msg in sent:
+            await consumers[0].send(msg)
+        await asyncio.wait_for(done.wait(), 20)
+        await asyncio.gather(*workers)
+    finally:
+        done.set()
+        for q in consumers:
+            await q.aclose()
+    assert len(seen) == total
+    assert set(seen) == {m.message_id for m in sent}  # complete and no duplicates
+    async with platform_transaction(platform_engine) as conn:
+        left = await conn.scalar(
+            text("SELECT count(*) FROM app.queue_messages WHERE queue = :q"), {"q": name}
+        )
+    assert left == 0
+
+
+async def test_rolled_back_send_emits_no_wake_up(
+    app_engine, platform_engine, make_tenant, monkeypatch
+):
+    import contextlib
+
+    import psycopg
+
+    from bomagent_common import messaging
+
+    tenant = await make_tenant()
+    queue = _notify_queue(app_engine, platform_engine, notify=True)
+    real = messaging.tenant_transaction
+
+    @contextlib.asynccontextmanager
+    async def failing_commit(engine, tenant_id):
+        async with real(engine, tenant_id) as conn:
+            yield conn
+            raise RuntimeError("rolled back")  # after INSERT + pg_notify, before commit
+
+    url = platform_engine.url.render_as_string(hide_password=False).replace(
+        "postgresql+psycopg", "postgresql"
+    )
+    try:
+        receiver = asyncio.create_task(queue.receive(wait_seconds=2))
+        await asyncio.sleep(0.4)
+        async with await psycopg.AsyncConnection.connect(url, autocommit=True) as raw:
+            await raw.execute("LISTEN bomagent_queue")
+            monkeypatch.setattr(messaging, "tenant_transaction", failing_commit)
+            with pytest.raises(RuntimeError, match="rolled back"):
+                await queue.send(Message.create("file.uploaded", tenant))
+            monkeypatch.setattr(messaging, "tenant_transaction", real)
+            notes = [n async for n in raw.notifies(timeout=1, stop_after=1)]
+            assert notes == []  # NOTIFY is transactional: a rollback delivers nothing
+        assert await receiver == []
+        assert await queue.receive(wait_seconds=0) == []
+    finally:
+        await queue.aclose()
+
+
+async def test_listener_probes_liveness_and_reconnects_after_terminate(platform_engine):
+    from bomagent_common.messaging import _QueueListener
+
+    listener = _QueueListener(
+        _QueueListener.conninfo_of(platform_engine),
+        liveness_s=0.1,
+        backoff_min_s=0.05,
+        backoff_max_s=0.2,
+    )
+    event = listener.subscribe("probe-queue")
+    try:
+        for _ in range(100):
+            if listener.probes >= 2:
+                break
+            await asyncio.sleep(0.05)
+        assert listener.probes >= 2  # idle: the probe runs every liveness interval
+        assert listener.connects == 1
+        pid = listener._conn.info.backend_pid
+        event.clear()
+        async with platform_transaction(platform_engine) as conn:
+            await conn.execute(text("SELECT pg_terminate_backend(:p)"), {"p": pid})
+        await asyncio.wait_for(event.wait(), 5)  # every reconnect wakes the waiters
+        assert listener.connects == 2
+        assert listener._conn is not None
+        assert listener._conn.info.backend_pid != pid
+    finally:
+        await listener.aclose()
+
+
+async def test_listener_backoff_grows_to_the_cap_and_resets_after_a_healthy_interval(
+    platform_engine,
+):
+    from bomagent_common.messaging import _QueueListener
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        await asyncio.sleep(0)
+        if len(sleeps) >= 7:
+            raise asyncio.CancelledError
+
+    # nothing listens on port 1: every connect attempt fails at once
+    broken = _QueueListener(
+        "postgresql://nobody:pw@127.0.0.1:1/none",
+        backoff_min_s=0.5,
+        backoff_max_s=4.0,
+        sleep=fake_sleep,
+    )
+    broken.subscribe("q")
+    task = broken._task
+    assert task is not None
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert sleeps == [0.5, 1.0, 2.0, 4.0, 4.0, 4.0, 4.0]
+
+    # a connection that survives a liveness interval resets the back-off to the minimum
+    healthy_sleeps: list[float] = []
+
+    async def record(seconds: float) -> None:
+        healthy_sleeps.append(seconds)
+        await asyncio.sleep(0.01)
+
+    good = _QueueListener(
+        _QueueListener.conninfo_of(platform_engine),
+        liveness_s=0.1,
+        backoff_min_s=0.05,
+        backoff_max_s=1.0,
+        sleep=record,
+    )
+    good.subscribe("q")
+    try:
+        for _ in range(100):
+            if good.probes >= 1:
+                break
+            await asyncio.sleep(0.05)
+        for _ in range(2):  # two drops in a row, each after a healthy interval
+            target = good.connects + 1
+            await good.kill_connection()
+            for _ in range(100):
+                if good.connects >= target and good.probes >= 1:
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.25)
+        assert healthy_sleeps
+        assert set(healthy_sleeps) == {0.05}
+    finally:
+        await good.aclose()
+
+
+async def test_aclose_queue_closes_only_queues_that_have_a_listener(
+    app_engine, platform_engine, make_tenant
+):
+    from bomagent_common.messaging import InMemoryQueue, aclose_queue
+
+    await aclose_queue(InMemoryQueue())  # no aclose: nothing to do, no error
+    queue = _notify_queue(app_engine, platform_engine, notify=True)
+    assert await queue.receive(wait_seconds=1) == []  # starts the shared LISTEN connection
+    listener = queue._listener
+    assert listener is not None
+    assert listener._task is not None
+    await aclose_queue(queue)
+    assert queue._listener is None
+    assert listener._task is None
