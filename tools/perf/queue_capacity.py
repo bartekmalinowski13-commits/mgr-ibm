@@ -25,6 +25,7 @@ import secrets
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
 from sqlalchemy import create_engine, make_url, text
@@ -138,7 +139,15 @@ async def run_scenario(
     )
 
 
-def _scratch_database(admin_url: str) -> tuple[str, str, dict[str, str], str]:
+def _drop_database(base_url: str, dbname: str) -> None:
+    eng = create_engine(base_url, isolation_level="AUTOCOMMIT")
+    with eng.connect() as conn:
+        conn.execute(text(f'DROP DATABASE IF EXISTS "{dbname}" WITH (FORCE)'))
+    eng.dispose()
+
+
+def _scratch_database(admin_url: str) -> tuple[str, str, dict[str, str], Callable[[str], str]]:
+    """Create and migrate the scratch database; drop it again when preparing it fails."""
     base = make_url(admin_url).set(drivername="postgresql+psycopg")
     dbname = f"bomagent_perf_{secrets.token_hex(4)}"
     pwds = {r: secrets.token_hex(16) for r in ("bomagent_migrator", APP_ROLE, PLATFORM_ROLE)}
@@ -147,21 +156,25 @@ def _scratch_database(admin_url: str) -> tuple[str, str, dict[str, str], str]:
         conn.execute(text(f'CREATE DATABASE "{dbname}"'))
     eng.dispose()
     db_admin = base.set(database=dbname)
-    prepare_database(db_admin.render_as_string(hide_password=False), pwds)
 
     def role_url(role: str) -> str:
         return db_admin.set(username=role, password=pwds[role]).render_as_string(
             hide_password=False
         )
 
-    upgrade(role_url("bomagent_migrator"))
-    return dbname, role_url("bomagent_migrator"), pwds, role_url  # type: ignore[return-value]
+    try:
+        prepare_database(db_admin.render_as_string(hide_password=False), pwds)
+        upgrade(role_url("bomagent_migrator"))
+    except BaseException:
+        _drop_database(base.render_as_string(hide_password=False), dbname)
+        raise
+    return dbname, role_url("bomagent_migrator"), pwds, role_url
 
 
 async def main_async(args: argparse.Namespace) -> list[Result]:
     base = make_url(args.admin_url).set(drivername="postgresql+psycopg")
     base_url = base.render_as_string(hide_password=False)
-    dbname, migrator_url, _pwds, role_url = _scratch_database(args.admin_url)  # type: ignore[misc]
+    dbname, migrator_url, _pwds, role_url = _scratch_database(args.admin_url)
     results: list[Result] = []
     try:
         tid = uuid.uuid4()
@@ -191,10 +204,7 @@ async def main_async(args: argparse.Namespace) -> list[Result]:
                 )
             )
     finally:
-        eng = create_engine(base_url, isolation_level="AUTOCOMMIT")
-        with eng.connect() as conn:
-            conn.execute(text(f'DROP DATABASE IF EXISTS "{dbname}" WITH (FORCE)'))
-        eng.dispose()
+        _drop_database(base_url, dbname)
     return results
 
 

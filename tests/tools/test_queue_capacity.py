@@ -33,3 +33,37 @@ def test_percentile() -> None:
     assert qc.percentile(values, 0.5) == 3.0
     assert qc.percentile(values, 0.99) == 5.0
     assert qc.percentile([], 0.5) != qc.percentile([], 0.5)  # NaN
+
+
+def test_scratch_database_is_dropped_when_migration_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from sqlalchemy import create_engine, make_url, text
+
+    admin = os.environ.get("BOMAGENT_TEST_DATABASE_URL")
+    if not admin:
+        pytest.skip("BOMAGENT_TEST_DATABASE_URL not set")
+    created: list[str] = []
+    real_prepare = qc.prepare_database
+
+    def prepare(url: str, pwds: dict[str, str]) -> None:
+        created.append(make_url(url).database or "")
+        real_prepare(url, pwds)
+
+    def boom(_url: str) -> None:
+        raise RuntimeError("migration failed")
+
+    monkeypatch.setattr(qc, "prepare_database", prepare)
+    monkeypatch.setattr(qc, "upgrade", boom)
+    with pytest.raises(RuntimeError, match="migration failed"):
+        qc._scratch_database(admin)
+    assert len(created) == 1
+    eng = create_engine(
+        make_url(admin).set(drivername="postgresql+psycopg"), isolation_level="AUTOCOMMIT"
+    )
+    with eng.connect() as conn:
+        found = conn.scalar(
+            text("SELECT count(*) FROM pg_database WHERE datname = :n"), {"n": created[0]}
+        )
+    eng.dispose()
+    assert found == 0
