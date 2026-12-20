@@ -7,6 +7,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import time
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -767,3 +768,203 @@ async def test_default_mode_index_is_unchanged(static_dir, app_engine, platform_
     )  # issuer origin is the only extra
     assert resp.text == PAGE
     assert "csp-nonce" not in resp.text
+
+
+# ---------------------------------------------------------------- error and edge paths
+
+
+class DownIdp(FakeIdp):
+    """An identity provider whose discovery document cannot be fetched."""
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("/.well-known/openid-configuration"):
+            return httpx.Response(503)
+        return super().handler(request)
+
+
+async def test_login_with_an_unreachable_provider_is_502_and_sets_no_cookie(
+    static_dir, app_engine, platform_engine
+):
+    async with running(_settings(static_dir), app_engine, platform_engine, DownIdp()) as client:
+        resp = await client.get("/auth/login")
+    assert resp.status_code == 502
+    assert resp.json()["type"].endswith("/idp-unavailable")
+    assert LOGIN_COOKIE not in "".join(set_cookie_headers(resp))
+
+
+async def test_a_well_formed_but_unknown_session_cookie_is_401(env):
+    client, _ = env
+    client.cookies.set(SESSION_COOKIE, "A" * 43)  # right shape, never issued
+    assert (await client.get("/v1/me")).status_code == 401
+    assert (await client.get("/auth/session")).status_code == 401
+
+
+async def test_a_session_revoked_while_the_refresh_waits_for_its_lock_is_401(
+    env, platform_engine, monkeypatch
+):
+    client, fake = env
+    await sign_in(client, fake)
+    sid = client.cookies[SESSION_COOKIE]
+    await backdate(platform_engine, sid, id_expires_at="1 minute")
+    store = client.app.state.cookie_sessions.store  # type: ignore[attr-defined]
+    real_load = store.load
+    calls = 0
+
+    async def load(session_id: str) -> Any:
+        nonlocal calls
+        calls += 1
+        return await real_load(session_id) if calls == 1 else None  # gone by the second look
+
+    monkeypatch.setattr(store, "load", load)
+    assert (await client.get("/v1/me")).status_code == 401
+    assert fake.refresh_tokens_seen == []  # the refresh token was never spent
+
+
+async def test_a_refresh_token_that_cannot_be_opened_revokes_the_session(env, platform_engine):
+    client, fake = env
+    await sign_in(client, fake)
+    sid = client.cookies[SESSION_COOKIE]
+    async with platform_transaction(platform_engine) as conn:
+        await conn.execute(
+            text("UPDATE app.auth_sessions SET refresh_token_enc = :junk WHERE id_hash = :h"),
+            {"junk": b"x" * 64, "h": session_id_hash(sid)},
+        )
+    await backdate(platform_engine, sid, id_expires_at="1 minute")
+    assert (await client.get("/v1/me")).status_code == 401
+    assert (await session_row(platform_engine, sid)).revoked_at is not None
+    assert fake.refresh_tokens_seen == []  # nothing was sent to the provider
+
+
+async def test_a_refresh_whose_id_token_fails_verification_revokes(
+    env, platform_engine, monkeypatch
+):
+    from bomagent_common.problems import ProblemError
+
+    client, fake = env
+    await sign_in(client, fake)
+    sid = client.cookies[SESSION_COOKIE]
+    await backdate(platform_engine, sid, id_expires_at="1 minute")
+    sessions = client.app.state.cookie_sessions  # type: ignore[attr-defined]
+
+    async def rejected(tokens: Any) -> Any:
+        raise ProblemError(401, "Unauthorized", "bad signature", slug="invalid-token")
+
+    monkeypatch.setattr(sessions, "_verify", rejected)
+    assert (await client.get("/v1/me")).status_code == 401  # a 401 problem is not a 503
+    assert (await session_row(platform_engine, sid)).revoked_at is not None
+    assert (await session_row(platform_engine, sid)).refresh_token_enc is None  # token dropped
+
+
+async def test_a_refresh_with_a_non_json_400_is_transient(env, platform_engine):
+    client, fake = env
+    await sign_in(client, fake)
+    sid = client.cookies[SESSION_COOKIE]
+    await backdate(platform_engine, sid, id_expires_at="1 minute")
+    original = fake.handler
+
+    def html_400(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == TOKEN and b"refresh_token" in request.content:
+            return httpx.Response(400, content=b"<html>proxy error</html>")
+        return original(request)
+
+    transport = client.app.state.cookie_sessions.provider._transport  # type: ignore[attr-defined]
+    transport.handler = html_400
+    res = await client.get("/v1/me")
+    assert res.status_code == 503  # not 401: only an explicit invalid_grant ends the session
+    assert (await session_row(platform_engine, sid)).revoked_at is None
+
+
+async def test_callback_without_an_id_token_starts_no_session(env):
+    client, fake = env
+    login = await start_login(client, fake)
+    state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+    original = fake.handler
+
+    def no_id_token(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == TOKEN:
+            return httpx.Response(200, json={"access_token": "at"})
+        return original(request)
+
+    client.app.state.cookie_sessions.provider._transport.handler = no_id_token  # type: ignore[attr-defined]
+    resp = await client.get("/auth/callback", params={"code": "good-code", "state": state})
+    assert resp.headers["location"].startswith("/login?error=")
+    assert SESSION_COOKIE not in client.cookies
+
+
+async def test_callback_with_an_expired_login_cookie_is_refused(env, monkeypatch):
+    client, fake = env
+    login = await start_login(client, fake)
+    state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+    real_time = time.time
+    monkeypatch.setattr("bomagent_allinone.bff.time.time", lambda: real_time() + 3600)
+    resp = await client.get("/auth/callback", params={"code": "good-code", "state": state})
+    assert resp.headers["location"].startswith("/login?error=")
+    assert fake.exchanges == []  # the code was never exchanged
+    assert SESSION_COOKIE not in client.cookies
+
+
+async def test_audit_skips_memberships_that_are_not_active(env, app_engine, monkeypatch):
+    client, fake = env
+    await sign_in(client, fake)
+    made = await client.post(
+        "/v1/organizations",
+        json={"name": "Acme", "slug": f"acme-{uuid.uuid4().hex[:8]}"},
+        headers={"X-CSRF-Token": await csrf_of(client)},
+    )
+    org_id = uuid.UUID(made.json()["id"])
+
+    async def invited(request: Any, principal: Any) -> list[dict[str, Any]]:
+        return [{"tenant_id": org_id, "roles": ["admin"], "status": "invited"}]
+
+    monkeypatch.setattr("bomagent_allinone.bff.memberships", invited)
+    resp = await sign_in(client, fake)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/"
+    async with tenant_transaction(app_engine, org_id) as conn:
+        logins = (
+            await conn.execute(text("SELECT count(*) FROM audit.events WHERE action='auth.login'"))
+        ).scalar()
+    assert logins == 0  # an invited (not yet active) member has no audit trail in that tenant
+
+
+async def test_a_failing_audit_does_not_block_signing_in_or_out(env, platform_engine, monkeypatch):
+    client, fake = env
+
+    async def broken(request: Any, principal: Any) -> Any:
+        raise RuntimeError("audit store down")
+
+    monkeypatch.setattr("bomagent_allinone.bff.memberships", broken)
+    resp = await sign_in(client, fake)
+    assert resp.headers["location"] == "/"  # signed in regardless
+    sid = client.cookies[SESSION_COOKIE]
+    out = await client.post("/auth/logout", headers={"X-CSRF-Token": await csrf_of(client)})
+    assert out.status_code == 200
+    assert (await session_row(platform_engine, sid)).revoked_at is not None
+
+
+async def test_logout_still_revokes_when_the_provider_is_down(env, platform_engine, monkeypatch):
+    client, fake = env
+    await sign_in(client, fake)
+    sid = client.cookies[SESSION_COOKIE]
+    token = await csrf_of(client)
+    provider = client.app.state.cookie_sessions.provider  # type: ignore[attr-defined]
+
+    async def down() -> Any:
+        raise httpx.ConnectError("idp gone")
+
+    monkeypatch.setattr(provider, "endpoints", down)
+    out = await client.post("/auth/logout", headers={"X-CSRF-Token": token})
+    assert out.status_code == 200
+    assert out.json()["endSessionUrl"] is None
+    assert (await session_row(platform_engine, sid)).revoked_at is not None
+
+
+async def test_logout_with_an_unknown_session_cookie_clears_it_and_audits_nothing(env):
+    client, _ = env
+    client.cookies.set(SESSION_COOKIE, "B" * 43)  # right shape, never issued
+    out = await client.post("/auth/logout")  # no CSRF token needed: there is no session to protect
+    assert out.status_code == 200
+    assert out.json()["endSessionUrl"] is None
+    cleared = [c for c in set_cookie_headers(out) if c.startswith(f"{SESSION_COOKIE}=")]
+    assert cleared
+    assert "max-age=0" in cleared[0].lower()

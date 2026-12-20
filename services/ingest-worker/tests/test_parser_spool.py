@@ -639,3 +639,361 @@ def test_base_image_environment_is_not_forbidden() -> None:
     }
     assert forbidden_env(env) == []
     assert forbidden_env({**env, "SIGNING_KEY": "x"}) == ["SIGNING_KEY"]
+
+
+# ------------------------------------------------------- error and edge paths (coverage ratchet)
+
+JOB = "d" * 32
+
+
+def _make_job(
+    spool: Path,
+    *,
+    manifest: object | None = None,
+    files: dict[str, bytes] | None = None,
+    tenant: str = TENANT_A,
+    job: str = JOB,
+) -> Path:
+    """A job directory as a worker would write it, with room for hostile deviations."""
+    job_dir = spool / tenant / job
+    (job_dir / "files").mkdir(parents=True, mode=0o700)
+    for name, data in (files if files is not None else {"0": b"hello"}).items():
+        (job_dir / "files" / name).write_bytes(data)
+    if manifest is None:
+        manifest = {"tenant": tenant, "job": job, "files": [{"name": "a.txt", "size": 5}]}
+    raw = manifest if isinstance(manifest, bytes) else json.dumps(manifest).encode()
+    (job_dir / "manifest.json").write_bytes(raw)
+    return job_dir
+
+
+def _answer_of(job_dir: Path) -> dict[str, object]:
+    return json.loads((job_dir / "result.json").read_text())
+
+
+def _entry(**kw: object) -> dict[str, object]:
+    return {"name": "a.txt", "size": 5} | kw
+
+
+def _never_parse(files: list[FileRef], limits: SandboxLimits | None) -> ParsedDesign:
+    raise AssertionError("an invalid job must never reach the parser")
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "manifest-not-json",
+        "manifest-is-a-list",
+        "files-key-missing",
+        "files-not-a-list",
+        "job-name-differs",
+        "files-dir-missing",
+        "files-dir-is-a-file",
+        "file-index-missing",
+        "extra-file-present",
+        "entry-not-an-object",
+        "bad-name",
+        "name-not-a-string",
+        "size-not-an-int",
+        "negative-size",
+        "total-over-the-quota",
+        "file-larger-than-declared",
+        "file-smaller-than-declared",
+        "manifest-over-the-cap",
+    ],
+)
+def test_the_server_answers_every_malformed_job_with_the_same_internal_error(
+    spool: Path, case: str
+) -> None:
+    srv = SpoolServer(spool, parse=_never_parse)
+    job_dir = _make_job(spool)
+    manifest: dict[str, object] = {"tenant": TENANT_A, "job": JOB, "files": [_entry()]}
+
+    def rewrite(**changes: object) -> None:
+        (job_dir / "manifest.json").write_text(json.dumps(manifest | changes))
+
+    if case == "manifest-not-json":
+        (job_dir / "manifest.json").write_bytes(b"{nope")
+    elif case == "manifest-is-a-list":
+        (job_dir / "manifest.json").write_text("[]")
+    elif case == "files-key-missing":
+        (job_dir / "manifest.json").write_text(json.dumps({"tenant": TENANT_A, "job": JOB}))
+    elif case == "files-not-a-list":
+        rewrite(files="a.txt")
+    elif case == "job-name-differs":
+        rewrite(job="e" * 32)
+    elif case == "files-dir-missing":
+        (job_dir / "files" / "0").unlink()
+        (job_dir / "files").rmdir()
+    elif case == "files-dir-is-a-file":
+        (job_dir / "files" / "0").unlink()
+        (job_dir / "files").rmdir()
+        (job_dir / "files").write_bytes(b"x")
+    elif case == "file-index-missing":
+        (job_dir / "files" / "0").rename(job_dir / "files" / "7")
+    elif case == "extra-file-present":
+        (job_dir / "files" / "1").write_bytes(b"extra")
+    elif case == "entry-not-an-object":
+        rewrite(files=["a.txt"])
+    elif case == "bad-name":
+        rewrite(files=[_entry(name="../escape")])
+    elif case == "name-not-a-string":
+        rewrite(files=[_entry(name=5)])
+    elif case == "size-not-an-int":
+        rewrite(files=[_entry(size="5")])
+    elif case == "negative-size":
+        rewrite(files=[_entry(size=-1)])
+    elif case == "total-over-the-quota":
+        rewrite(files=[_entry(size=10**12)])
+    elif case == "file-larger-than-declared":
+        (job_dir / "files" / "0").write_bytes(b"hello world")
+    elif case == "file-smaller-than-declared":
+        rewrite(files=[_entry(size=50)])
+    elif case == "manifest-over-the-cap":
+        (job_dir / "manifest.json").write_bytes(b" " * (1024 * 1024 + 1))
+
+    assert srv.run_once() == 1
+    answer = _answer_of(job_dir)
+    assert answer["ok"] is False
+    assert answer["code"] == "parse.internal"
+    assert answer["tenant"] == TENANT_A
+    assert answer["job"] == JOB
+    assert "hello" not in json.dumps(answer)  # never echoes job content
+
+
+def test_a_job_whose_files_cannot_be_listed_is_answered_not_fatal(spool: Path) -> None:
+    srv = SpoolServer(spool, parse=_never_parse)
+    job_dir = _make_job(spool)
+    (job_dir / "files").chmod(0o000)  # lstat works, scandir does not
+    try:
+        if os.access(job_dir / "files", os.R_OK):  # running as root: permissions do not apply
+            pytest.skip("directory permissions are not enforced for this user")
+        assert srv.run_once() == 1
+    finally:
+        (job_dir / "files").chmod(0o700)
+    assert _answer_of(job_dir)["code"] == "parse.internal"
+
+
+def test_an_unexpected_parser_crash_is_reported_by_type_only(spool: Path) -> None:
+    def crash(files: list[FileRef], limits: SandboxLimits | None) -> ParsedDesign:
+        raise RuntimeError(f"boom: {files[0].data!r}")
+
+    srv = SpoolServer(spool, parse=crash)
+    job_dir = _make_job(spool)
+    assert srv.run_once() == 1
+    answer = _answer_of(job_dir)
+    assert answer["ok"] is False
+    assert answer["code"] == "parse.internal"
+    assert "RuntimeError" in str(answer["message"])
+    assert "hello" not in json.dumps(answer)  # the file content in the exception stays out
+
+
+def test_a_parse_error_of_the_parser_keeps_its_code_and_is_truncated(spool: Path) -> None:
+    def refuse(files: list[FileRef], limits: SandboxLimits | None) -> ParsedDesign:
+        raise ParseError("x" * 2000, code="unsupported.unknown")
+
+    srv = SpoolServer(spool, parse=refuse)
+    job_dir = _make_job(spool)
+    srv.run_once()
+    answer = _answer_of(job_dir)
+    assert answer["code"] == "unsupported.unknown"
+    assert len(str(answer["message"])) == 500
+
+
+def test_an_oversized_answer_is_replaced_by_a_resource_limit_error(
+    spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bomagent_cad import parse_files
+    from bomagent_ingest import parser_spool
+
+    real = parse_files(_files())
+    srv = SpoolServer(spool, parse=lambda files, limits: real)
+    monkeypatch.setattr(parser_spool, "MAX_REPLY_BYTES", 200)
+    job_dir = _make_job(spool)
+    srv.run_once()
+    answer = _answer_of(job_dir)
+    assert answer["ok"] is False
+    assert answer["code"] == "parse.resource_limit"
+    assert answer["job"] == JOB
+    assert "design" not in answer
+
+
+def test_an_answer_for_a_job_the_worker_gave_up_on_is_dropped_quietly(spool: Path) -> None:
+    import shutil
+
+    job_dir = _make_job(spool)
+
+    def vanish(files: list[FileRef], limits: SandboxLimits | None) -> ParsedDesign:
+        shutil.rmtree(job_dir)  # the worker timed out and deleted the job during the parse
+        raise ParseError("late", code="parse.timeout")
+
+    assert SpoolServer(spool, parse=vanish).run_once() == 1  # no exception escapes
+    assert not job_dir.exists()
+
+
+def test_the_serve_loop_outlives_a_failing_pass_and_stops_on_request(
+    spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    srv = SpoolServer(spool, poll_interval_s=0.01, heartbeat_interval_s=0.01)
+    calls = {"n": 0}
+    stop = threading.Event()
+
+    def flaky() -> int:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError(f"secret path {spool}")
+        if calls["n"] >= 3:
+            stop.set()
+        return 0
+
+    monkeypatch.setattr(srv, "run_once", flaky)
+    t = threading.Thread(target=srv.serve_forever, args=(stop,), daemon=True)
+    t.start()
+    t.join(5)
+    assert not t.is_alive()
+    assert calls["n"] >= 3  # the first failure did not end the loop
+    assert (spool / ".heartbeat").exists()
+
+
+def test_the_server_refuses_a_spool_that_is_a_symlink_to_nowhere_useful(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    with pytest.raises(ParseError) as err:
+        SpoolServer(link)
+    assert err.value.code == "parse.internal"
+    assert "not a directory" in str(err.value)
+
+
+def test_a_missing_spool_has_no_jobs_and_no_secrets_are_mounted(tmp_path: Path) -> None:
+    from bomagent_ingest.parser_spool import mounted_secrets
+
+    srv = SpoolServer(tmp_path / "spool")
+    (tmp_path / "spool").rmdir()
+    assert srv.run_once() == 0  # a vanished spool is "nothing to do", not a crash
+    assert mounted_secrets(tmp_path / "no-such-dir") is False
+    empty = tmp_path / "secrets"
+    empty.mkdir()
+    assert mounted_secrets(empty) is False
+
+
+def test_a_tenant_directory_owned_by_someone_else_is_refused(
+    spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (spool / TENANT_A).mkdir(mode=0o700)
+    other_uid = os.getuid() + 1
+    monkeypatch.setattr("bomagent_ingest.parser_spool.os.getuid", lambda: other_uid)
+    with pytest.raises(ParseError) as err:
+        _client(spool).parse(TENANT_A, _files()[:1])
+    assert err.value.code == "parse.internal"
+    assert "another user" in str(err.value)
+    assert list((spool / TENANT_A).iterdir()) == []  # nothing was written into it
+
+
+def test_a_tenant_directory_with_loose_permissions_is_tightened(
+    spool: Path, server: SpoolServer
+) -> None:
+    (spool / TENANT_A).mkdir(mode=0o755)
+    (spool / TENANT_A).chmod(0o755)
+    _client(spool).parse(TENANT_A, _files())
+    assert stat.S_IMODE((spool / TENANT_A).stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"ok": False},  # a failure without message and code
+        {"ok": False, "message": "m"},  # ... without code
+        {"ok": True},  # a success without design
+        {"ok": True, "design": "not a design"},
+    ],
+)
+def test_incomplete_replies_become_internal_errors(reply: dict[str, object]) -> None:
+    full = reply | {"tenant": TENANT_A, "job": JOB}
+    with pytest.raises(ParseError) as err:
+        SpoolClient._decode(full, TENANT_A, JOB)
+    assert err.value.code == "parse.internal"
+    assert "invalid reply" in str(err.value)
+
+
+def test_a_failure_reply_is_re_raised_with_its_code_and_a_capped_message() -> None:
+    reply = {
+        "ok": False,
+        "code": "file.corrupt",
+        "message": "y" * 900,
+        "tenant": TENANT_A,
+        "job": JOB,
+    }
+    with pytest.raises(ParseError) as err:
+        SpoolClient._decode(reply, TENANT_A, JOB)
+    assert err.value.code == "file.corrupt"
+    assert len(str(err.value)) == 500
+
+
+def test_a_result_that_grows_while_it_is_read_still_hits_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bomagent_ingest import parser_spool
+
+    f = tmp_path / "result.json"
+    f.write_bytes(b"x")  # small when checked ...
+    monkeypatch.setattr(parser_spool.os, "read", lambda fd, n: b"y" * n)  # ... endless when read
+    with pytest.raises(ParseError) as err:
+        parser_spool._read_regular(f, 10, "result")
+    assert err.value.code == "parse.resource_limit"
+
+
+def test_a_read_error_on_the_spool_is_an_internal_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bomagent_ingest import parser_spool
+
+    f = tmp_path / "result.json"
+    f.write_bytes(b"x")
+
+    def failing_read(fd: int, n: int) -> bytes:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(parser_spool.os, "read", failing_read)
+    with pytest.raises(ParseError) as err:
+        parser_spool._read_regular(f, 10, "result")
+    assert err.value.code == "parse.internal"
+    assert "could not be read" in str(err.value)
+    assert "Input/output" not in str(err.value)  # the type only
+
+
+def test_main_starts_the_server_and_stops_it_on_sigterm(
+    spool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import signal
+
+    from bomagent_ingest import parser_spool
+
+    handlers: dict[int, object] = {}
+    served: list[threading.Event] = []
+    monkeypatch.setattr(parser_spool.signal, "signal", handlers.setdefault)
+    monkeypatch.setattr(
+        parser_spool.SpoolServer, "serve_forever", lambda self, stop: served.append(stop)
+    )
+    env = {"BOMAGENT_PARSER_SPOOL_DIR": str(spool), "PATH": "/usr/bin"}
+    assert parser_spool.main([], env, secrets_dir=tmp_path / "no-secrets") == 0
+    assert set(handlers) == {signal.SIGTERM, signal.SIGINT}
+    (stop,) = served
+    assert not stop.is_set()
+    handlers[signal.SIGTERM](signal.SIGTERM, None)  # type: ignore[operator]
+    assert stop.is_set()  # the signal handler is what ends serve_forever
+
+
+def test_running_the_module_exits_with_the_status_of_main(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import runpy
+    import warnings
+
+    monkeypatch.delenv("BOMAGENT_PARSER_SPOOL_DIR", raising=False)
+    monkeypatch.setattr(sys, "argv", ["parser_spool"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # the module is already imported
+        with pytest.raises(SystemExit) as exit_info:
+            runpy.run_module("bomagent_ingest.parser_spool", run_name="__main__")
+    assert exit_info.value.code == 2  # no spool directory configured
