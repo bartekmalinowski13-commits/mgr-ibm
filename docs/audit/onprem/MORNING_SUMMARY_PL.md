@@ -100,3 +100,53 @@ Szczegóły są w `BASELINE.md` (sekcja „Final verification”). ADR-y 0022–
 - Przerwy przez limit użycia: 22:58–02:21 i 03:25–07:20. Stan był zapisany i nic nie przepadło. Druga fala (T-36, T-08, T-37) jest rozpisana w planie, ale nie wystartowała, bo minęła 06:30.
 - Na dysku zostało ok. 400–500 MB. `du` wywołało raz okno uprawnień macOS (Group Containers).
 - Commity mają prywatny e-mail. Śladów DAC brak: 0 trafień w `git log origin/main..HEAD`. Aktywne konto `gh` to `bartekmalinowski13-commits`.
+
+## Stan po falach 2 i 3 (20 grudnia 2026)
+
+Wszystkie 37 zadań z planu jest scalonych na `audit/onprem-2026-12-09`. PR #137 dalej jest draftem i nic nie trafiło
+do `main`. Fala 2 i 3 to 13 zadań: T-36, T-08, T-37, naprawa CI po fali 2, T-42, T-33, T-40, T-38, T-14, T-43, T-30,
+T-07 i T-32. Każde przeszło przegląd Sonnetem, a krytyczne i ważne uwagi są poprawione przed scaleniem (szczegóły
+i commity w `PROGRESS.md`, wiersze 25–37).
+
+Co jest nowego dla on-prem:
+- Parser plików działa w osobnym kontenerze bez sieci i dostaje pliki przez katalog spool (T-07, ADR-0026).
+- Opcjonalna sesja BFF z ciasteczkiem HttpOnly zamiast tokenów w przeglądarce (T-32, ADR-0027). Domyślnie wyłączona.
+- Kolejka na Postgresie budzi workery przez LISTEN/NOTIFY: jedno połączenie na proces i bazę, włączone w paczce
+  on-prem i w Helmie, wyłączone w pilocie Supabase (T-38).
+- Chart Helm, job CI uruchamiający paczkę on-prem (smoke, egress, izolacja po HTTP), `/metrics`, eksport audytu do
+  SIEM, logi JSON ze scrubbingiem sekretów, `bomagent-ops check`, zaufane proxy, wymagany prawdziwy skaner malware.
+
+Job CI z paczką on-prem znalazł prawdziwy błąd: obraz all-in-one czytał potwierdzenie e-maila z pola Supabase
+(`user_metadata.email_verified`). Z Keycloakiem albo dowolnym standardowym OIDC nikt nie mógł założyć organizacji
+(403). Paczka i chart ustawiają teraz standardowe nazwy pól (`354e4f9`).
+
+## Weryfikacja po fali 3 (20 grudnia, integracja `1acdaba` i poprawki po niej)
+
+| Sprawdzenie | Wynik |
+|---|---|
+| ruff, ruff format, mypy (`--platform linux`, 185 plików), import-linter | zielone |
+| biome, lint pakietów, tsc | zielone (to samo 1 ostrzeżenie co w baseline) |
+| pytest (wszystko) | pierwszy przebieg: 1890 OK, 2 znane porażki macOS + 1 nowa (Helm nie miał `BOMAGENT_QUEUE_NOTIFY`, naprawione w `33dad67`); po poprawkach: 1983 OK, 17 pominiętych, tylko 2 znane porażki macOS |
+| pokrycie | po dopisaniu testów (`4476c1f`): packages 96,4%, services 93,1%; all-in-one 98,05%, ingest-worker 97,71%; bramka vs baseline zielona |
+| izolacja | 163 OK, 3 pominięte |
+| vitest | web 303 OK |
+| test przypięcia pracy magisterskiej | `expected-hashes.json` bez zmian |
+| CI na PR #137 | wszystkie joby zielone na `4eafbc1` (smoke on-prem, Helm, CodeQL, SAST, supply-chain, testy z pokryciem); wynik po ostatnim pushu w opisie PR |
+
+Baseline pokrycia (`tools/coverage-baseline.json`) nie był obniżany.
+
+## Decyzje po fali 3 (wystarczy tak lub nie)
+
+1. Czy akceptujesz ADR-0026 (parser bez sieci w osobnym kontenerze)? Indekser bazy wiedzy dalej parsuje PDF-y
+   w piaskownicy wewnątrz workera. Druga ścieżka spool to osobne zadanie.
+2. Czy akceptujesz ADR-0027 (sesja BFF)? Czy ma być domyślna w paczce on-prem? Teraz jest opcjonalna, a tryb `spa`
+   zostawia `'unsafe-inline'` w stylach, bo wymaga tego Radix.
+3. Czy LISTEN/NOTIFY zostaje włączone w paczce on-prem i Helmie, a wyłączone w pilocie Supabase (pooler transakcyjny
+   go nie obsługuje)?
+4. Czy przy niedostępnych kluczach IdP (JWKS) API ma odpowiadać 503 „spróbuj ponownie” zamiast 401? Tak jest teraz,
+   także dla tokenów Bearer.
+5. Czy spool parsera ma 1 GiB w RAM (tmpfs), a jeden projekt najwyżej 256 MiB wejścia?
+6. Nadal otwarte z poprzedniej listy: ADR-0022…0025, natywna korekta DE i francuski (T-41), podpisywanie obrazów
+   i rejestr (T-34), licencja (T-35), domyślne okresy retencji i usuwanie danych (T-12), RPO/RTO kopii (T-16),
+   nowa wersja eksperymentu dla ochrony przed prompt injection (T-39).
+7. Czy po przejrzeniu scalamy PR #137 do `main`? Do tego czasu zostaje draftem.

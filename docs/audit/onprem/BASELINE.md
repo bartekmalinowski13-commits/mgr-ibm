@@ -67,3 +67,25 @@ The 2 remaining failures are baseline items 1 and 2 (macOS socket path length, m
 `RLIMIT_AS`). The 12 `tests/tools` failures of item 3 are fixed by T-19. No new failing test, coverage unchanged.
 `git diff origin/main --stat -- docs/adr docs/platform`: only additions (ADR 0022-0025 + index rows, an additive
 section 6 in `runbooks/local-models.md`, the scope note in `runbooks/README.md`, new `runbooks/onprem/*`).
+
+## Final verification after waves 2 and 3 (2026-12-20)
+
+Run 2026-12-20 23:15-23:25 CET on the integration HEAD `1acdaba` (all 37 plan tasks merged), same machine, a fresh
+throwaway Postgres 17 + pgvector on `localhost:54329` (`lc_messages=C`), checks per `04_VERIFICATION_CHECKLIST.md`.
+
+| Check | After wave 1 (`3a512ea`) | Now (`1acdaba`) |
+|---|---|---|
+| ruff lint / format | green / green | green / green (459 files) |
+| mypy `--platform linux` | green, 179 files | green, 185 files |
+| import-linter | green (4 contracts) | green (4 contracts) |
+| biome, package lint, tsc | green (1 warning, 1 info) | green (same 1 warning, 1 info) |
+| pytest (all, coverage) | 2 failed, 1675 passed, 19 skipped | 3 failed, 1890 passed, 17 skipped |
+| coverage gate | green | packages 96.4 %, services 92.0 %; first run: all-in-one 96.47 -> 95.13 % and ingest-worker 92.95 -> 92.41 % below the baseline; after the tests in `4476c1f`: packages 96.4 %, services 93.1 % (all-in-one 98.05 %, ingest-worker 97.71 %), gate green |
+| isolation suite | 157 passed, 3 skipped | 163 passed, 3 skipped |
+| vitest | web 265 | web 303 |
+| thesis pin test | green | `expected-hashes.json` unchanged |
+
+The 3 failures: the 2 known macOS items (socket path length, `RLIMIT_AS`) and
+`tests/deploy/test_helm_values.py::test_config_mirrors_the_compose_bundle` (T-38 added `BOMAGENT_QUEUE_NOTIFY` to the
+compose bundle but not to the chart), fixed in `33dad67`. Re-run on `4476c1f`: 2 failed (the macOS items), 1983 passed,
+17 skipped. The baseline file was not lowered (and not raised from macOS numbers: CI on Linux is the reference).

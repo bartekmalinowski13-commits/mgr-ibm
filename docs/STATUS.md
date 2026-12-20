@@ -28,6 +28,24 @@ _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MAS
 - Tests and tooling: HTTP-level cross-tenant isolation suite over every route; committed OpenAPI
   contract checked for freshness; hermetic `tests/tools` fly shims; reviewed gitleaks false
   positives allowlisted.
+- Waves 2 and 3 (2026-12-09 to 2026-12-20): all 37 plan tasks are merged on `audit/onprem-2026-12-09`
+  (draft PR #137, not merged to `main`). Now available for on-prem, in code and docs only:
+  - T-36 trusted proxy CIDRs for the client IP (`BOMAGENT_TRUSTED_PROXIES`, Caddy `{client_ip}`)
+  - T-08 a real malware scanner is required on-prem, offline signature procedure
+  - T-37 `bomagent-ops check` validates an install (plugin checks per service)
+  - T-33 Prometheus `/metrics` (bearer token) and example alert rules
+  - T-40 parse report, review queue and research-mode switch in the web app
+  - T-38 LISTEN/NOTIFY wake-up for the Postgres queue (opt-in, on in the on-prem bundle)
+  - T-14 `bomagent-ops audit-export` for SIEM (JSON/syslog, resumable state file)
+  - T-43 on-prem compose CI job with smoke, egress and isolation checks over HTTP
+  - T-30 Helm chart (single replica) with kube-linter in CI
+  - T-42 JSON logs for every logger with secret scrubbing
+  - T-07 parser service without network, fed through a spool directory (ADR-0026; the KB indexer is not isolated)
+  - T-32 opt-in backend-for-frontend session with an HttpOnly cookie (ADR-0027)
+  - CI found and fixed a real bug: the bundle and chart now set standard OIDC claim names (`354e4f9`)
+- Waiting for the owner: ADRs 0022-0027 are Proposed; native review of the DE/PL/EN texts (T-41);
+  items in `docs/DECISIONS_LOG.md` marked pending. Final verification: `docs/audit/onprem/BASELINE.md`
+  (2026-12-20: all checks green apart from the 2 known macOS items).
 - Not done / not verified: nothing was deployed; `docker compose config` and the images were not
   run (no Docker on the build machine); open follow-ups are listed in
   `docs/audit/onprem/MORNING_SUMMARY_PL.md` and `PROGRESS.md`.
