@@ -553,19 +553,24 @@ def test_the_heartbeat_continues_during_a_long_parse(spool: Path) -> None:
     stop = threading.Event()
     t = threading.Thread(target=srv.serve_forever, args=(stop,), daemon=True)
     t.start()
-    job = spool / TENANT_A / ("f" * 32)
-    (job / "files").mkdir(parents=True)
-    (job / "files" / "0").write_bytes(b"x")
-    (job / "manifest.json").write_text(
-        json.dumps({"tenant": TENANT_A, "job": "f" * 32, "files": [{"name": "a", "size": 1}]})
-    )
-    assert started.wait(5)
-    first = (spool / ".heartbeat").stat().st_mtime
-    time.sleep(0.3)
-    assert (spool / ".heartbeat").stat().st_mtime > first
-    release.set()
-    stop.set()
-    t.join(5)
+    try:
+        # built under .tmp-<job> and renamed, as SpoolClient does: with a 10 ms poll the server
+        # would otherwise claim a job whose manifest is still being written (flaky in CI)
+        tmp = spool / TENANT_A / (".tmp-" + "f" * 32)
+        (tmp / "files").mkdir(parents=True)
+        (tmp / "files" / "0").write_bytes(b"x")
+        (tmp / "manifest.json").write_text(
+            json.dumps({"tenant": TENANT_A, "job": "f" * 32, "files": [{"name": "a", "size": 1}]})
+        )
+        os.rename(tmp, spool / TENANT_A / ("f" * 32))
+        assert started.wait(5)
+        first = (spool / ".heartbeat").stat().st_mtime
+        time.sleep(0.3)
+        assert (spool / ".heartbeat").stat().st_mtime > first
+    finally:
+        release.set()
+        stop.set()
+        t.join(5)
 
 
 def test_parser_refuses_non_bomagent_credentials_too(tmp_path: Path) -> None:
