@@ -97,6 +97,9 @@ class Settings(ApiSettings):
     start_workers: bool = True
     queue_wait_seconds: int = 5
     db_pool_size: int = 5  # app role; the platform role uses 2 (mind the pooler's limits)
+    #: how many ``runs`` messages are executed at once (one consumer each; SKIP LOCKED keeps
+    #: them apart). Each extra one adds a connection to the app pool.
+    runs_concurrency: int = Field(default=2, ge=1, le=8)
     #: size cap of the ``runs.trace`` column in bytes (0 = off), DATA-01/02
     run_trace_max_bytes: int = DEFAULT_TRACE_MAX_BYTES
     dead_letter_retention_s: float = 14 * 24 * 3600.0
@@ -218,7 +221,8 @@ def create_app(
     settings = settings or Settings()
     local = settings.environment in {"local", "test"}
     if engine is None and settings.database_url:
-        engine = make_engine(settings.database_url, pool_size=settings.db_pool_size)
+        extra = settings.runs_concurrency - 1 if settings.runs_workers else 0
+        engine = make_engine(settings.database_url, pool_size=settings.db_pool_size + extra)
     if platform_engine is None and settings.platform_database_url:
         platform_engine = make_engine(settings.platform_database_url, pool_size=2)
     if engine is None or platform_engine is None:
@@ -295,7 +299,8 @@ RELEASE_DELAY_S = {"runs": RunWorker.resume_stale_after_s}
 
 
 class _Workers:
-    """The three queue consumers and the dead-letter purge, as asyncio tasks."""
+    """The queue consumers (``runs_concurrency`` for ``runs``, one for each other queue) and
+    the dead-letter purge, as asyncio tasks."""
 
     def __init__(
         self, settings: Settings, queues: dict[str, Queue], handlers: dict[str, Handler]
@@ -312,23 +317,25 @@ class _Workers:
     def start(self) -> None:
         self._stop.clear()
         for name, queue in self._queues.items():
-            self.tasks.append(
-                asyncio.create_task(
-                    consume_forever(
-                        queue,
-                        self._handlers[name],
-                        stop=self._stop,
-                        wait_seconds=self._settings.queue_wait_seconds,
-                        max_messages=1,  # slow handlers: see consume_forever
-                        # an interrupted run comes back when it can be taken over (resume)
-                        release_delay_s=RELEASE_DELAY_S.get(name, 0.0),
-                        heartbeat_s=RUNS_HEARTBEAT_S if name == "runs" else None,
-                        extend_s=RUNS_EXTEND_S,
-                    ),
-                    name=f"consumer-{name}",
+            count = self._settings.runs_concurrency if name == "runs" else 1
+            for n in range(1, count + 1):
+                self.tasks.append(
+                    asyncio.create_task(
+                        consume_forever(
+                            queue,
+                            self._handlers[name],
+                            stop=self._stop,
+                            wait_seconds=self._settings.queue_wait_seconds,
+                            max_messages=1,  # slow handlers: see consume_forever
+                            # an interrupted run comes back when it can be taken over (resume)
+                            release_delay_s=RELEASE_DELAY_S.get(name, 0.0),
+                            heartbeat_s=RUNS_HEARTBEAT_S if name == "runs" else None,
+                            extend_s=RUNS_EXTEND_S,
+                        ),
+                        name=f"consumer-{name}-{n}",
+                    )
                 )
-            )
-            log.info("consumer_started", queue=name, backend="postgres")
+            log.info("consumer_started", queue=name, backend="postgres", consumers=count)
         self.tasks.append(asyncio.create_task(self._purge_loop(), name="dead-letter-purge"))
 
     async def _purge_loop(self) -> None:

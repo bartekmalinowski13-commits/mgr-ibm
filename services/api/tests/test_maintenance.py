@@ -11,8 +11,9 @@ from sqlalchemy import text
 from bomagent_api.app import Settings, create_app
 from bomagent_api.maintenance import sweep
 from bomagent_common.db import tenant_transaction
-from bomagent_common.messaging import InMemoryQueue, Message
+from bomagent_common.messaging import InMemoryQueue, Message, PostgresQueue
 from bomagent_common.storage import InMemoryObjectStore
+from bomagent_common.tenancy import tenant_scope
 from bomagent_testing.api import mark_files_parsed
 from bomagent_testing.kb import make_kb
 
@@ -442,3 +443,58 @@ async def test_sweep_expires_old_rate_windows_of_every_tenant(
     assert result["expired_windows"] >= 2
     assert await subjects(tenant.tenant_id) == {"active-user"}
     assert await subjects(other.tenant_id) == set()
+
+
+@pytest.mark.parametrize(
+    ("own", "busy", "expected"),
+    [
+        ("waiting", True, "queued"),  # backlog behind a working consumer: the run waits
+        ("waiting", False, "failed"),  # nobody consumes the queue
+        ("dead", True, "failed"),  # its message was given up on
+        ("none", True, "failed"),  # its message is gone
+    ],
+)
+async def test_a_queued_run_is_not_reaped_while_a_consumer_works_through_the_queue(
+    app_engine, platform_engine, make_tenant, own, busy, expected
+):
+    tenant, other = await make_tenant(), await make_tenant()
+    pid, rid = uuid.uuid4(), uuid.uuid4()
+    async with tenant_transaction(app_engine, tenant.tenant_id) as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO projects.projects (id, tenant_id, name, created_by)"
+                " VALUES (:i, :t, 'p', 'u')"
+            ),
+            {"i": pid, "t": tenant.tenant_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs.runs (pre_revisions, id, tenant_id, project_id, variant,"
+                " runtime, model_id, created_by, created_at) VALUES (true, :r, :t, :p, 'B',"
+                " 'langgraph_b', 'fake-closed', 'u', now() - interval '2 hours')"
+            ),
+            {"r": rid, "t": tenant.tenant_id, "p": pid},
+        )
+    queue = PostgresQueue("runs", producer_engine=app_engine, consumer_engine=platform_engine)
+    async with platform_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM app.queue_messages WHERE queue = 'runs'"))
+    if busy:  # another organisation's run, claimed by the consumer right now
+        with tenant_scope(other):
+            await queue.send(Message.create("run.requested", other, {"run_id": str(uuid.uuid4())}))
+        assert await queue.receive(max_messages=1, wait_seconds=0)
+    if own != "none":
+        with tenant_scope(tenant):
+            await queue.send(Message.create("run.requested", tenant, {"run_id": str(rid)}))
+    if own == "dead":
+        async with platform_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE app.queue_messages SET dead_at = now()"
+                    " WHERE message->'payload'->>'run_id' = :r"
+                ),
+                {"r": str(rid)},
+            )
+    await sweep(app_engine, platform_engine, {}, run_timeout_s=3600)
+    async with tenant_transaction(app_engine, tenant.tenant_id) as conn:
+        status = await conn.scalar(text("SELECT status FROM runs.runs WHERE id = :i"), {"i": rid})
+    assert status == expected
