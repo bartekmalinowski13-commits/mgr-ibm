@@ -3,6 +3,30 @@ export type Advance = { to: "compare"; a: string; b: string } | { to: "bom"; run
 
 type RunState = { id: string; variant: string; status: string };
 
+const TERMINAL = new Set(["completed", "failed", "budget_exceeded"]);
+export const isTerminal = (status: string): boolean => TERMINAL.has(status);
+
+/**
+ * What is known about a run from two sources: its record and the event stream. Only a terminal
+ * status ends a run, and the record wins once it is terminal: a stream that was cut off keeps
+ * its last "queued"/"running" for good.
+ */
+export function currentStatus(
+  record: string | undefined,
+  live: string | undefined,
+): string | undefined {
+  if (record && isTerminal(record)) return record;
+  if (live && isTerminal(live)) return live;
+  if (record === "running" || live === "running") return "running";
+  return record ?? live;
+}
+
+/** One status for the runs shown together: unfinished while any of them is. */
+export function overallStatus(main: string, all: string[]): string {
+  if (all.includes("running")) return "running";
+  return all.includes("queued") ? "queued" : main;
+}
+
 /**
  * The next screen after a run the user watched has finished.
  *
