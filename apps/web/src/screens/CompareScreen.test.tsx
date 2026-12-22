@@ -1,14 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../lib/i18n";
 import pl from "../locales/pl.json";
 
 const get = vi.fn();
+const save = vi.fn();
 vi.mock("../lib/api", async (orig) => ({
   ...(await orig<typeof import("../lib/api")>()),
   api: { GET: (...args: unknown[]) => get(...args) },
+  saveBlob: (...args: unknown[]) => save(...args),
 }));
 const runsData = vi.fn();
 vi.mock("../lib/queries", () => ({
@@ -24,6 +26,12 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("../router", () => ({
   compareRoute: { useParams: () => ({ projectId: "p" }), useSearch: () => ({}) },
 }));
+
+vi.mock("../lib/layout", () => ({
+  SheetSlot: ({ children }: { children: ReactNode }) => <>{children}</>,
+  usePageTitle: () => {},
+}));
+vi.mock("../lib/toast", () => ({ useToast: () => () => {} }));
 
 const { CompareScreen, diffBoms, verdict } = await import("./CompareScreen");
 
@@ -165,5 +173,24 @@ describe("CompareScreen content", () => {
     const changed = Object.fromEntries(diffs.map((d) => [d.refdes, d.changed]));
     for (const r of ["C1", "R1", "R2", "FB1", "U1"]) expect(changed[r]).toEqual([]);
     expect(changed.C2).toEqual(["value"]);
+  });
+});
+
+describe("compare CSV opens in the user's Excel (TP-3)", () => {
+  it.each([
+    ["pl", ";", "1,25"],
+    ["en", ",", "1.25"],
+  ])("%s separates with '%s'", async (lang, sep, cost) => {
+    await i18n.changeLanguage(lang);
+    save.mockReset();
+    runsData.mockReturnValue([{ ...run("a", "A"), usage: { cost_eur: 1.25 } }, run("b", "B")]);
+    get.mockResolvedValue({ data: bom, response: new Response(null, { status: 200 }) });
+    renderScreen();
+    const button = await screen.findByRole("button", { name: i18n.t("compare.export") });
+    await vi.waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    const [blob] = save.mock.calls[0] as [Blob];
+    const text = await blob.text();
+    expect(text.split("\r\n")).toContain([i18n.t("run.cost"), cost, "0"].join(sep));
   });
 });
