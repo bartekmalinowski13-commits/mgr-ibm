@@ -135,7 +135,7 @@ class ClaudeAgentSdkVariantA:
 
         return [get_components, search_kb, submit_bom]
 
-    async def run(self, run: RunInput) -> RunOutput:
+    async def run(self, run: RunInput) -> RunOutput:  # noqa: PLR0915
         ctx = self._ctx_factory(run)
         prompt = load_prompt("claude_agent_sdk")
         sink: dict[str, Any] = {}
@@ -184,7 +184,7 @@ class ClaudeAgentSdkVariantA:
                         output_tokens=int(u.get("output_tokens", 0)),
                         cached_input_tokens=int(u.get("cache_read_input_tokens", 0)),
                     )
-                    if ctx.cancelled is not None and await ctx.cancelled():
+                    if await ctx.is_cancelled():
                         return  # no further turns; the worker discards the result
                 if kind == "ResultMessage":  # authoritative totals of the whole loop
                     u = getattr(message, "usage", None) or {}

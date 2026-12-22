@@ -277,9 +277,7 @@ async def delete_file(
         shared = await revisions_repo.object_in_use(conn, row.object_key)
         outbox_id = None
         if await repo.reset_for_ingest(conn, owner):
-            outbox_id = await enqueue(
-                conn, "ingest", _ingest_message(ctx, project_id, owner)
-            )
+            outbox_id = await enqueue(conn, "ingest", _ingest_message(ctx, project_id, owner))
         await emit_audit(
             conn,
             AuditEvent(

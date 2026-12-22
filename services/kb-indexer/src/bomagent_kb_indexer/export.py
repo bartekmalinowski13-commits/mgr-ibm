@@ -46,7 +46,8 @@ AUDIT_BATCH = 1000
 PROJECT_COLS = "id, name, description, sample_key, created_by, created_at"
 REVISION_COLS = "id, project_id, seq, label, note, status, created_by, created_at, frozen_at"
 FILE_COLS = (
-    "id, project_id, revision_id, name, sha256, size_bytes, status, detected_format, created_by, created_at"
+    "id, project_id, revision_id, name, sha256, size_bytes, status, detected_format,"
+    " created_by, created_at"
 )
 RUN_COLS = (
     "id, project_id, revision_id,"

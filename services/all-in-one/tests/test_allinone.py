@@ -429,7 +429,7 @@ def test_the_app_pool_grows_with_the_runs_consumers(monkeypatch, runs, app_pool)
     real = allinone.make_engine
 
     def make_engine(url: str, *, pool_size: int = 5):
-        sizes[url.split("//")[1].split(":")[0]] = pool_size
+        sizes[url.split("//")[1].split(":", maxsplit=1)[0]] = pool_size
         return real(url, pool_size=pool_size)
 
     monkeypatch.setattr(allinone, "make_engine", make_engine)

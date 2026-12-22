@@ -98,9 +98,7 @@ async def reap_stuck_runs(
     an interrupted run is redelivered and resumed first, and a run that still checkpoints is
     not killed. A queued run whose message waits behind others in a queue that is being
     consumed is not failed however long it waits (``runs_waiting_in_backlog``)."""
-    waiting = (
-        await runs_waiting_in_backlog(platform_engine, tenant_id) if platform_engine else []
-    )
+    waiting = await runs_waiting_in_backlog(platform_engine, tenant_id) if platform_engine else []
     ctx = TenantContext(tenant_id=tenant_id, actor_id="maintenance", actor_type="system")
     async with tenant_transaction(engine, tenant_id) as conn:
         reaped = (

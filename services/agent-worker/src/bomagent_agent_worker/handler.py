@@ -362,9 +362,7 @@ class RunWorker:
             state_store=(lambda _run: saver) if saver is not None else None,
             resume=resume_info is not None,
             resume_attempt=int(resume_info["attempt"]) if resume_info else 1,
-            cancelled=(
-                self._cancel_probe(message.tenant_id, run_id) if p["registered"] else None
-            ),
+            cancelled=(self._cancel_probe(message.tenant_id, run_id) if p["registered"] else None),
         )
         try:
             result = await runtime_for(config.variant, factory, runtime=runtime).run(run)
@@ -462,7 +460,7 @@ class RunWorker:
             )
             discarded = p["registered"] and not updated.rowcount
             if discarded:
-                # cancelled, or failed by the reaper, meanwhile: keep the row as it is, meter the spend
+                # cancelled or reaped meanwhile: keep the row as it is, meter the spend
                 await _meter(conn, result.usage, runs=0)
                 await emit_audit(
                     conn,

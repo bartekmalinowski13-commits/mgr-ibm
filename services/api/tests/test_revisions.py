@@ -404,7 +404,9 @@ async def test_a_re_checked_file_is_not_timed_out_by_its_old_upload_time(env):
             text("UPDATE projects.files SET created_at = now() - interval '30 days'")
         )
     fid = (await _files(env, h, pid))[0]["id"]
-    assert (await env.client.delete(f"/v1/projects/{pid}/files/{fid}", headers=h)).status_code == 204
+    assert (
+        await env.client.delete(f"/v1/projects/{pid}/files/{fid}", headers=h)
+    ).status_code == 204
     assert await fail_stale_ingest(env.engine, uuid.UUID(h["X-Org-Id"])) == 0
 
 
@@ -412,7 +414,9 @@ async def test_deleting_the_last_file_queues_nothing(env):
     h = await env.org("acme")
     pid = await env.project(h, [ECG[0]])
     fid = (await _files(env, h, pid))[0]["id"]
-    assert (await env.client.delete(f"/v1/projects/{pid}/files/{fid}", headers=h)).status_code == 204
+    assert (
+        await env.client.delete(f"/v1/projects/{pid}/files/{fid}", headers=h)
+    ).status_code == 204
     assert len(env.queues["ingest"]) == 0
 
 

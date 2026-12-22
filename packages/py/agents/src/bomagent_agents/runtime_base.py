@@ -96,6 +96,9 @@ class AgentContext:
     def __post_init__(self) -> None:
         self.budget = Budget(self.config)
 
+    async def is_cancelled(self) -> bool:
+        return self.cancelled is not None and await self.cancelled()
+
     @property
     def status(self) -> str:
         return "failed" if self.failed else "budget_exceeded" if self.budget_hit else "completed"
@@ -198,7 +201,7 @@ class AgentContext:
             json_schema=schema_of(schema),
             metadata={"run_id": self.run_id, "tenant_id": self.tenant_id, "prompt_id": prompt.id},
         )
-        if self.cancelled is not None and await self.cancelled():
+        if await self.is_cancelled():
             raise BudgetExceededError("the run was cancelled")  # stops like a spent budget
         self.budget.check()
         try:
