@@ -1,0 +1,59 @@
+# Manual deploy of the Fly + Supabase pilot (ADR-0017), for when no laptop with flyctl is at
+# hand. Never runs by itself: a person starts it (Actions -> deploy-pilot -> Run workflow) and
+# types the app name to confirm. Only from main. Same command as docs/platform/runbooks/
+# supabase-pilot.md §4: migrations run as the release command, then the machine is replaced.
+# Needs the repository secret (name only; set by the owner):
+#   FLY_API_TOKEN - app-scoped deploy token of mgr-ibm-bomagent, with a short expiry
+name: deploy-pilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type mgr-ibm-bomagent to deploy main to the live pilot"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-pilot
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: pilot
+    steps:
+      - name: Check confirmation and token
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          if [ "$CONFIRM" != "mgr-ibm-bomagent" ]; then
+            echo "::error::Confirmation does not match: nothing was deployed."; exit 1
+          fi
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::error::Secret FLY_API_TOKEN is not set: nothing was deployed."; exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # the action only installs the CLI; it never receives the token
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+        with: { version: "0.5.40" }
+      - name: Releases before the deploy (images for a rollback)
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl releases --app mgr-ibm-bomagent --image
+      - name: Deploy (release command runs the migrations first)
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: >-
+          flyctl deploy . --config deploy/supabase/fly.toml
+          --dockerfile deploy/docker/allinone.Dockerfile --ha=false --remote-only
+      - name: The live app is ready
+        run: |
+          curl --fail --silent --show-error --retry 20 --retry-delay 6 --retry-all-errors \
+            https://mgr-ibm-bomagent.fly.dev/readyz

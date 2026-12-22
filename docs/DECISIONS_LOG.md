@@ -193,3 +193,4 @@ Assumptions made without consultation (the human was unavailable). Format: date 
   a spent budget (calls already in flight finish and are metered).
 - **Assumption:** deleting a file from a draft re-checks the remaining files, so the version is briefly not ready.
 - **Assumption:** the all-in-one refuses to start (does not clamp) with settings that need more than 15 app connections.
+- **Assumption:** the pilot can also be deployed by the owner from GitHub Actions (`deploy-pilot`, manual, `main` only, typed confirmation); it needs a Fly deploy token as the secret `FLY_API_TOKEN`. Nothing deploys on merge.

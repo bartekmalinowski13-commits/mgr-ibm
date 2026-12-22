@@ -83,6 +83,11 @@ fly secrets set --app <APP> BOMAGENT_DATABASE_PASSWORD=<APP PASSWORD> BOMAGENT_P
 fly deploy . --config deploy/supabase/fly.toml --dockerfile deploy/docker/allinone.Dockerfile --ha=false
 ```
 
+Without a laptop: GitHub -> Actions -> **deploy-pilot** -> Run workflow on `main`, type the app
+name to confirm (`.github/workflows/deploy-pilot.yml`). Once before the first use, create an
+app-scoped deploy token in the Fly dashboard (short expiry) and save it as the repository secret
+`FLY_API_TOKEN`. The run prints the previous images for a rollback (`rollback.md`).
+
 The release step runs the migrations, then the machine starts. Check:
 
 ```bash
