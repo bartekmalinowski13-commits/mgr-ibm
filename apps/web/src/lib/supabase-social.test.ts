@@ -129,6 +129,11 @@ describe("parseAuthReturn", () => {
       reason: "expired",
     });
   });
+  it("tells an unverified provider e-mail apart from a declined sign-in (SU-9)", () => {
+    expect(
+      parseAuthReturn("?error=access_denied&error_code=provider_email_needs_verification", ""),
+    ).toEqual({ kind: "error", reason: "verifyEmail" });
+  });
   it("recognises a recovery fragment and a confirmation fragment", () => {
     expect(parseAuthReturn("", "#access_token=T&refresh_token=R&type=recovery")).toEqual({
       kind: "recovery",
