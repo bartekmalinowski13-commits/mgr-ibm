@@ -188,7 +188,8 @@ Assumptions made without consultation (the human was unavailable). Format: date 
   different design versions is allowed with a warning.
 - **Assumption:** the CSV separator follows the UI language (API default stays `,`); the UTF-8 BOM is only on the
   API export, not on CLI output.
-- **Assumption:** the audit log shows removed members by type only; the subject id stays in the API and exports.
+- **Assumption:** the audit log names a removed member by the e-mail recorded in the events; the subject id stays in the API and exports.
 - **Assumption:** a queued run is not reaped while the queue is being consumed; a cancelled run stops like one with
   a spent budget (calls already in flight finish and are metered).
 - **Assumption:** deleting a file from a draft re-checks the remaining files, so the version is briefly not ready.
+- **Assumption:** the all-in-one refuses to start (does not clamp) with settings that need more than 15 app connections.
