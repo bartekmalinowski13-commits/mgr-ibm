@@ -15,6 +15,13 @@ Tailwind, components from `@bomagent/ui`), following `docs/design/UX_GUIDELINES.
   else a message for the HTTP status (413, 429, 5xx, generic). Creating requests reuse one
   idempotency key per user intent (`lib/idempotency.ts`): a retry of the same form replays, a
   changed form or a submit after success gets a new key. Destructive admin actions confirm first.
+- **Words, not codes:** a rejected file shows the reason for its ingest error code
+  (`projects.fileErrors.*`; `lib/fileErrors.test.ts` reads the codes from the Python sources, so a
+  new parser code needs a PL and EN message), audit codes and field names are translated, and
+  people are shown by member name, never by subject id (`lib/people.ts`).
+  `locales.test.ts` checks that every literal `t("...")` key exists.
+- **CSV:** in the Polish UI the BOM and comparison exports use `;` (the API's
+  `delimiter=semicolon`), otherwise `,`.
 - **Design:** "fabrication drawing" structure (ADR-0019) in the BMP brand (ADR-0020): every
   screen is a drawing sheet with a title block; tokens in `src/styles.css` (Mgła / white sheet /
   Oberżyna ink, Oberżyna board panel with copper holes, provenance deep lavender = LLM agent,

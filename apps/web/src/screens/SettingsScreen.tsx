@@ -729,6 +729,8 @@ export function SettingsScreen() {
   const admin = roles.includes("owner") || roles.includes("admin");
   const [tab, setTab] = useState<Tab>("members");
   if (me.isPending) return <Skeleton />;
+  // an unknown role is not "no rights": say that loading failed
+  if (me.isError) return <LoadError error={me.error} onRetry={() => void me.refetch()} />;
   if (!admin) return <p className="text-muted">{t("errors.notMember")}</p>;
   const tabs: Tab[] = ["members", "keys", "usage", "sso"];
   return (

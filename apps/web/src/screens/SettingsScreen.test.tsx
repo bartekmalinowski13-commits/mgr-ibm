@@ -18,10 +18,11 @@ vi.mock("../lib/api", async (orig) => ({
     PATCH: (...a: unknown[]) => patch(...a),
   },
 }));
+let myRoles = ["owner"];
 vi.mock("../lib/queries", () => ({
   useMe: () => ({
     isPending: false,
-    data: { organizations: [{ org_id: "org", roles: ["owner"] }] },
+    data: { organizations: [{ org_id: "org", roles: myRoles }] },
   }),
   useUsage: () => ({ isPending: true }),
 }));
@@ -130,5 +131,15 @@ describe("destructive admin actions ask first (I-4)", () => {
     fireEvent.click(await screen.findByRole("tab", { name: pl.settings.tabs.keys }));
     fireEvent.click(await screen.findByRole("button", { name: pl.settings.revoke }));
     expect(await screen.findByText(pl.settings.keyRevoked)).toBeTruthy();
+  });
+});
+
+describe("a member without admin rights (FE-3)", () => {
+  it("reads a sentence, not a translation key", async () => {
+    myRoles = ["engineer"];
+    renderScreen();
+    expect(screen.getByText(/właściciele i administratorzy/)).toBeTruthy();
+    expect(screen.queryByText("errors.notMember")).toBeNull();
+    myRoles = ["owner"];
   });
 });

@@ -3,6 +3,7 @@ import { FileCheck2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { evaluateRun, problemMessage, type Schemas } from "../lib/api";
+import { fieldLabel } from "../lib/findings";
 import { useRuntime } from "../lib/queries";
 
 const HEADLINE = [
@@ -141,7 +142,7 @@ export function ReferencePanel({
                       className="border-b border-line last:border-0"
                     >
                       <td className="px-3 py-2 font-mono text-[13px]">{d.refdes}</td>
-                      <td className="px-3 py-2">{d.field}</td>
+                      <td className="px-3 py-2">{fieldLabel(d.field, t)}</td>
                       <td className="px-3 py-2 font-mono text-[13px]">{d.predicted || "–"}</td>
                       <td className="px-3 py-2 font-mono text-[13px]">{d.expected || "–"}</td>
                     </tr>
