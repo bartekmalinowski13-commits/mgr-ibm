@@ -411,3 +411,15 @@ def test_false_alarms_are_reported_per_rule():
     ]
     rep = detection_report(errors, noise)
     assert rep.false_alarms_by_rule == {"x.rule": 2, "y.rule": 1}
+
+
+@pytest.mark.parametrize("delimiter", [",", ";"])
+def test_a_reference_saved_by_a_spreadsheet_loads(tmp_path, delimiter):
+    """Our CSV export has a UTF-8 BOM and, for Polish Excel, semicolons."""
+    path = tmp_path / "ref.csv"
+    path.write_text(
+        delimiter.join(("RefDes", "Value", "MPN")) + "\n" + delimiter.join(("R1", "1k", "X1")),
+        encoding="utf-8-sig",
+    )
+    (item,) = load_reference(path)
+    assert (item.refdes, item.value, item.mpn) == (["R1"], "1k", "X1")

@@ -42,9 +42,12 @@ def _dnp(headers: list[str], col: int | None, cell: str) -> bool:
 
 
 def load_reference_csv(text: str) -> list[BomItem]:
+    text = text.removeprefix("\ufeff")  # spreadsheet exports carry a UTF-8 BOM
     rows = list(csv.reader(io.StringIO(text)))
     if not rows:
         return []
+    if _col(rows[0], "refdes") is None:  # semicolon-separated (Excel in many locales)
+        rows = list(csv.reader(io.StringIO(text), delimiter=";"))
     headers = rows[0]
     cols = {k: _col(headers, k) for k in ALIASES}
     alt_col = next(
@@ -87,4 +90,4 @@ def load_reference_csv(text: str) -> list[BomItem]:
 
 
 def load_reference(path: str | Path) -> list[BomItem]:
-    return load_reference_csv(Path(path).read_text(encoding="utf-8"))
+    return load_reference_csv(Path(path).read_text(encoding="utf-8-sig"))

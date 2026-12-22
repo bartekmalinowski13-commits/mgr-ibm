@@ -7453,7 +7453,7 @@
     },
     "/v1/projects/{project_id}/files/{file_id}": {
       "delete": {
-        "description": "Removes the file from its version, which must be a draft (``revision-frozen``\notherwise). The stored object is removed when no other version refers to it. Sample\nprojects are read-only.",
+        "description": "Removes the file from its version, which must be a draft (``revision-frozen``\notherwise). The stored object is removed when no other version refers to it. Sample\nprojects are read-only. The remaining files of the version are checked again.",
         "operationId": "delete_file_v1_projects__project_id__files__file_id__delete",
         "parameters": [
           {
@@ -9467,6 +9467,7 @@
     },
     "/v1/runs/{run_id}/bom.csv": {
       "get": {
+        "description": "UTF-8 with a byte-order mark. ``delimiter=semicolon`` suits spreadsheets in locales that\nuse the comma as the decimal separator (e.g. Polish Excel).",
         "operationId": "export_bom_v1_runs__run_id__bom_csv_get",
         "parameters": [
           {
@@ -9476,6 +9477,20 @@
             "schema": {
               "format": "uuid",
               "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "delimiter",
+            "required": false,
+            "schema": {
+              "default": "comma",
+              "enum": [
+                "comma",
+                "semicolon"
+              ],
+              "title": "Delimiter",
               "type": "string"
             }
           },
@@ -10433,7 +10448,7 @@
     },
     "/v1/runs/{run_id}/cancel": {
       "post": {
-        "description": "Marks the run ``failed`` with the error ``cancelled by user`` (the run status set has no\nseparate value). A queued run is never started; a running run finishes its current step in\nthe worker and the result is discarded (the worker only writes into a still-running row).",
+        "description": "Marks the run ``failed`` with the error ``cancelled by user`` (the run status set has no\nseparate value). A queued run is never started; a running run makes no further model calls\n(calls already in flight finish and are metered) and its result is discarded (the worker\nonly writes into a still-running row).",
         "operationId": "cancel_run_v1_runs__run_id__cancel_post",
         "parameters": [
           {
@@ -10751,7 +10766,7 @@
     },
     "/v1/runs/{run_id}/events": {
       "get": {
-        "description": "Polls the run row; access is re-checked every ``SSE_RECHECK_S`` so the stream of a\nremoved member or revoked key ends.",
+        "description": "A quiet stream carries a ``: keep-alive`` comment line every 15 seconds (ignored by SSE\nclients). Polls the run row; access is re-checked every ``SSE_RECHECK_S`` so the stream of a\nremoved member or revoked key ends.",
         "operationId": "run_events_v1_runs__run_id__events_get",
         "parameters": [
           {

@@ -57,12 +57,14 @@ def to_csv(
     demo: bool = False,
     kb_snapshot_id: str | None = None,
     revision: str | None = None,
+    delimiter: str = ",",
 ) -> str:
-    """``demo`` appends a ``Demo`` column to every row: the BOM came from the fake model.
+    """``delimiter`` is the field separator (``;`` for locales whose spreadsheets expect it).
+    ``demo`` appends a ``Demo`` column to every row: the BOM came from the fake model.
     ``kb_snapshot_id`` appends a ``KB snapshot`` column (the knowledge base the run used);
     ``revision`` a ``Design revision`` column ("project · revision label", ADR-0021)."""
     buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\n")
+    writer = csv.writer(buf, delimiter=delimiter, lineterminator="\n")
     writer.writerow(_header(demo, kb_snapshot_id, revision))
     for item in bom.items:
         decided = sorted({p.kind.value for p in item.provenance.values()})

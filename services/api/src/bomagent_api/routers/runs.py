@@ -3,6 +3,7 @@ use cases are in ``services.runs``)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -42,6 +43,8 @@ models_router = APIRouter(
     prefix="/v1", tags=["runs"], responses=problem_responses(400, 401, 403, 422, 429)
 )
 SSE_RECHECK_S = 5.0
+#: a comment line after this much silence, so proxies do not close an idle stream
+SSE_HEARTBEAT_S = 15.0
 MAX_REFERENCE = 1024 * 1024
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -144,7 +147,8 @@ async def read_run(request: Request, ctx: OrgContext, run_id: uuid.UUID) -> Run:
     response_class=StreamingResponse,
 )
 async def run_events(request: Request, ctx: OrgContext, run_id: uuid.UUID) -> StreamingResponse:
-    """Polls the run row; access is re-checked every ``SSE_RECHECK_S`` so the stream of a
+    """A quiet stream carries a ``: keep-alive`` comment line every 15 seconds (ignored by SSE
+    clients). Polls the run row; access is re-checked every ``SSE_RECHECK_S`` so the stream of a
     removed member or revoked key ends."""
     require(ctx, "run.read")
     engine = request.app.state.engine
@@ -159,6 +163,8 @@ async def run_events(request: Request, ctx: OrgContext, run_id: uuid.UUID) -> St
     async def stream() -> AsyncIterator[str]:
         try:
             last = None
+            clock = asyncio.get_running_loop().time
+            sent_at = clock()
             recheck_every = max(1, int(SSE_RECHECK_S / interval))
             for tick in range(int(request.app.state.sse_timeout_s / interval)):
                 due = tick and tick % recheck_every == 0
@@ -169,6 +175,10 @@ async def run_events(request: Request, ctx: OrgContext, run_id: uuid.UUID) -> St
                 if snapshot != last:
                     yield f"event: progress\ndata: {json.dumps(snapshot)}\n\n"
                     last = snapshot
+                    sent_at = clock()
+                elif clock() - sent_at >= SSE_HEARTBEAT_S:
+                    yield ": keep-alive\n\n"
+                    sent_at = clock()
                 if status in service.TERMINAL:
                     yield f"event: end\ndata: {json.dumps({'status': status})}\n\n"
                     return
@@ -228,10 +238,21 @@ def _export_headers(
 @router.get(
     "/{run_id}/bom.csv", summary="Export the latest BOM as CSV", response_class=PlainTextResponse
 )
-async def export_bom(request: Request, ctx: OrgContext, run_id: uuid.UUID) -> PlainTextResponse:
+async def export_bom(
+    request: Request,
+    ctx: OrgContext,
+    run_id: uuid.UUID,
+    delimiter: service.CsvDelimiter = "comma",
+) -> PlainTextResponse:
+    """UTF-8 with a byte-order mark. ``delimiter=semicolon`` suits spreadsheets in locales that
+    use the comma as the decimal separator (e.g. Polish Excel)."""
     require(ctx, "bom.export")
     exported = await service.export_bom(
-        request.app.state.engine, run_id, "csv", demo=_is_demo(request)
+        request.app.state.engine,
+        run_id,
+        "csv",
+        demo=_is_demo(request),
+        delimiter=delimiter,
     )
     return PlainTextResponse(
         str(exported.content),
