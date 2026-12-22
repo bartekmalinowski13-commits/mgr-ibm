@@ -10,6 +10,13 @@ Tailwind, components from `@bomagent/ui`), following `docs/design/UX_GUIDELINES.
   provenance stripe and item panel (rationale, knowledge-base sources, findings,
   correction as a new version), CSV export, audit log with chain verification, settings
   (members, invitations, API keys, usage and limits, SSO placeholder). PL + EN.
+- **Sign-in edge cases (Supabase):** e-mail link results in the URL fragment are read in
+  `router.tsx` before the router is created (it patches `window.history`; covered by
+  `router.fragment.test.tsx` and the mocked `e2e/auth-return.spec.ts`). A failed token refresh
+  ends the session only when the server refuses it (400/401/403) or the access token runs
+  out; until then it is retried with backoff, and the sign-in page says the session expired.
+  Sign-up answers the same for a new and a registered address, and the confirmation e-mail
+  can be sent again.
 - **Talks to:** only the `/v1` API through the typed `@bomagent/api-client`.
 - **Errors and retries:** `problemMessage()` localises problems by slug, else the server detail,
   else a message for the HTTP status (413, 429, 5xx, generic). Creating requests reuse one

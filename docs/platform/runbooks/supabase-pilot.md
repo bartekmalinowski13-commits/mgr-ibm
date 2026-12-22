@@ -24,7 +24,9 @@ Placeholders: `<REF>` = Supabase project ref (from its URL), `<APP>` = your Fly 
    password manager.
 2. **Authentication -> Sign In / Providers -> Email:** enabled, **"Confirm email" ON**
    (mandatory: the API trusts the e-mail only because Supabase issues tokens after
-   confirmation).
+   confirmation). Keep the minimum password length compatible with the app, which asks for
+   8 characters, and note the e-mail link expiry (**Email OTP Expiration**): testers have to
+   open confirmation and reset links within it.
 3. **Project Settings -> JWT Keys:** switch to **asymmetric signing keys** (ES256 or RS256)
    and make the new key current. The API refuses tokens signed with the legacy shared secret.
 4. **Storage:** create a **private** bucket `bomagent-files` and add **no policies** for it
@@ -101,11 +103,23 @@ The documents appear under Knowledge base -> Global corpus in every organisation
 ## 5. First sign-in
 
 1. Supabase -> Authentication -> URL Configuration: **Site URL** = `https://<APP>.fly.dev`
-   (confirmation and password-reset e-mails link there).
-2. Open `https://<APP>.fly.dev`, "Create account", confirm the e-mail, sign in, create the
-   organisation - you are its owner. Invite testers from Settings -> Members.
-3. Supabase's built-in e-mail sender has a low hourly limit; for more testers configure your
-   own SMTP in Supabase (Authentication -> Emails).
+   (confirmation and password-reset e-mails link there; not `localhost:3000`), and
+   **Redirect URLs** containing `https://<APP>.fly.dev/auth/callback`. Without the latter a
+   social sign-in returns to the Site URL and the user silently stays on the sign-in page.
+2. **Custom SMTP is required before anyone outside your team signs up** (Authentication ->
+   Emails): Supabase's built-in sender delivers only to members of the Supabase
+   organisation, a few messages per hour. Other addresses are refused, both at sign-up and
+   for password reset. Use a relay that processes in the EU (CLAUDE.md §2), then raise the
+   e-mails-per-hour value under Authentication -> Rate Limits.
+3. Open `https://<APP>.fly.dev`, "Create account", confirm the e-mail, sign in, create the
+   organisation - you are its owner. Invite testers from Settings -> Members. The pilot
+   sends no invitation e-mail: copy the invitation code and send it to the person yourself.
+4. After each deployment that touches sign-in, click one real confirmation link and one real
+   password-reset link from a mailbox like your testers' (for example a university one).
+   Mail scanners such as Outlook SafeLinks may open a one-time link before the person does:
+   sign-up is then already confirmed (the app suggests signing in), but a reset link is used
+   up and reset does not work for that mailbox. That needs a different e-mail template (a
+   button or a code on our side), which the app does not have yet.
 
 ## 6. Updates, costs, switching off
 
