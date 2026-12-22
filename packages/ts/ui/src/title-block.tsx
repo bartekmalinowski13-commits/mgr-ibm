@@ -51,7 +51,10 @@ export function TitleBlock({
             )}
           >
             <dt className="text-[13px] font-semibold text-muted">{c.label}</dt>
-            <dd className="truncate text-[14px] font-semibold" title={typeof c.value === "string" ? c.value : undefined}>
+            <dd
+              className="truncate text-[14px] font-semibold"
+              title={typeof c.value === "string" ? c.value : undefined}
+            >
               {c.value}
             </dd>
           </div>

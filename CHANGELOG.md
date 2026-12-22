@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Audit 2026-12-22: e-mail links (password reset, confirmation), session refresh, live view of "both", A/B pairing by
+  design version, cancel stops LLM calls, re-check after deleting a file, CSV in Polish Excel, MPN field names.
+
 ### Added
 - M0-M7 platform: tenant context with RLS, API, ingest/agent/KB workers, parsers, variants A and B, evaluation
   harness, web app, AWS CDK and Supabase/Fly deployment paths (#1).
