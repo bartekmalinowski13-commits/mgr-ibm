@@ -46,7 +46,7 @@ jobs:
       - name: Releases before the deploy (images for a rollback)
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        run: flyctl releases --app mgr-ibm-bomagent --image
+        run: flyctl releases --app mgr-ibm-bomagent --image || echo "::warning::could not list releases"
       - name: Deploy (release command runs the migrations first)
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
