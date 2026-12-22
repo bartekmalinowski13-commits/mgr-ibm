@@ -172,3 +172,21 @@ Assumptions made without consultation (the human was unavailable). Format: date 
   rows. "Rerun on the latest version" (ADR §5) is a follow-up: a rerun always uses the
   original version.
 - **Assumption:** the storage quota counts each stored object once, however many versions share it.
+
+### 2026-12-22 - audit fixes (`docs/plans/2026-12-22-audit-fixes.md`), pending acceptance
+
+- **Experiment (C1):** MPNs under any field name that grouping reads are trusted by the evidence guard and the
+  metrics. For designs using the alternative names this changes the output of both variants and the attempted
+  hallucination rate; earlier runs of such designs are not comparable.
+- **Experiment (I1):** BOM lines are ordered by the naturally smallest designator. Designs with groups such as
+  {R2, R10} (BioAmp) get new line numbers; items and values are unchanged, stored runs keep old numbers.
+- **Assumption:** signing up with an already registered address gets the same answer as a new one (no account
+  enumeration). Session refresh retries end when the access token expires.
+- **Assumption:** the live view polls the run instead of reconnecting the event stream; comparing runs of
+  different design versions is allowed with a warning.
+- **Assumption:** the CSV separator follows the UI language (API default stays `,`); the UTF-8 BOM is only on the
+  API export, not on CLI output.
+- **Assumption:** the audit log shows removed members by type only; the subject id stays in the API and exports.
+- **Assumption:** a queued run is not reaped while the queue is being consumed; a cancelled run stops like one with
+  a spent budget (calls already in flight finish and are metered).
+- **Assumption:** deleting a file from a draft re-checks the remaining files, so the version is briefly not ready.

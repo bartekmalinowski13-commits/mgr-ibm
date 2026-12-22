@@ -1,5 +1,8 @@
 # Prompt for a new session (copy everything below the line)
 
+> **Historical. Do not copy this prompt:** it points at a branch that has since been merged into
+> `main` and at tasks that are done. Current state: [`STATUS.md`](STATUS.md).
+
 ---
 
 You are continuing work on the **BOM Agent** project (master's thesis + production B2B SaaS).

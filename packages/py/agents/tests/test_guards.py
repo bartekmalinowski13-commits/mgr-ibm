@@ -7,8 +7,10 @@ import pytest
 from bomagent_agents.contracts import Budget, BudgetExceededError, RunConfig, RunInput
 from bomagent_agents.fake_responder import heuristic_responder
 from bomagent_agents.prompts import data_block
-from bomagent_agents.registry import context_factory, runtime_for
+from bomagent_agents.registry import context_factory, design_mpns, runtime_for
 from bomagent_agents.retrieval import InMemoryRetriever
+from bomagent_bom.grouping import MPN_FIELDS
+from bomagent_bom.model import Component, ParsedDesign
 from bomagent_cad import FileRef, parse_files
 from bomagent_llm.chat import FakeChat
 from bomagent_testing.data import FIXTURES, kicad_project_paths
@@ -189,3 +191,28 @@ async def test_failed_calls_are_charged_and_their_billing_is_flagged(
         assert out.usage.cost_eur >= 0.5 * len(flags)
     # the run's failure reason stays the model failure, not the billing note
     assert not any(f.rule_id.startswith("run.") and "billing" in f.message for f in flags)
+
+
+@pytest.mark.parametrize("field_name", MPN_FIELDS)
+async def test_design_mpn_survives_under_every_field_name_grouping_reads(field_name, retriever):
+    """C1: the evidence guard trusts the same field names as grouping does."""
+    design = ParsedDesign(
+        design_name="t",
+        source_format="kicad8",
+        confidence=1.0,
+        components=[
+            Component(
+                refdes="U1",
+                value="AMP",
+                footprint="Package_SO:SOIC-8",
+                fields={field_name: "zz-inhouse-001"},
+            )
+        ],
+    )
+    assert design_mpns(design) == {"ZZ-INHOUSE-001"}
+    for variant in ("A", "B"):
+        rt = runtime_for(variant, context_factory(FakeChat(heuristic_responder), retriever))
+        out = await rt.run(RunInput(design=design, config=RunConfig(variant=variant)))
+        assert not rejected(out)
+        if variant == "B":  # A may replace the file's MPN with its own choice (audit I2)
+            assert out.bom.items[0].mpn == "zz-inhouse-001"

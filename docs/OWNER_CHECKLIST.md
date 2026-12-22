@@ -1,5 +1,9 @@
 # Owner checklist - from the repository to a running app
 
+> **Historical (2026-11-12 and 2026-11-13).** Parts are out of date: the work is on `main`, and the
+> pilot no longer runs only the fake model (real EU models were enabled later, see the entries of
+> 2026-11-25 and 2026-11-29 in [`STATUS.md`](STATUS.md), which holds the current state).
+
 ## Status 2026-11-13 (live pilot) - what is next
 
 **Live:** https://mgr-ibm-bomagent.fly.dev (Fly.io `fra` + Supabase `eu-west-1`, project MGR-IBM). `main` = deployed (Fly release v4). Runs still use the **fake model** (`/readyz` shows `"llm":"fake"`). Every new organisation gets 5 `[Sample]` projects automatically; existing organisations use the "Add sample projects" button (see `docs/owner-guides/PRZYKLADOWE_DANE.md`).
