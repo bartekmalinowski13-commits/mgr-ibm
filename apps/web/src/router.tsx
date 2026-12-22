@@ -5,7 +5,6 @@ import {
   lazyRouteComponent,
   Navigate,
   Outlet,
-  redirect,
 } from "@tanstack/react-router";
 import { captureFragmentReturn } from "./lib/authReturn";
 import { LoadError } from "./screens/common";
@@ -22,15 +21,7 @@ function RootLayout() {
   );
 }
 
-const root = createRootRoute({
-  component: RootLayout,
-  // e-mail links (recovery, confirmation) and provider errors land on the Site URL with
-  // the result in the URL fragment: move it out of the address bar and show its screen
-  beforeLoad: () => {
-    const target = captureFragmentReturn();
-    if (target) throw redirect({ to: target, replace: true });
-  },
-});
+const root = createRootRoute({ component: RootLayout });
 const login = createRoute({ getParentRoute: () => root, path: "/login", component: LoginScreen });
 const callback = createRoute({
   getParentRoute: () => root,
@@ -124,6 +115,12 @@ const settings = createRoute({
   path: "/settings",
   component: lazyRouteComponent(() => import("./screens/SettingsScreen"), "SettingsScreen"),
 });
+
+// E-mail links (recovery, confirmation) and provider errors land on the Site URL with the
+// result in the URL fragment: take it out before the router exists. createRouter patches
+// window.history, so rewriting the URL afterwards starts a second load that loses it.
+const landing = captureFragmentReturn();
+if (landing) window.history.replaceState(null, "", landing);
 
 export const router = createRouter({
   routeTree: root.addChildren([

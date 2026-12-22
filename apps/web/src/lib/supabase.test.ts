@@ -5,6 +5,7 @@ import {
   recoverPassword,
   refreshDelay,
   refreshSession,
+  resendConfirmation,
   type SupabaseConfig,
   signInWithPassword,
   signOutRemote,
@@ -88,6 +89,21 @@ describe("request building", () => {
   });
 });
 
+describe("sign-up of an already registered address (SU-6)", () => {
+  it("answers like a new sign-up, so the response does not reveal the account", async () => {
+    mockFetch(422, { error_code: "user_already_exists", msg: "User already registered" });
+    await expect(signUp(cfg, "a@b.pl", "pw12345678", "Ada")).resolves.toBe("confirm");
+  });
+
+  it("can ask for the confirmation e-mail again", async () => {
+    const fn = mockFetch(200, {});
+    await resendConfirmation(cfg, "a@b.pl");
+    const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://p.supabase.co/auth/v1/resend");
+    expect(JSON.parse(String(init.body))).toEqual({ type: "signup", email: "a@b.pl" });
+  });
+});
+
 describe("session mapping", () => {
   it("falls back to the e-mail for the name and to the JWT exp for expiry", async () => {
     mockFetch(200, {
@@ -130,6 +146,14 @@ describe("error mapping", () => {
     [422, { error_code: "weak_password", msg: "Password should be at least 8" }, "weakPassword"],
     [422, { error_code: "signup_disabled" }, "signupDisabled"],
     [429, { error_code: "over_email_send_rate_limit" }, "rateLimited"],
+    [400, { error_code: "email_address_not_authorized" }, "emailNotAllowed"],
+    [400, { error_code: "email_address_invalid" }, "emailInvalid"],
+    [
+      422,
+      { error_code: "same_password", msg: "New password should be different from the old." },
+      "samePassword",
+    ],
+    [422, { msg: "New password should be different from the old password." }, "samePassword"],
     [500, {}, "unknown"],
   ])("%s %j -> %s", (status, body, key) => {
     expect(mapAuthError(status, body)).toBe(key);

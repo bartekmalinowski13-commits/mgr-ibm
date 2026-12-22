@@ -6,6 +6,7 @@ import { useSession } from "../lib/session";
 import {
   enabledProviders,
   recoverPassword,
+  resendConfirmation,
   type SocialProvider,
   SupabaseAuthError,
   type SupabaseConfig,
@@ -37,7 +38,7 @@ function ProviderIcon({ provider }: { provider: SocialProvider }) {
 /** E-mail + password against Supabase Auth; no SSO discovery in this deployment variant. */
 export function SupabaseLogin({ cfg }: { cfg: SupabaseConfig }) {
   const { t } = useTranslation();
-  const { signIn } = useSession();
+  const { signIn, expired } = useSession();
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const [email, setEmail] = useState("");
@@ -46,6 +47,8 @@ export function SupabaseLogin({ cfg }: { cfg: SupabaseConfig }) {
   const [error, setError] = useState<string>();
   const [info, setInfo] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // the address that still awaits confirmation: the e-mail can be sent to it again
+  const [unconfirmed, setUnconfirmed] = useState<string>();
   const providers = enabledProviders(cfg.providers);
   const fail = (e: unknown) =>
     setError(t(`login.supabase.errors.${e instanceof SupabaseAuthError ? e.key : "unknown"}`));
@@ -58,11 +61,13 @@ export function SupabaseLogin({ cfg }: { cfg: SupabaseConfig }) {
     e.preventDefault();
     setBusy(true);
     clear();
+    setUnconfirmed(undefined);
     try {
       if (creating) {
         const result = await signUp(cfg, email.trim(), password, fullName.trim());
         if (result === "confirm") {
           setInfo(t("login.supabase.checkInbox", { email: email.trim() }));
+          setUnconfirmed(email.trim());
           setCreating(false);
           setPassword("");
           return;
@@ -72,6 +77,22 @@ export function SupabaseLogin({ cfg }: { cfg: SupabaseConfig }) {
         signIn(await signInWithPassword(cfg, email.trim(), password));
       }
       await navigate({ to: "/start" });
+    } catch (err) {
+      if (err instanceof SupabaseAuthError && err.key === "emailNotConfirmed") {
+        setUnconfirmed(email.trim());
+      }
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resend = async (to: string) => {
+    setBusy(true);
+    clear();
+    try {
+      await resendConfirmation(cfg, to);
+      setInfo(t("login.supabase.resent", { email: to }));
     } catch (err) {
       fail(err);
     } finally {
@@ -110,6 +131,11 @@ export function SupabaseLogin({ cfg }: { cfg: SupabaseConfig }) {
         onSubmit={submit}
         className="flex flex-col gap-4 rounded-control border border-line bg-sheet p-6"
       >
+        {expired && !error && !info ? (
+          <p role="status" className="text-sm">
+            {t("login.supabase.sessionExpired")}
+          </p>
+        ) : null}
         {providers.length > 0 ? (
           <>
             <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
@@ -178,6 +204,16 @@ export function SupabaseLogin({ cfg }: { cfg: SupabaseConfig }) {
             {info}
           </p>
         ) : null}
+        {unconfirmed ? (
+          <button
+            type="button"
+            disabled={busy}
+            className={`${link} self-start`}
+            onClick={() => void resend(unconfirmed)}
+          >
+            {t("login.supabase.resend")}
+          </button>
+        ) : null}
         <div className="flex flex-wrap items-center gap-4">
           <Button type="submit" disabled={busy}>
             {creating ? t("login.supabase.create") : t("login.supabase.signIn")}
@@ -188,6 +224,7 @@ export function SupabaseLogin({ cfg }: { cfg: SupabaseConfig }) {
             onClick={() => {
               setCreating(!creating);
               clear();
+              setUnconfirmed(undefined);
             }}
           >
             {creating ? t("login.supabase.haveAccount") : t("login.supabase.newHere")}

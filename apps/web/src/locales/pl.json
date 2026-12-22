@@ -50,7 +50,8 @@
         },
         "callbackErrors": {
           "denied": "Logowanie zostało anulowane albo odrzucone przez dostawcę.",
-          "expired": "Link wygasł lub został już użyty.",
+          "expired": "Link wygasł lub został już użyty. Spróbuj się zalogować: jeśli był to link potwierdzający e-mail, adres może już być potwierdzony. Aby zmienić hasło, poproś o nowy link.",
+          "verifyEmail": "Sprawdź skrzynkę: potwierdź adres e-mail linkiem, który wysłaliśmy, a potem zaloguj się ponownie przez dostawcę.",
           "failed": "Dostawca logowania zgłosił błąd. Spróbuj ponownie.",
           "invalid": "Odpowiedź logowania jest nieprawidłowa albo wygasła (zacznij od strony logowania w tej samej karcie)."
         }
@@ -63,7 +64,10 @@
       "forgot": "Nie pamiętam hasła",
       "haveAccount": "Mam już konto",
       "newHere": "Nowy tutaj? Utwórz konto",
-      "checkInbox": "Sprawdź skrzynkę: wysłaliśmy link potwierdzający na adres {{email}}. Potwierdź e-mail, a potem zaloguj się.",
+      "checkInbox": "Jeśli to nowy adres, wysłaliśmy link potwierdzający na {{email}}: potwierdź e-mail, a potem się zaloguj. Jeśli masz już konto, zaloguj się albo użyj opcji „Nie pamiętam hasła”.",
+      "sessionExpired": "Twoja sesja wygasła. Zaloguj się ponownie.",
+      "resend": "Wyślij ponownie e-mail potwierdzający",
+      "resent": "Jeśli ten adres czeka na potwierdzenie, wysłaliśmy nowy link na {{email}}.",
       "recoverSent": "Jeśli dla tego adresu istnieje konto, wysłaliśmy link do zmiany hasła.",
       "recoverNeedsEmail": "Najpierw wpisz swój e-mail powyżej.",
       "note": "Hostowane na Supabase. Logowanie jednokrotne (SSO) jest dostępne tylko we wdrożeniu AWS.",
@@ -71,7 +75,10 @@
         "invalidCredentials": "Nieprawidłowy e-mail lub hasło.",
         "emailNotConfirmed": "Najpierw potwierdź e-mail: otwórz link, który wysłaliśmy.",
         "userExists": "Konto z tym adresem już istnieje. Zaloguj się.",
-        "weakPassword": "Hasło jest zbyt słabe. Użyj co najmniej 8 znaków.",
+        "weakPassword": "Hasło zostało odrzucone jako zbyt słabe. Użyj co najmniej 8 znaków, unikaj popularnych i ujawnionych haseł, połącz litery, cyfry i symbole.",
+        "samePassword": "Nowe hasło musi być inne niż obecne.",
+        "emailNotAllowed": "To wdrożenie nie może wysłać e-maila na ten adres. Użyj innego sposobu logowania albo skontaktuj się z osobą prowadzącą wdrożenie.",
+        "emailInvalid": "Ten adres e-mail nie został przyjęty. Sprawdź, czy nie ma w nim literówki, albo użyj innego.",
         "rateLimited": "Zbyt wiele prób. Spróbuj ponownie za kilka minut.",
         "signupDisabled": "Tworzenie kont jest wyłączone w tym wdrożeniu.",
         "network": "Nie można połączyć się z usługą logowania. Sprawdź połączenie.",
@@ -91,7 +98,8 @@
     "inviteLead": "Wklej kod z zaproszenia, które dostałeś od administratora organizacji.",
     "token": "Kod zaproszenia",
     "join": "Dołącz do organizacji",
-    "joined": "Dołączono do organizacji {{name}}"
+    "joined": "Dołączono do organizacji {{name}}",
+    "signOut": "Wyloguj się"
   },
   "nav": {
     "label": "Nawigacja główna",

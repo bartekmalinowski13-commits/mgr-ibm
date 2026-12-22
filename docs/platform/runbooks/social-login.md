@@ -54,7 +54,9 @@ Providers -> Email -> **"Confirm email" ON** and do **not** enable manual linkin
    the e-mail domain is verified (see the security note a).
 6. Supabase -> Authentication -> Sign In / Providers -> **Azure (Microsoft)**: enable, paste
    the Application (client) ID and the secret value; **Azure Tenant URL**: leave empty for
-   multi-tenant + personal accounts (Supabase then uses the `common` endpoint); save.
+   multi-tenant + personal accounts (Supabase then uses the `common` endpoint); keep
+   **Allow users without an email** off (such a session cannot create or join an
+   organisation and has no way forward); save.
 
 ## 3. Apple (requires a paid Apple Developer Program account, 99 USD/year)
 
@@ -99,7 +101,12 @@ from the list hides its button without touching Supabase.
    first use.
 2. Cancel on the provider page: the sign-in page's callback shows a friendly message with a
    link back to `/login`.
-3. Password recovery: request a reset e-mail; the link opens "Set a new password".
+3. Password recovery: request a reset e-mail; the link opens "Set a new password" (needs
+   custom SMTP for addresses outside the Supabase team, see
+   [supabase-pilot.md](supabase-pilot.md) §5).
+4. Sign in once with an account that is not yours (for Google: a listed test user while the
+   app is in Testing; for Microsoft: any other account). Remove a provider that fails from
+   `BOMAGENT_SOCIAL_PROVIDERS`.
 
 ## Security notes (also in `docs/DECISIONS_LOG.md`)
 

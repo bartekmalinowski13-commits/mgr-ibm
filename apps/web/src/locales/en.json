@@ -50,7 +50,8 @@
         },
         "callbackErrors": {
           "denied": "Sign-in was cancelled or declined by the provider.",
-          "expired": "The link expired or was already used.",
+          "expired": "The link expired or was already used. Try signing in: if you were confirming your e-mail, it may already be done. To reset a password, request a new link.",
+          "verifyEmail": "Check your inbox: confirm your e-mail address with the link we sent, then sign in with the provider again.",
           "failed": "The sign-in provider reported an error. Try again.",
           "invalid": "The sign-in response is invalid or expired (start from the sign-in page in the same tab)."
         }
@@ -63,7 +64,10 @@
       "forgot": "Forgot password",
       "haveAccount": "I already have an account",
       "newHere": "New here? Create an account",
-      "checkInbox": "Check your inbox: we sent a confirmation link to {{email}}. Confirm your e-mail, then sign in.",
+      "checkInbox": "If this address is new, we sent a confirmation link to {{email}}: confirm, then sign in. If you already have an account, sign in or use Forgot password.",
+      "sessionExpired": "Your session expired. Sign in again.",
+      "resend": "Send the confirmation e-mail again",
+      "resent": "If this address still needs confirming, we sent a new confirmation link to {{email}}.",
       "recoverSent": "If an account exists for this e-mail, a password reset link is on its way.",
       "recoverNeedsEmail": "Enter your e-mail above first.",
       "note": "Hosted on Supabase. Single sign-on (SSO) is available only in the AWS deployment.",
@@ -71,7 +75,10 @@
         "invalidCredentials": "Wrong e-mail or password.",
         "emailNotConfirmed": "Confirm your e-mail first: open the link we sent you.",
         "userExists": "An account with this e-mail already exists. Sign in instead.",
-        "weakPassword": "The password is too weak. Use at least 8 characters.",
+        "weakPassword": "The password was rejected as too weak. Use at least 8 characters, avoid common or leaked passwords and mix letters, digits and symbols.",
+        "samePassword": "The new password must be different from your current one.",
+        "emailNotAllowed": "This deployment cannot send e-mail to that address. Use another sign-in method or ask the person who runs it.",
+        "emailInvalid": "That e-mail address was not accepted. Check it for typos or use another one.",
         "rateLimited": "Too many attempts. Try again in a few minutes.",
         "signupDisabled": "Creating accounts is turned off for this deployment.",
         "network": "Cannot reach the sign-in service. Check your connection.",
@@ -91,7 +98,8 @@
     "inviteLead": "Paste the code from the invitation an administrator sent you.",
     "token": "Invitation code",
     "join": "Join organisation",
-    "joined": "Joined {{name}}"
+    "joined": "Joined {{name}}",
+    "signOut": "Sign out"
   },
   "nav": {
     "label": "Main navigation",
