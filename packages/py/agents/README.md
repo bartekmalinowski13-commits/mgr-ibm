@@ -19,7 +19,9 @@ only the architecture differs (`docs/thesis/ARCHITEKTURA_WARIANTOW.md`).
 - Document text and components are sent only inside `<data>` blocks and declared
   untrusted; KB chunks flagged as prompt injection are never sent.
 - An MPN is accepted only if it appears among the retrieved evidence candidates;
-  anything else is discarded (anti-hallucination by construction).
+  anything else is discarded (anti-hallucination by construction). Part numbers already in
+  the design are trusted too, read from the same field names grouping uses
+  (`bom-core` `MPN_FIELDS`, via `registry.design_mpns`, also used for the metrics).
 - MPN choices follow a line by its designator set (`runtime_base.line_key`), never by
   line number: `validate` applies them once and clears them, so renumbering (B) or a
   compose that reorders lines (A) cannot move a part onto another line, and later
