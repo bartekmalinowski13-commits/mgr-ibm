@@ -81,16 +81,17 @@ describe("refresh failures (SU-4)", () => {
     expect(screen.getByText("in:new")).toBeTruthy();
   });
 
-  it("backs off, stops at token expiry and then reports the expired session", async () => {
+  it("keeps retrying for about two minutes after expiry, then reports the expired session", async () => {
     fetchMock.mockImplementation(async () => fail(503));
     start(MINUTE);
-    await advance(MINUTE - 1);
-    expect(screen.getByText("in:old")).toBeTruthy();
-    await advance(1);
+    await advance(MINUTE + 100_000);
+    expect(screen.queryByText("out:expired")).toBeNull();
+    expect(screen.getByRole("status")).toBeTruthy(); // loading, not the app with a dead token
+    await advance(30_000);
     expect(screen.getByText("out:expired")).toBeTruthy();
     const calls = fetchMock.mock.calls.length;
-    expect(calls).toBeGreaterThan(2);
-    expect(calls).toBeLessThan(10);
+    expect(calls).toBeGreaterThan(5);
+    expect(calls).toBeLessThan(20);
     await advance(10 * MINUTE);
     expect(fetchMock.mock.calls.length).toBe(calls);
   });
@@ -106,11 +107,56 @@ describe("reload after the access token expired (SU-5)", () => {
     expect(renders).not.toContain("old");
   });
 
-  it("shows the expired session when that refresh fails", async () => {
-    fetchMock.mockImplementation(() => Promise.reject(new TypeError("offline")));
+  it.each([
+    ["a network error", () => Promise.reject(new TypeError("offline"))],
+    ["429", async () => fail(429)],
+    ["503", async () => fail(503)],
+  ])("keeps loading and retries after %s", async (_name, first) => {
+    fetchMock.mockImplementationOnce(first).mockImplementation(async () => ok());
+    start(-MINUTE);
+    await advance(0);
+    expect(screen.getByRole("status")).toBeTruthy();
+    expect(screen.queryByText("out:expired")).toBeNull();
+    await advance(5_000);
+    expect(screen.getByText("in:new")).toBeTruthy();
+    expect(renders).not.toContain("old");
+  });
+
+  it("signs out at once when the refresh token is refused", async () => {
+    fetchMock.mockImplementation(async () => fail(401));
     start(-MINUTE);
     await advance(0);
     expect(screen.getByText("out:expired")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the expired session when the retries run out", async () => {
+    fetchMock.mockImplementation(() => Promise.reject(new TypeError("offline")));
+    start(-MINUTE);
+    await advance(100_000);
+    expect(screen.queryByText("out:expired")).toBeNull();
+    await advance(30_000);
+    expect(screen.getByText("out:expired")).toBeTruthy();
+  });
+
+  it("late wake: keeps the session while the network comes back", async () => {
+    let online = false;
+    fetchMock.mockImplementation(async () => {
+      if (!online) throw new TypeError("offline");
+      return ok();
+    });
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    start(30 * MINUTE, client);
+    // asleep: the wall clock jumps past the expiry, then the pending timer fires
+    vi.setSystemTime(Date.now() + 60 * MINUTE);
+    await advance(30 * MINUTE);
+    expect(screen.queryByText("out:expired")).toBeNull();
+    expect(screen.getByRole("status")).toBeTruthy();
+    online = true;
+    await advance(MINUTE);
+    expect(screen.getByText("in:new")).toBeTruthy();
+    expect(invalidate).toHaveBeenCalled();
   });
 
   it("refetches queries after a refresh that came too late (laptop wake)", async () => {
