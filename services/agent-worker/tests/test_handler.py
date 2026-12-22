@@ -560,3 +560,65 @@ def test_a_run_that_ends_failed_inside_the_graph_says_why():
     assert run_error("failed", issues) == "validate: gateway timed out after 608s (+1 more)"
     assert run_error("budget_exceeded", [finding("run.budget", "x" * 1000)]) == "x" * 300
     assert run_error("failed", []) == "failed"
+
+
+async def _cancel(app_engine, tenant, rid) -> None:
+    """What ``POST /v1/runs/{id}/cancel`` writes."""
+    async with tenant_transaction(app_engine, tenant.tenant_id) as conn:
+        await conn.execute(
+            text(
+                "UPDATE runs.runs SET status = 'failed', finished_at = now(),"
+                " error = 'cancelled by user' WHERE id = :i"
+            ),
+            {"i": rid},
+        )
+
+
+@pytest.mark.parametrize(("variant", "during", "expected"), [("A", "call", 1), ("B", "search", 0)])
+async def test_a_cancelled_run_makes_no_further_model_calls(
+    app_engine, make_tenant, variant, during, expected
+):
+    """B2: during="call" cancels while the first model call is in flight, during="search"
+    cancels between steps, before any model call."""
+    tenant = await make_tenant()
+    store = InMemoryObjectStore(enforce_tenant=False)
+    rid = await _registered_run(app_engine, store, tenant)
+    async with tenant_transaction(app_engine, tenant.tenant_id) as conn:
+        await conn.execute(
+            text("UPDATE runs.runs SET variant = :v, runtime = :r WHERE id = :i"),
+            {"v": variant, "r": f"langgraph_{variant.lower()}", "i": rid},
+        )
+    worker = await _worker(app_engine, store)
+    worker.allow_unregistered = False
+    calls: list[str] = []
+
+    class Chat(FakeChat):
+        async def complete(self, request):
+            calls.append(request.prompt_id)
+            if during == "call" and len(calls) == 1:
+                await _cancel(app_engine, tenant, rid)
+            return await super().complete(request)
+
+    worker.chat = Chat(heuristic_responder)
+    if during == "search":
+        real = worker.retriever_factory(tenant.tenant_id, None)
+
+        class Cancelling:
+            async def evidence(self, queries, k):
+                await _cancel(app_engine, tenant, rid)
+                return await real.evidence(queries, k)
+
+            async def known_mpns(self):
+                return await real.known_mpns()
+
+        worker.retriever_factory = lambda t, s: Cancelling()
+
+    with tenant_scope(tenant):
+        await worker.execute(Message.create(RUN_REQUESTED, tenant, {"run_id": str(rid)}))
+    assert len(calls) == expected
+    status, error, actions, versions = await _state(app_engine, tenant, rid)
+    assert (status, error, versions) == ("failed", "cancelled by user", 0)
+    assert actions == ["run.result_discarded"]
+    async with tenant_transaction(app_engine, tenant.tenant_id) as conn:
+        metered = await conn.scalar(text("SELECT sum(llm_calls) FROM metering.usage_daily"))
+    assert int(metered or 0) == expected  # the spend that did happen still counts

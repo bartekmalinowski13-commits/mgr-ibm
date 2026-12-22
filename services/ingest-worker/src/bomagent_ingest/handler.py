@@ -281,7 +281,15 @@ async def _write_back(
     row replaced meanwhile is skipped. If the file set changed at all (replaced, added or
     deleted), only rows still ``uploaded`` are written - a newer message has handled, or will
     handle, the others together with the current set. In a frozen revision only rows still
-    ``uploaded`` are written: the verdict a run relied on never changes."""
+    ``uploaded`` are written: the verdict a run relied on never changes.
+
+    Lock order as in uploads and deletes: the revision before its files (no deadlock)."""
+    frozen = (
+        await conn.execute(
+            text("SELECT status = 'frozen' FROM projects.revisions WHERE id = :r FOR SHARE"),
+            {"r": revision_id},
+        )
+    ).scalar()
     current = {
         row.id: row
         for row in (
@@ -299,12 +307,6 @@ async def _write_back(
         for fid, (key, sha) in loaded.items()
         if fid in current and (current[fid].object_key, current[fid].sha256) == (key, sha)
     ]
-    frozen = (
-        await conn.execute(
-            text("SELECT status = 'frozen' FROM projects.revisions WHERE id = :r FOR SHARE"),
-            {"r": revision_id},
-        )
-    ).scalar()
     if frozen:
         # a run relied on this verdict (ADR-0021): only files never checked are written
         # (a sample's v1 is frozen before its first parse)

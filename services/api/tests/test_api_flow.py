@@ -176,6 +176,23 @@ async def test_full_flow_and_tenant_boundaries(env, tmp_path):
     assert csv.text.splitlines()[0].split(",")[-1] == "KB snapshot"
     assert csv.text.splitlines()[1].endswith(run_row["kb_snapshot_id"])
 
+    # TP-3: spreadsheets need the UTF-8 BOM; Polish Excel needs ";" (comma stays the default)
+    assert csv.content.startswith(b"\xef\xbb\xbfLine,Qty,")
+    url = f"/v1/runs/{run_id}/bom.csv"
+    comma = await c.get(f"{url}?delimiter=comma", headers=alice)
+    assert comma.content == csv.content
+    semicolon = await c.get(f"{url}?delimiter=semicolon", headers=alice)
+    assert semicolon.content.startswith(b"\xef\xbb\xbfLine;Qty;")
+    assert (await c.get(f"{url}?delimiter=tab", headers=alice)).status_code in (400, 422)
+    for exported in (csv, semicolon):  # both can be uploaded back as the reference
+        again = await c.post(
+            f"/v1/runs/{run_id}/evaluation",
+            headers=alice,
+            files={"reference": ("ref.csv", exported.content)},
+        )
+        assert again.status_code == 200, again.text
+        assert again.json()["summary"]["line_f1"] == 1.0
+
     # demo deployments (fake model) mark every export as illustrative
     env.app.state.demo = True
     demo_bom = (await c.get(f"/v1/runs/{run_id}/bom", headers=alice)).json()

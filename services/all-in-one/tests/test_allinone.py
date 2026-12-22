@@ -14,6 +14,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from bomagent_agents.fake_responder import heuristic_responder
 from bomagent_agents.retrieval import InMemoryRetriever
 from bomagent_allinone.app import QUEUES, Settings, _llm, create_app, spa_csp
 from bomagent_common.messaging import PostgresQueue
@@ -411,6 +412,105 @@ async def test_upload_and_variant_b_run_complete_in_one_process(
         assert bom["bom"]["items"]
 
 
+def test_runs_are_consumed_by_two_consumers_unless_configured(monkeypatch):
+    monkeypatch.delenv("BOMAGENT_RUNS_CONCURRENCY", raising=False)
+    assert Settings(environment="test").runs_concurrency == 2
+    monkeypatch.setenv("BOMAGENT_RUNS_CONCURRENCY", "3")
+    assert Settings(environment="test").runs_concurrency == 3
+    with pytest.raises(ValidationError):
+        Settings(environment="test", runs_concurrency=0)
+
+
+@pytest.mark.parametrize(("runs", "app_pool"), [(1, 5), (2, 6), (4, 8)])
+def test_the_app_pool_grows_with_the_runs_consumers(monkeypatch, runs, app_pool):
+    from bomagent_allinone import app as allinone
+
+    sizes: dict[str, int] = {}
+    real = allinone.make_engine
+
+    def make_engine(url: str, *, pool_size: int = 5):
+        sizes[url.split("//")[1].split(":", maxsplit=1)[0]] = pool_size
+        return real(url, pool_size=pool_size)
+
+    monkeypatch.setattr(allinone, "make_engine", make_engine)
+    create_app(
+        _settings(
+            runs_concurrency=runs,
+            database_url="postgresql+psycopg://app:x@localhost:1/db",
+            platform_database_url="postgresql+psycopg://platform:x@localhost:1/db",
+        ),
+        store=InMemoryObjectStore(),
+    )
+    assert sizes == {"app": app_pool, "platform": 2}
+
+
+@pytest.mark.integration
+async def test_two_runs_execute_at_once_within_the_tenant_quota(app_engine, platform_engine):
+    retriever = await InMemoryRetriever.from_directory(FIXTURES / "datasheets")
+    gate = asyncio.Event()
+    calling: set[str] = set()  # runs that are inside a model call
+
+    class Gated(FakeChat):
+        async def complete(self, request):
+            calling.add(request.metadata["run_id"])
+            await gate.wait()
+            return await super().complete(request)
+
+    app = create_app(
+        _settings(queue_poll_interval_s=0.05, queue_wait_seconds=1),
+        engine=app_engine,
+        platform_engine=platform_engine,
+        store=InMemoryObjectStore(),
+        chat=Gated(heuristic_responder),
+        retriever_factory=lambda tenant, snapshot: retriever,
+    )
+    s = uuid.uuid4().hex[:6]
+    async with running(app) as c:
+        try:
+            token = await c.post("/v1/dev/token", json={"sub": f"two-{s}", "email": f"{s}@x.eu"})
+            auth = {"Authorization": f"Bearer {token.json()['access_token']}"}
+            org = await c.post(
+                "/v1/organizations", headers=auth, json={"name": f"two-{s}", "slug": f"two-{s}"}
+            )
+            auth["X-Org-Id"] = org.json()["id"]
+            pid = (await c.post("/v1/projects", headers=auth, json={"name": "ECG"})).json()["id"]
+            for path in sorted((KICAD_FIXTURES / "ecg-frontend").glob("*.kicad_*")):
+                await c.post(
+                    f"/v1/projects/{pid}/files",
+                    headers=auth,
+                    files={"file": (path.name, path.read_bytes())},
+                )
+
+            async def parsed() -> bool:
+                files = (await c.get(f"/v1/projects/{pid}/files", headers=auth)).json()
+                return {f["status"] for f in files} == {"parsed"} and (
+                    files[0]["summary"]["components"] == 30
+                )
+
+            await _wait_for(parsed)
+            body = {"project_id": pid, "variant": "A"}
+            ids = []
+            for _ in range(2):
+                run = await c.post("/v1/runs", headers=auth, json=body)
+                assert run.status_code == 202, run.text
+                ids.append(run.json()["id"])
+
+            async def both_calling() -> bool:
+                return calling == set(ids)
+
+            await _wait_for(both_calling, timeout_s=30)
+            third = await c.post("/v1/runs", headers=auth, json=body)
+            assert third.json()["type"].endswith("/quota-exceeded"), third.text
+        finally:
+            gate.set()
+
+        async def finished() -> bool:
+            runs = [(await c.get(f"/v1/runs/{i}", headers=auth)).json() for i in ids]
+            return all(r["status"] == "completed" for r in runs)
+
+        await _wait_for(finished)
+
+
 # ---------------------------------------------------------------- entrypoint
 
 
@@ -512,7 +612,8 @@ async def test_worker_role_runs_consumers_serves_no_frontend_and_no_maintenance(
         store=InMemoryObjectStore(),
     )
     async with running(app) as client:
-        assert len(app.state.workers.tasks) == len(QUEUES) + 1  # consumers and the purge loop
+        # one consumer per queue, a second one for runs, and the purge loop
+        assert len(app.state.workers.tasks) == len(QUEUES) + 2
         assert (await client.get("/config.json")).status_code == 404  # no SPA, no sign-in config
         ready = await client.get("/readyz")
         assert ready.json()["checks"]["workers"] is True

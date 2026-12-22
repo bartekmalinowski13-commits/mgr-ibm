@@ -147,3 +147,24 @@ async def test_a_timed_out_run_keeps_the_usage_of_the_turns_it_made(retriever):
     assert out.usage.llm_calls == 2  # metered even though no final result arrived
     assert out.usage.input_tokens == 1400
     assert out.usage.output_tokens == 100
+
+
+async def test_adapter_takes_no_further_turn_once_the_run_is_cancelled(retriever):
+    class AssistantMessage:
+        def __init__(self) -> None:
+            self.usage = {"input_tokens": 10, "output_tokens": 2}
+
+    turns = []
+
+    async def query(prompt, options):
+        for n in range(3):
+            turns.append(n)
+            yield AssistantMessage()
+
+    async def cancelled() -> bool:
+        return True
+
+    factory = context_factory(FakeChat(heuristic_responder), retriever, cancelled=cancelled)
+    out = await ClaudeAgentSdkVariantA(factory, query_fn=query).run(run_input())
+    assert turns == [0]
+    assert (out.usage.llm_calls, out.usage.input_tokens) == (1, 10)  # still metered

@@ -60,7 +60,35 @@ KB_TIMEOUT_ERROR = "indexing did not finish in time; upload the document again"
 _anchored: dict[uuid.UUID, date] = {}  # tenant -> day its anchor was written (this process)
 
 
-async def reap_stuck_runs(engine: AsyncEngine, tenant_id: uuid.UUID, timeout_s: float) -> int:
+async def runs_waiting_in_backlog(
+    platform_engine: AsyncEngine, tenant_id: uuid.UUID
+) -> list[uuid.UUID]:
+    """Queued runs of the tenant that only wait for their turn: their message is still in the
+    PostgreSQL ``runs`` queue (not dead-lettered) and a consumer is working on that queue (a
+    message is claimed: invisible, with a receipt; a dead worker's claim lapses). Empty with
+    SQS, where the table stays empty."""
+    async with platform_transaction(platform_engine) as conn:
+        ids = (
+            await conn.execute(
+                text(
+                    "SELECT message->'payload'->>'run_id' FROM app.queue_messages"
+                    " WHERE queue = 'runs' AND dead_at IS NULL AND tenant_id = :t"
+                    " AND EXISTS (SELECT 1 FROM app.queue_messages b WHERE b.queue = 'runs'"
+                    "  AND b.dead_at IS NULL AND b.receipt IS NOT NULL AND b.visible_at > now())"
+                ),
+                {"t": tenant_id},
+            )
+        ).scalars()
+        return [uuid.UUID(i) for i in ids if i]
+
+
+async def reap_stuck_runs(
+    engine: AsyncEngine,
+    tenant_id: uuid.UUID,
+    timeout_s: float,
+    *,
+    platform_engine: AsyncEngine | None = None,
+) -> int:
     """Runs left ``running`` and idle past the timeout (worker crashed and the run was not
     resumed), or ``queued`` past it (the message went to the dead-letter queue), become
     ``failed`` - otherwise they would hold the tenant's concurrent-run quota for good.
@@ -68,7 +96,9 @@ async def reap_stuck_runs(engine: AsyncEngine, tenant_id: uuid.UUID, timeout_s: 
     A running run's idle time counts from its start, takeover or last checkpoint, whichever
     is latest, and it is never reaped within ``RUNNING_REAP_GRACE_S`` of its start/takeover:
     an interrupted run is redelivered and resumed first, and a run that still checkpoints is
-    not killed."""
+    not killed. A queued run whose message waits behind others in a queue that is being
+    consumed is not failed however long it waits (``runs_waiting_in_backlog``)."""
+    waiting = await runs_waiting_in_backlog(platform_engine, tenant_id) if platform_engine else []
     ctx = TenantContext(tenant_id=tenant_id, actor_id="maintenance", actor_type="system")
     async with tenant_transaction(engine, tenant_id) as conn:
         reaped = (
@@ -82,10 +112,11 @@ async def reap_stuck_runs(engine: AsyncEngine, tenant_id: uuid.UUID, timeout_s: 
                     "  WHERE c.run_id = runs.runs.id"
                     "  AND c.created_at >= now() - make_interval(secs => :t)))"
                     " OR (status = 'queued'"
-                    " AND created_at < now() - make_interval(secs => :t))"
+                    " AND created_at < now() - make_interval(secs => :t)"
+                    " AND NOT (id = ANY(:w)))"
                     " RETURNING id, variant"
                 ),
-                {"t": timeout_s, "g": RUNNING_REAP_GRACE_S},
+                {"t": timeout_s, "g": RUNNING_REAP_GRACE_S, "w": waiting},
             )
         ).all()
         for run_id, _variant in reaped:
@@ -279,7 +310,13 @@ async def sweep(
                     anchoring = False
             try:
                 await _sweep_tenant(
-                    engine, tenant_id, queues, totals, run_timeout_s, outbox_grace_s
+                    engine,
+                    platform_engine,
+                    tenant_id,
+                    queues,
+                    totals,
+                    run_timeout_s,
+                    outbox_grace_s,
                 )
             except Exception as exc:
                 # one tenant's fault must not starve the relay and the reaper of the others
@@ -293,6 +330,7 @@ async def sweep(
 
 async def _sweep_tenant(
     engine: AsyncEngine,
+    platform_engine: AsyncEngine,
     tenant_id: uuid.UUID,
     queues: Mapping[str, Queue],
     totals: dict[str, int],
@@ -301,7 +339,9 @@ async def _sweep_tenant(
 ) -> None:
     totals["sent"] += await deliver(engine, tenant_id, queues, older_than_s=outbox_grace_s)
     totals["purged"] += await cleanup_sent(engine, tenant_id)
-    totals["reaped"] += await reap_stuck_runs(engine, tenant_id, run_timeout_s)
+    totals["reaped"] += await reap_stuck_runs(
+        engine, tenant_id, run_timeout_s, platform_engine=platform_engine
+    )
     totals["expired_keys"] += await expire_idempotency_keys(engine, tenant_id)
     totals["expired_windows"] += await expire_rate_windows(engine, tenant_id)
     totals["stale_files"] += await fail_stale_ingest(engine, tenant_id)

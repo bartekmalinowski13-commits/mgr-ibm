@@ -205,6 +205,17 @@ async def delete_file(conn: AsyncConnection, file_id: uuid.UUID) -> None:
     await conn.execute(delete(files).where(files.c.id == file_id))
 
 
+async def reset_for_ingest(conn: AsyncConnection, revision_id: uuid.UUID) -> int:
+    """Back to ``uploaded`` (no verdict) for every file of the revision; returns their count.
+    ``created_at`` restarts: the maintenance sweep measures the wait for ingest from it."""
+    result = await conn.execute(
+        update(files)
+        .where(files.c.revision_id == revision_id)
+        .values(status="uploaded", detected_format=None, summary={}, created_at=func.now())
+    )
+    return int(result.rowcount)
+
+
 async def file_totals(conn: AsyncConnection, revision_id: uuid.UUID) -> tuple[int, int]:
     """Number of files and total bytes of one revision (what a worker holds in memory)."""
     count, total = (
