@@ -17,6 +17,7 @@ from bomagent_common.messaging import InMemoryQueue
 from bomagent_common.org_export import MAX_EXPORTS_PER_DAY, archive_key
 from bomagent_common.storage import InMemoryObjectStore
 from bomagent_kb_indexer.handler import KbIndexer
+from bomagent_testing.api import mark_files_parsed
 from bomagent_testing.kb import make_kb
 
 pytestmark = pytest.mark.integration
@@ -32,7 +33,7 @@ class Env:
             engine=app_engine,
             platform_engine=platform_engine,
             store=self.store,
-            queues={"kb": self.kb_queue},
+            queues={"kb": self.kb_queue, "ingest": InMemoryQueue(), "runs": InMemoryQueue()},
             kb=make_kb(),
         )
         self.c = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://a")
@@ -100,6 +101,37 @@ async def test_export_end_to_end(env):
     audit = (await env.c.get("/v1/audit-events?limit=50", headers=owner)).json()["items"]
     actions = {e["action"] for e in audit}
     assert {"org.export.requested", "org.export.completed", "org.export.downloaded"} <= actions
+
+
+async def test_export_names_design_versions_of_files_and_runs(env):
+    """B5 (ADR-0021): a BOM can be traced to the version and files it was made from."""
+    s = uuid.uuid4().hex[:6]
+    owner = await env.org(await env.login(f"own-{s}"), f"rv-{s}")
+    pid = (await env.c.post("/v1/projects", headers=owner, json={"name": "Pump"})).json()["id"]
+    up = await env.c.post(
+        f"/v1/projects/{pid}/files", headers=owner, files={"file": ("a.kicad_sch", b"x")}
+    )
+    assert up.status_code == 201, up.text
+    await mark_files_parsed(env.app_engine, owner["X-Org-Id"])
+    run = await env.c.post("/v1/runs", headers=owner, json={"project_id": pid, "variant": "B"})
+    assert run.status_code == 202, run.text
+    job = (await env.c.post(env.url(owner), headers=owner)).json()
+    await env.run_worker()
+    org_id = uuid.UUID(owner["X-Org-Id"])
+    with zipfile.ZipFile(
+        io.BytesIO(env.store.objects[archive_key(org_id, uuid.UUID(job["id"]))])
+    ) as zf:
+        projects = json.loads(zf.read("projects.json"))
+        (project,) = [p for p in projects if p["id"] == pid]
+        (exported,) = json.loads(zf.read("runs.json"))
+        manifest = json.loads(zf.read("manifest.json"))
+    (v1,) = project["revisions"]
+    assert (v1["seq"], v1["label"], v1["status"]) == (1, "v1", "frozen")
+    assert v1["id"] == exported["revision_id"] == project["files"][0]["revision_id"]
+    (input_file,) = exported["input_files"]
+    assert set(input_file) == {"name", "sha256", "size_bytes"}  # no storage keys
+    assert input_file["sha256"] == up.json()["sha256"]
+    assert manifest["counts"]["revisions"] >= 1
 
 
 async def test_only_owner_or_admin_may_export(env):

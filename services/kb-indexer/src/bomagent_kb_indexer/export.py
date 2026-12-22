@@ -4,8 +4,9 @@
 the application role, so RLS confines every query to that tenant; the ZIP is stored under
 ``tenants/{tenant_id}/exports/{job_id}/`` and its state is kept in ``status.json`` there.
 
-Contents: ``manifest.json``, ``projects.json`` (projects with the metadata of their files,
-not the files), ``runs.json``, ``bom/<run_id>/v<n>.json`` and ``.csv`` for every BOM
+Contents: ``manifest.json``, ``projects.json`` (projects with their design versions and the
+metadata of their files, not the files), ``runs.json`` (with the version and input files each
+run read), ``bom/<run_id>/v<n>.json`` and ``.csv`` for every BOM
 version, ``kb_documents.json`` (the organisation's own documents, metadata only) and
 ``audit_events.jsonl`` (the whole hash chain, so the customer can verify it).
 Customer-uploaded source files and knowledge-base document bodies are not included yet.
@@ -43,11 +44,15 @@ SPOOL_BYTES = 16 * 1024 * 1024  # the ZIP is spooled to disk beyond this size
 AUDIT_BATCH = 1000
 
 PROJECT_COLS = "id, name, description, sample_key, created_by, created_at"
+REVISION_COLS = "id, project_id, seq, label, note, status, created_by, created_at, frozen_at"
 FILE_COLS = (
-    "id, project_id, name, sha256, size_bytes, status, detected_format, created_by, created_at"
+    "id, project_id, revision_id, name, sha256, size_bytes, status, detected_format, created_by, created_at"
 )
 RUN_COLS = (
-    "id, project_id, variant, runtime, model_id, status, requirements, usage, error,"
+    "id, project_id, revision_id,"
+    # the manifest without object keys (storage layout stays internal)
+    " (SELECT jsonb_agg(f - 'object_key') FROM jsonb_array_elements(input_files) f)"
+    " AS input_files, variant, runtime, model_id, status, requirements, usage, error,"
     " created_by, created_at, started_at, finished_at"
 )
 KB_COLS = (
@@ -90,7 +95,12 @@ async def _write_archive(
         conn,
         f"SELECT {FILE_COLS} FROM projects.files ORDER BY created_at, id",  # noqa: S608
     )
+    revisions = await _rows(
+        conn,
+        f"SELECT {REVISION_COLS} FROM projects.revisions ORDER BY project_id, seq",  # noqa: S608
+    )
     for project in projects:
+        project["revisions"] = [r for r in revisions if r["project_id"] == project["id"]]
         project["files"] = [f for f in files if f["project_id"] == project["id"]]
     zf.writestr("projects.json", dumps(projects))
     runs = await _rows(
@@ -142,6 +152,7 @@ async def _write_archive(
                 break
     counts = {
         "projects": len(projects),
+        "revisions": len(revisions),
         "files": len(files),
         "runs": len(runs),
         "bom_versions": boms,
