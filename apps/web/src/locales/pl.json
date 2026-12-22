@@ -638,6 +638,7 @@
       "designator": "Oznaczenie",
       "field": "Pole"
     },
+    "versionsDiffer": "Te przebiegi czytały różne wersje projektu: różnice mogą wynikać ze zmian w plikach, a nie z wariantu.",
     "differencesCell": "Różnice",
     "calls": "Wywołania LLM",
     "tokens": "Tokeny",

@@ -620,6 +620,7 @@
       "designator": "Designator",
       "field": "Field"
     },
+    "versionsDiffer": "These runs read different design versions: differences may come from changes in the files, not from the variant.",
     "differencesCell": "Differences",
     "calls": "LLM calls",
     "tokens": "Tokens",
