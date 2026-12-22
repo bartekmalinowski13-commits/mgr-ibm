@@ -403,11 +403,15 @@ async def test_a_re_checked_file_is_not_timed_out_by_its_old_upload_time(env):
         await conn.execute(
             text("UPDATE projects.files SET created_at = now() - interval '30 days'")
         )
-    fid = (await _files(env, h, pid))[0]["id"]
+    first, *rest = await _files(env, h, pid)
     assert (
-        await env.client.delete(f"/v1/projects/{pid}/files/{fid}", headers=h)
+        await env.client.delete(f"/v1/projects/{pid}/files/{first['id']}", headers=h)
     ).status_code == 204
     assert await fail_stale_ingest(env.engine, uuid.UUID(h["X-Org-Id"])) == 0
+    # the upload time stays what it was
+    assert all(f["created_at"] == rest[0]["created_at"] for f in await _files(env, h, pid))
+    # the wait for the re-check is bounded too
+    assert await fail_stale_ingest(env.engine, uuid.UUID(h["X-Org-Id"]), 0) == len(rest)
 
 
 async def test_deleting_the_last_file_queues_nothing(env):
