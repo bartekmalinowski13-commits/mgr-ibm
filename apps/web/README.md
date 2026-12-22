@@ -32,7 +32,9 @@ Tailwind, components from `@bomagent/ui`), following `docs/design/UX_GUIDELINES.
 - **Words, not codes:** a rejected file shows the reason for its ingest error code
   (`projects.fileErrors.*`; `lib/fileErrors.test.ts` reads the codes from the Python sources, so a
   new parser code needs a PL and EN message), audit codes and field names are translated, and
-  people are shown by member name, never by subject id (`lib/people.ts`).
+  people are shown by member name, never by subject id (`lib/people.ts`);
+  the audit log names a removed member by the e-mail recorded in its events. New run waits for a
+  newer draft that is still being checked instead of preselecting an older version.
   `locales.test.ts` checks that every literal `t("...")` key exists.
 - **CSV:** in the Polish UI the BOM and comparison exports use `;` (the API's
   `delimiter=semicolon`), otherwise `,`.

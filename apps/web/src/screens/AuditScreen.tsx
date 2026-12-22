@@ -59,6 +59,15 @@ export function AuditScreen() {
   };
   const rows = events.data?.pages.flatMap((p) => p.items) ?? [];
   const memberName = useMemberName(rows.length > 0);
+  // a removed member is no longer listed: the events themselves carry the e-mail
+  const recordedEmail = new Map(
+    rows.flatMap((e) => {
+      const email = e.before?.email ?? e.after?.email;
+      return e.object_type === "member" && typeof email === "string"
+        ? [[e.object_id, email] as const]
+        : [];
+    }),
+  );
   // codes the catalogue does not know yet stay readable as codes
   const label = (group: "actions" | "objectTypes" | "actorTypes", code: string) =>
     t(`audit.${group}.${code}`, { defaultValue: code });
@@ -131,7 +140,9 @@ export function AuditScreen() {
                     {label("objectTypes", e.object_type)}{" "}
                     {e.object_type === "member" ? (
                       // a member's object id is their subject id: show the person, never the id
-                      <span className="text-muted">{memberName(e.object_id)}</span>
+                      <span className="text-muted">
+                        {memberName(e.object_id) ?? recordedEmail.get(e.object_id)}
+                      </span>
                     ) : (
                       <span className="font-mono text-[12px] text-muted">
                         {e.object_id.slice(0, 8)}
