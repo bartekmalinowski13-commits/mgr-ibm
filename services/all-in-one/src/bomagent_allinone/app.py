@@ -59,6 +59,8 @@ from bomagent_llm.embeddings import EmbeddingClient, GatewayEmbeddings, HashingE
 
 log = get_logger(__name__)
 QUEUES = ("ingest", "runs", "kb")
+#: most app-role connections one process may open (pool + overflow): the session pooler's size
+APP_CONNECTIONS_MAX = 15
 SUPABASE_ALGORITHMS = ["ES256", "RS256"]
 SUPABASE_NAME_CLAIMS = ["user_metadata.full_name", "user_metadata.name"]
 IMMUTABLE = "public, max-age=31536000, immutable"
@@ -96,9 +98,11 @@ class Settings(ApiSettings):
     role: Literal["all", "web", "worker"] = "all"
     start_workers: bool = True
     queue_wait_seconds: int = 5
-    db_pool_size: int = 5  # app role; the platform role uses 2 (mind the pooler's limits)
+    #: app role (plus the same as overflow); the platform role uses 2 (mind the pooler's limits)
+    db_pool_size: int = Field(default=5, ge=1)
     #: how many ``runs`` messages are executed at once (one consumer each; SKIP LOCKED keeps
-    #: them apart). Each extra one adds a connection to the app pool.
+    #: them apart). Each extra one adds a connection to the app pool, which with its overflow
+    #: must stay within ``APP_CONNECTIONS_MAX``.
     runs_concurrency: int = Field(default=2, ge=1, le=8)
     #: size cap of the ``runs.trace`` column in bytes (0 = off), DATA-01/02
     run_trace_max_bytes: int = DEFAULT_TRACE_MAX_BYTES
@@ -108,6 +112,23 @@ class Settings(ApiSettings):
     #: (default) = allowed only in local/test; the pilot sets it explicitly while it still
     #: runs without a gateway (``BOMAGENT_ALLOW_FAKE_LLM``)
     allow_fake_llm: bool | None = None
+
+    @property
+    def app_pool_size(self) -> int:
+        """``db_pool_size`` plus one connection per extra ``runs`` consumer."""
+        return self.db_pool_size + (self.runs_concurrency - 1 if self.runs_workers else 0)
+
+    @model_validator(mode="after")
+    def _app_pool_within_the_pooler(self) -> Self:
+        connections = 2 * self.app_pool_size  # pool + max_overflow (``make_engine``)
+        if self.runs_workers and connections > APP_CONNECTIONS_MAX:
+            raise ValueError(
+                f"the app pool would open up to {connections} connections (limit"
+                f" {APP_CONNECTIONS_MAX}): lower BOMAGENT_RUNS_CONCURRENCY or"
+                " BOMAGENT_DB_POOL_SIZE so that pool size + concurrency - 1 is at most"
+                f" {APP_CONNECTIONS_MAX // 2}"
+            )
+        return self
 
     @property
     def runs_workers(self) -> bool:
@@ -221,8 +242,7 @@ def create_app(
     settings = settings or Settings()
     local = settings.environment in {"local", "test"}
     if engine is None and settings.database_url:
-        extra = settings.runs_concurrency - 1 if settings.runs_workers else 0
-        engine = make_engine(settings.database_url, pool_size=settings.db_pool_size + extra)
+        engine = make_engine(settings.database_url, pool_size=settings.app_pool_size)
     if platform_engine is None and settings.platform_database_url:
         platform_engine = make_engine(settings.platform_database_url, pool_size=2)
     if engine is None or platform_engine is None:

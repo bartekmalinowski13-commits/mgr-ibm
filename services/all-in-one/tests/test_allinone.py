@@ -421,7 +421,7 @@ def test_runs_are_consumed_by_two_consumers_unless_configured(monkeypatch):
         Settings(environment="test", runs_concurrency=0)
 
 
-@pytest.mark.parametrize(("runs", "app_pool"), [(1, 5), (2, 6), (4, 8)])
+@pytest.mark.parametrize(("runs", "app_pool"), [(1, 5), (2, 6), (3, 7)])
 def test_the_app_pool_grows_with_the_runs_consumers(monkeypatch, runs, app_pool):
     from bomagent_allinone import app as allinone
 
@@ -442,6 +442,15 @@ def test_the_app_pool_grows_with_the_runs_consumers(monkeypatch, runs, app_pool)
         store=InMemoryObjectStore(),
     )
     assert sizes == {"app": app_pool, "platform": 2}
+
+
+@pytest.mark.parametrize(("pool", "runs"), [(5, 4), (7, 2), (8, 1)])
+def test_an_app_pool_over_15_connections_is_refused(pool, runs):
+    """pool + overflow of the same size; the session pooler gives the app role 15."""
+    with pytest.raises(ValidationError, match="BOMAGENT_RUNS_CONCURRENCY"):
+        _settings(db_pool_size=pool, runs_concurrency=runs)
+    # a web process runs no consumers: the setting adds nothing there
+    assert _settings(role="web", runs_concurrency=8).runs_concurrency == 8
 
 
 @pytest.mark.integration
