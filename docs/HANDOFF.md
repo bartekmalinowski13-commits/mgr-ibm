@@ -1,5 +1,9 @@
 # Handoff - continue here in a new session
 
+> **Historical (written 2026-11-11 and 2026-11-12). Do not follow it as a task list.** The branch
+> named below was merged into `main`, and the pilot has since been deployed. Current state:
+> [`STATUS.md`](STATUS.md). The "Local demo" section is kept for `just demo`.
+
 > **Owner:** your steps are in `docs/OWNER_CHECKLIST.md` (local demo, merge, Supabase pilot,
 > AWS single-account dev, thesis experiment).
 

@@ -1,4 +1,4 @@
-# As built (2026-11)
+# As built (2026-12)
 
 Companion to `ARCHITECTURE.md` (the target, which stays the source of truth for the design). This file records
 what the repository contains **today**, with a path as evidence for every row. It does not change any decision;
@@ -31,17 +31,18 @@ the repo beyond the target description.
 | EventBridge, event-driven audit archive | planned | none | the audit log is a hash-chained Postgres table with daily anchors (below) |
 | Immutable audit log | implemented | `packages/py/platform-common/src/bomagent_common/audit.py`, `audit_anchor.py`, `services/api/src/bomagent_api/maintenance.py` | |
 | Audit archive in write-once storage | configured | `infra/cdk/lib/data-stack.ts` (S3 Object Lock bucket) | anchors are written through an `AnchorSink` |
-| Transactional e-mail (Amazon SES) | planned | none | invitations are links, no mail sender in code |
+| Transactional e-mail | implemented (SMTP, off by default); Amazon SES planned | `packages/py/platform-common/src/bomagent_common/mailer.py`, `services/api/src/bomagent_api/services/members.py` | invitation e-mails only, sent when `BOMAGENT_SMTP_HOST` and `BOMAGENT_INVITE_BASE_URL` are set; no SES resources in `infra/cdk` |
 | Queues (SQS + DLQ) | implemented / configured | `packages/py/platform-common/src/bomagent_common/messaging.py`, `infra/cdk/lib/data-stack.ts` | |
 | Identity: Cognito, SAML/OIDC per organisation | implemented / configured | `services/api/src/bomagent_api/sso.py`, `routers/sso.py`, `infra/cdk/lib/identity-stack.ts`, migration `0010_sso.py` | the live pilot uses Supabase Auth (`services/api/tests/test_supabase_auth.py`) |
 | AWS infrastructure (VPC, Fargate, Aurora, edge, WAF, backup, CI/CD) | configured | `infra/cdk/lib/*.ts`, `infra/cdk/test/` (`just synth`) | never deployed from a session |
-| Fly + Supabase pilot deployment | configured | `deploy/supabase/` (`fly.toml`, `gateway.fly.toml`), `.github/workflows/deploy-env.yml` | |
+| Fly + Supabase pilot deployment | configured; deployed by hand by the owner | `deploy/supabase/` (`fly.toml`, `gateway.fly.toml`), `tools/pilot-setup.sh`, `docs/platform/runbooks/supabase-pilot.md` | no pipeline deploys it (`deploy-env.yml` is the AWS pipeline); <https://mgr-ibm-bomagent.fly.dev> |
 | Web app (React + Vite, PL/EN) | implemented | `apps/web/` | |
 
 ## Known deviations from the target text
 
 - `ARCHITECTURE.md` shows Langfuse, ADOT/Prometheus/Grafana, EventBridge, SES and silo as parts of the system;
-  per the table only Langfuse (local stack) and the Grafana LGTM image (local stack) exist.
+  per the table only Langfuse (local stack) and the Grafana LGTM image (local stack) exist (e-mail goes through a
+  generic SMTP relay, not SES).
 - Per-tenant budgets live in the API plan limits, not in the gateway.
 - Any change to the target itself belongs in a `docs(spec)` PR with a `docs/DECISIONS_LOG.md` row; this file only
   reports the state.
