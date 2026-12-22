@@ -142,7 +142,8 @@ async def fail_stale_ingest(
     """Files still ``uploaded`` long after their upload (the ingest message dead-lettered:
     scanner outage, worker crash) become ``failed`` with a reason the UI shows, audited per
     project. Deleting a file re-checks the others (ADR-0021), so their wait restarts at the
-    ``file.deleted`` audit event of their revision. A late message for unchanged files still writes its verdict over this."""
+    ``file.deleted`` audit event of their revision. A late message for unchanged files still
+    writes its verdict over this."""
     ctx = TenantContext(tenant_id=tenant_id, actor_id="maintenance", actor_type="system")
     async with tenant_transaction(engine, tenant_id) as conn:
         failed = (
