@@ -42,7 +42,7 @@ export function useProjects() {
   });
 }
 
-export function useRuns(projectId?: string) {
+export function useRuns(projectId?: string, activeEvery = 2000) {
   const { orgId } = useSession();
   return useQuery({
     queryKey: ["runs", orgId, projectId ?? "all"],
@@ -55,7 +55,7 @@ export function useRuns(projectId?: string) {
     enabled: !!orgId,
     refetchInterval: (q) =>
       q.state.data?.items.some((r) => r.status === "queued" || r.status === "running")
-        ? 2000
+        ? activeEvery
         : false,
   });
 }
