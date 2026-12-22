@@ -181,7 +181,9 @@ Assumptions made without consultation (the human was unavailable). Format: date 
 - **Experiment (I1):** BOM lines are ordered by the naturally smallest designator. Designs with groups such as
   {R2, R10} (BioAmp) get new line numbers; items and values are unchanged, stored runs keep old numbers.
 - **Assumption:** signing up with an already registered address gets the same answer as a new one (no account
-  enumeration). Session refresh retries end when the access token expires.
+  enumeration). Session refresh is retried with backoff
+  while the access token lives and for about two more minutes (loading state) after it expired; only a refused
+  refresh token (400/401/403) or running out of retries signs out as expired.
 - **Assumption:** the live view polls the run instead of reconnecting the event stream; comparing runs of
   different design versions is allowed with a warning.
 - **Assumption:** the CSV separator follows the UI language (API default stays `,`); the UTF-8 BOM is only on the

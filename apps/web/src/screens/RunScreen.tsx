@@ -12,7 +12,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, call, problemMessage, type RunProgress, type Schemas, streamRun } from "../lib/api";
+import {
+  ApiError,
+  api,
+  call,
+  problemMessage,
+  type RunProgress,
+  type Schemas,
+  streamRun,
+} from "../lib/api";
 import { currentStatus, isTerminal, nextAfterFinish, overallStatus } from "../lib/autoAdvance";
 import { formatDate, formatDuration, formatNumber } from "../lib/format";
 import { useIntentKeys } from "../lib/idempotency";
@@ -25,7 +33,7 @@ import {
   collapseTrace,
   currentStage,
   executorKey,
-  type Stage,
+  nodeName,
   type StageState,
   stageStates,
   stageTime,
@@ -39,16 +47,28 @@ import { LoadError, RunStatus, Skeleton } from "./common";
 const CANCELLED = "cancelled by user";
 /** Runs of "both and compare" are created one after the other for the same project. */
 const SIBLING_WINDOW_MS = 120_000;
+/**
+ * Poll intervals of a run that is not over. While its event stream is healthy the polls are
+ * only a safety net; once the stream ended early they are how the view follows the run. They
+ * share the API's limit of requests per minute and user with every other tab.
+ */
+const POLL = {
+  live: { run: 10_000, list: 10_000, trace: 10_000 },
+  dropped: { run: 3_000, list: 5_000, trace: 5_000 },
+} as const;
 
 type Run = Schemas["Run"];
 
-/** Live state of one run: SSE progress while it runs, the step trace (polled while running). */
+/** Live state of one run: SSE progress while it runs, the step trace (polled while running);
+ * ``dropped``: the stream ended although the run may still be going. */
 function useLiveRun(run: Run | undefined) {
   const { orgId } = useSession();
   const queryClient = useQueryClient();
   const [live, setLive] = useState<RunProgress>();
   const [seen, setSeen] = useState<{ step: string; at: number }[]>([]);
+  const [droppedId, setDroppedId] = useState<string>();
   const id = run?.id;
+  const dropped = !!id && droppedId === id;
   const terminal = !run || isTerminal(run.status);
   useEffect(() => {
     if (!id || terminal) return;
@@ -57,11 +77,10 @@ function useLiveRun(run: Run | undefined) {
       id,
       (p) => {
         setLive(p);
-        if (p.step)
+        const step = p.step ? nodeName(p.step) : undefined;
+        if (step)
           setSeen((prev) =>
-            prev.some((e) => e.step === p.step)
-              ? prev
-              : [...prev, { step: p.step as string, at: Date.now() }],
+            prev.some((e) => e.step === step) ? prev : [...prev, { step, at: Date.now() }],
           );
       },
       ctrl.signal,
@@ -73,10 +92,13 @@ function useLiveRun(run: Run | undefined) {
         // "forbidden" only say why the stream ended, not what happened to the run.
         if (final && isTerminal(final))
           setLive((prev) => ({ ...(prev ?? {}), status: final }) as RunProgress);
+        else setDroppedId(id);
         void queryClient.invalidateQueries({ queryKey: ["run", orgId, id] });
         void queryClient.invalidateQueries({ queryKey: ["runs"] });
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!ctrl.signal.aborted) setDroppedId(id);
+      });
     return () => ctrl.abort();
   }, [id, terminal, orgId, queryClient]);
   const status = currentStatus(run?.status, live?.status);
@@ -85,7 +107,7 @@ function useLiveRun(run: Run | undefined) {
     queryFn: () =>
       call(api.GET("/v1/runs/{run_id}/trace", { params: { path: { run_id: id ?? "" } } })),
     enabled: !!id,
-    refetchInterval: status === "running" ? 3000 : false,
+    refetchInterval: status === "running" ? POLL[dropped ? "dropped" : "live"].trace : false,
   });
   // one last read once the run is over: the last poll may predate the final steps
   const finished = !!status && isTerminal(status);
@@ -97,7 +119,7 @@ function useLiveRun(run: Run | undefined) {
       void queryClient.invalidateQueries({ queryKey: ["trace", orgId, id] });
     }
   }, [finished, status, orgId, id, queryClient]);
-  return { status, live, seen, trace: (trace.data ?? []) as TraceStep[] };
+  return { status, live, seen, dropped, trace: (trace.data ?? []) as TraceStep[] };
 }
 
 export function RunScreen() {
@@ -110,14 +132,18 @@ export function RunScreen() {
   const keys = useIntentKeys();
   const modelLabel = useModelLabel();
   const [rerunning, setRerunning] = useState(false);
+  const [dropped, setDropped] = useState({ main: false, any: false });
   const run = useQuery({
     queryKey: ["run", orgId, runId],
     queryFn: () => call(api.GET("/v1/runs/{run_id}", { params: { path: { run_id: runId } } })),
     // the event stream can end early (deploy, timeout, network): poll until the run is over
-    refetchInterval: (q) => (q.state.data && !isTerminal(q.state.data.status) ? 3000 : false),
+    refetchInterval: (q) =>
+      q.state.data && !isTerminal(q.state.data.status)
+        ? POLL[dropped.main ? "dropped" : "live"].run
+        : false,
   });
   const projects = useProjects();
-  const projectRuns = useRuns(run.data?.project_id);
+  const projectRuns = useRuns(run.data?.project_id, POLL[dropped.any ? "dropped" : "live"].list);
   const project = projects.data?.items.find((p) => p.id === run.data?.project_id);
   // the other variant started together with this run ("both and compare")
   const sibling = useMemo(() => {
@@ -141,6 +167,9 @@ export function RunScreen() {
   }, [run.data, projectRuns.data]);
   const main = useLiveRun(run.data);
   const other = useLiveRun(sibling);
+  useEffect(() => {
+    setDropped({ main: main.dropped, any: main.dropped || other.dropped });
+  }, [main.dropped, other.dropped]);
   // a run the user watched finish moves them on: "both" -> the comparison, one variant -> its BOM
   const watched = useRef(false);
   const advanced = useRef(false);
@@ -218,23 +247,26 @@ export function RunScreen() {
 
   const cancel = async () => {
     if (!window.confirm(t("run.confirmCancel"))) return;
-    try {
-      // "both and compare" is one intent: stopping it stops every run of the pair still going
-      const live = pairs.filter((p) => {
-        const st = p.live.status ?? p.run.status;
-        return st === "queued" || st === "running";
-      });
-      for (const p of live)
-        await call(
-          api.POST("/v1/runs/{run_id}/cancel", { params: { path: { run_id: p.run.id } } }),
-        );
-      for (const p of live)
-        await queryClient.invalidateQueries({ queryKey: ["run", orgId, p.run.id] });
-      await queryClient.invalidateQueries({ queryKey: ["runs"] });
-      toast(t("run.cancelled"));
-    } catch (err) {
-      toast(problemMessage(err), "error");
-    }
+    // "both and compare" is one intent: stopping it stops every run of the pair still going
+    const going = pairs.filter((p) => {
+      const st = p.live.status ?? p.run.status;
+      return st === "queued" || st === "running";
+    });
+    // each on its own: a run that has just finished (409) must not keep the other one going
+    const results = await Promise.allSettled(
+      going.map((p) =>
+        call(api.POST("/v1/runs/{run_id}/cancel", { params: { path: { run_id: p.run.id } } })),
+      ),
+    );
+    for (const p of going)
+      await queryClient.invalidateQueries({ queryKey: ["run", orgId, p.run.id] });
+    await queryClient.invalidateQueries({ queryKey: ["runs"] });
+    const failed = results.find(
+      (r): r is PromiseRejectedResult =>
+        r.status === "rejected" && !(r.reason instanceof ApiError && r.reason.status === 409),
+    );
+    if (failed) toast(problemMessage(failed.reason), "error");
+    else if (results.some((r) => r.status === "fulfilled")) toast(t("run.cancelled"));
   };
 
   const rerun = async () => {
@@ -472,16 +504,13 @@ function headline(
   t: TFn,
   runs: { variant: string; status: string; error: string | null; states: StageState[] }[],
 ): string {
-  const phrase = (s: Stage | undefined, status: string) =>
-    status === "completed"
-      ? t("run.phrase.done")
-      : status === "queued"
-        ? t("run.phrase.queued")
-        : status === "running" && s
-          ? t(`run.phrase.${s}`)
-          : status === "running"
-            ? t("run.phrase.finishing")
-            : t(`run.phrase.${status === "failed" ? "failed" : "stopped"}`);
+  const key = (r: (typeof runs)[number]) => {
+    if (r.status === "completed") return "done";
+    if (r.status === "queued") return "queued";
+    if (r.status === "running") return currentStage(r.states) ?? "finishing";
+    if (r.status === "failed") return r.error === CANCELLED ? "cancelled" : "failed";
+    return "stopped";
+  };
   if (runs.length === 1) {
     const [r] = runs;
     if (!r) return "";
@@ -490,10 +519,7 @@ function headline(
     if (r.status === "failed") return t("run.headline.failed");
     if (r.status === "budget_exceeded") return t("run.headline.budget");
     if (r.status === "queued") return t("run.headline.queued");
-    return t("run.headline.one", {
-      variant: r.variant,
-      phrase: phrase(currentStage(r.states), r.status),
-    });
+    return t("run.headline.one", { variant: r.variant, phrase: t(`run.phrase.${key(r)}`) });
   }
   const rank = (r: (typeof runs)[number]) =>
     r.status === "completed" ? 10 : r.states.filter((s) => s.state === "done").length;
@@ -501,12 +527,21 @@ function headline(
     (typeof runs)[number],
     (typeof runs)[number],
   ];
-  const leadPhrase = phrase(currentStage(lead.states), lead.status);
-  const lagPhrase = phrase(currentStage(lag.states), lag.status);
   if (lead.status === "completed" && lag.status === "completed") return t("run.headline.bothDone");
-  if (rank(lead) === rank(lag) && leadPhrase === lagPhrase)
-    return t("run.headline.same", { a: runs[0]?.variant, b: runs[1]?.variant, phrase: leadPhrase });
-  return t("run.headline.lead", { lead: lead.variant, leadPhrase, lag: lag.variant, lagPhrase });
+  // two runs that are over alike share a sentence however far each of them got
+  if (key(lead) === key(lag) && (rank(lead) === rank(lag) || isTerminal(lag.status)))
+    return t("run.headline.same", {
+      a: runs[0]?.variant,
+      b: runs[1]?.variant,
+      phrase: t(`run.phraseBoth.${key(lead)}`),
+    });
+  // "still" only fits a run that goes on
+  return t(`run.headline.${isTerminal(lag.status) ? "split" : "lead"}`, {
+    lead: lead.variant,
+    leadPhrase: t(`run.phrase.${key(lead)}`),
+    lag: lag.variant,
+    lagPhrase: t(`run.phrase.${key(lag)}`),
+  });
 }
 
 function Counters({ rows }: { rows: { variant: string; usage: Record<string, unknown> }[] }) {

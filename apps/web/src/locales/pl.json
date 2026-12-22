@@ -437,12 +437,26 @@
       "queued": "czeka w kolejce",
       "failed": "się nie udał",
       "stopped": "stanął",
-      "finishing": "kończy przebieg"
+      "finishing": "kończy przebieg",
+      "cancelled": "został zatrzymany"
+    },
+    "phraseBoth": {
+      "normalize": "normalizują pozycje",
+      "select": "dobierają części",
+      "validate": "walidują",
+      "assemble": "składają BOM",
+      "done": "skończyły",
+      "queued": "czekają w kolejce",
+      "failed": "się nie udały",
+      "stopped": "stanęły",
+      "cancelled": "zostały zatrzymane",
+      "finishing": "kończą przebieg"
     },
     "headline": {
       "one": "Wariant {{variant}} {{phrase}}.",
       "lead": "{{lead}} {{leadPhrase}}, {{lag}} wciąż {{lagPhrase}}.",
       "same": "{{a}} i {{b}} {{phrase}}.",
+      "split": "{{lead}} {{leadPhrase}}, {{lag}} {{lagPhrase}}.",
       "bothDone": "Oba warianty skończyły. Zestawienia czekają na porównanie.",
       "completed": "Zestawienie gotowe do przeglądu.",
       "failed": "Przebieg się nie udał.",

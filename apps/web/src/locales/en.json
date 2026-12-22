@@ -425,12 +425,26 @@
       "queued": "is queued",
       "failed": "has failed",
       "stopped": "has stopped",
-      "finishing": "is finishing"
+      "finishing": "is finishing",
+      "cancelled": "was stopped"
+    },
+    "phraseBoth": {
+      "normalize": "are normalising lines",
+      "select": "are choosing parts",
+      "validate": "are validating",
+      "assemble": "are assembling the BOM",
+      "done": "have finished",
+      "queued": "are queued",
+      "failed": "have failed",
+      "stopped": "have stopped",
+      "cancelled": "were stopped",
+      "finishing": "are finishing"
     },
     "headline": {
       "one": "Variant {{variant}} {{phrase}}.",
       "lead": "{{lead}} {{leadPhrase}}, {{lag}} still {{lagPhrase}}.",
       "same": "{{a}} and {{b}} {{phrase}}.",
+      "split": "{{lead}} {{leadPhrase}}, {{lag}} {{lagPhrase}}.",
       "bothDone": "Both variants have finished. The BOMs are ready to compare.",
       "completed": "The BOM is ready for review.",
       "failed": "The run failed.",

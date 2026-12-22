@@ -240,3 +240,30 @@ describe("compare CSV opens in the user's Excel (TP-3)", () => {
     expect(text.split("\r\n")).toContain([i18n.t("run.cost"), cost, "0"].join(sep));
   });
 });
+
+describe("compare CSV does not carry formulas (OWASP CSV injection)", () => {
+  it("prefixes strings a spreadsheet would run, as the BOM export does", async () => {
+    await i18n.changeLanguage("en");
+    save.mockReset();
+    runsData.mockReturnValue([run("a", "A"), run("b", "B")]);
+    const mk = (mpn: string, value: string) => ({
+      run_id: "x",
+      bom: {
+        items: [{ line: 1, refdes: ["U1"], quantity: 1, mpn, value, provenance: {} }],
+        findings: [],
+      },
+    });
+    get.mockImplementation(async (_p: string, opts: { params: { path: { run_id: string } } }) => ({
+      data: opts.params.path.run_id === "a" ? mk('=HYPERLINK("x")', "-5V") : mk("@cmd", "+3V3"),
+      response: new Response(null, { status: 200 }),
+    }));
+    renderScreen();
+    const button = await screen.findByRole("button", { name: i18n.t("compare.export") });
+    await vi.waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    const [blob] = save.mock.calls[0] as [Blob];
+    const lines = (await blob.text()).split("\r\n");
+    expect(lines).toContain(`U1,${i18n.t("bom.columns.mpn")},"'=HYPERLINK(""x"")",'@cmd`);
+    expect(lines).toContain(`U1,${i18n.t("bom.columns.value")},'-5V,'+3V3`);
+  });
+});

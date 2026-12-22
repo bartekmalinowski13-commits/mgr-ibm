@@ -236,3 +236,32 @@ describe("NewRunDialog version picker", () => {
     expect((submit as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe("NewRunDialog while the newest draft is being checked", () => {
+  const draft = { ...rev("r3", "v3", false), status: "draft" };
+  const submitButton = () =>
+    screen.getByRole("button", { name: /^(start run|uruchom)/i }) as HTMLButtonElement;
+  const version = () =>
+    screen.getByRole("combobox", { name: /^(version|wersja)/i }) as HTMLSelectElement;
+
+  it("keeps it selected and waits instead of picking an older version", () => {
+    revisionItems = [draft, rev("r2", "rev B", true)];
+    renderDialog();
+    expect(version().value).toBe("r3");
+    expect(submitButton().disabled).toBe(true);
+  });
+
+  it("still lets the user pick the older version", () => {
+    revisionItems = [draft, rev("r2", "rev B", true)];
+    renderDialog();
+    fireEvent.change(version(), { target: { value: "r2" } });
+    expect(version().value).toBe("r2");
+    expect(submitButton().disabled).toBe(false);
+  });
+
+  it("ignores an empty draft", () => {
+    revisionItems = [{ ...draft, files: 0 }, rev("r2", "rev B", true)];
+    renderDialog();
+    expect(version().value).toBe("r2");
+  });
+});

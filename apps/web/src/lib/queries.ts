@@ -42,7 +42,7 @@ export function useProjects() {
   });
 }
 
-export function useRuns(projectId?: string) {
+export function useRuns(projectId?: string, activeEvery = 2000) {
   const { orgId } = useSession();
   return useQuery({
     queryKey: ["runs", orgId, projectId ?? "all"],
@@ -55,7 +55,7 @@ export function useRuns(projectId?: string) {
     enabled: !!orgId,
     refetchInterval: (q) =>
       q.state.data?.items.some((r) => r.status === "queued" || r.status === "running")
-        ? 2000
+        ? activeEvery
         : false,
   });
 }
@@ -89,9 +89,21 @@ export function useModels() {
 
 export type Revision = Schemas["Revision"];
 
+/** How often the versions are read while one is not ready, by time since the last change.
+ * The API does not tell "still being checked" from "a file was rejected" (never ready), so
+ * the poll gives up after the last step. */
+const REVISION_POLL = [
+  { until: 30_000, every: 1_500 },
+  { until: 2 * 60_000, every: 5_000 },
+  { until: 10 * 60_000, every: 15_000 },
+];
+/** Bumped by every upload/delete/create: the poll starts over. */
+let revisionChanges = 0;
+
 /** Versions of a project's design files, newest first (ADR-0021). */
 export function useRevisions(projectId: string) {
   const { orgId } = useSession();
+  const poll = useRef({ state: "", since: 0 });
   return useQuery({
     queryKey: ["revisions", orgId, projectId],
     queryFn: () =>
@@ -102,8 +114,21 @@ export function useRevisions(projectId: string) {
       ),
     enabled: !!orgId && !!projectId,
     // the ingest worker is still reading files: "ready" turns true without any user action
-    refetchInterval: (q) =>
-      q.state.data?.items.some((v) => v.files > 0 && !v.ready) ? 1500 : false,
+    refetchInterval: (q) => {
+      const items = q.state.data?.items ?? [];
+      if (!items.some((v) => v.files > 0 && !v.ready)) {
+        poll.current.state = "";
+        return false;
+      }
+      const state = JSON.stringify([
+        revisionChanges,
+        projectId,
+        items.map((v) => [v.id, v.files, v.ready]),
+      ]);
+      if (poll.current.state !== state) poll.current = { state, since: Date.now() };
+      const age = Date.now() - poll.current.since;
+      return REVISION_POLL.find((step) => age < step.until)?.every ?? false;
+    },
   });
 }
 
@@ -138,6 +163,7 @@ export function useRevisionFiles(projectId: string, revisionId: string | undefin
 function useInvalidateRevisions() {
   const queryClient = useQueryClient();
   return async () => {
+    revisionChanges += 1;
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["revisions"] }),
       queryClient.invalidateQueries({ queryKey: ["files"] }),

@@ -108,8 +108,13 @@ function reasonOf(d: Diff): Reason {
   return d.changed.includes("value") ? "value" : "manufacturer";
 }
 
+/** Starts a formula in a spreadsheet (OWASP CSV injection); same set as the API's export. */
+const FORMULA = /^[=+\-@\t\r]/;
+
+/** Strings are neutralised and quoted; numbers are written as they are. */
 const csvCell = (v: string | number) => {
-  const s = String(v);
+  if (typeof v === "number") return String(v);
+  const s = FORMULA.test(v) ? `'${v}` : v;
   return /[",\n\r;]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 };
 

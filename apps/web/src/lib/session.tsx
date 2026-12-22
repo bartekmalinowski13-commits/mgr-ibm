@@ -33,6 +33,8 @@ const SESSION_KEY = "bomagent.session";
 /** Waits between attempts after a failed refresh: doubled each time, up to the maximum. */
 const RETRY_FIRST_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
+/** How long (summed waits) the refresh is still retried once the access token has expired. */
+const GRACE_MS = 120_000;
 const orgKey = (sub: string) => `bomagent.org.${sub}`;
 
 /** Read by the API client on every request (module-level, outside React). */
@@ -90,6 +92,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [restoring, setRestoring] = useState(
     () => !!session?.refreshToken && !!session.expiresAt && session.expiresAt <= Date.now(),
   );
+  // the token expired while the app was open and the refresh still fails: the app is hidden
+  // behind the loading state but stays mounted, so that unsaved input survives
+  const [stalled, setStalled] = useState(false);
   const queryClient = useContext(QueryClientContext);
   auth.token = session?.token ?? "";
   auth.orgId = orgId;
@@ -100,6 +105,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setOrgId(read<string>(localStorage, orgKey(next.sub)) ?? undefined);
     setExpired(false);
     setRestoring(false);
+    setStalled(false);
   }, []);
   const signOut = useCallback(() => {
     write(sessionStorage, SESSION_KEY, null);
@@ -107,19 +113,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setOrgId(undefined);
     setExpired(false);
     setRestoring(false);
+    setStalled(false);
   }, []);
   // Supabase mode: swap the access token for a fresh one shortly before it expires. A refused
   // refresh token ends the session at once; other failures (offline, 429, 5xx) are retried
-  // for as long as the current access token lives.
+  // while the access token lives and, after that, for about two more minutes of loading state.
   const { refreshToken, expiresAt } = session ?? {};
   useEffect(() => {
     if (!refreshToken || !expiresAt) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
+    // summed waits since the expiry, not wall-clock time: a laptop asleep must not use them up
+    let waited = 0;
     const attempt = async (wait: number) => {
       try {
         const cfg = await authConfig();
-        if (cfg.mode !== "supabase") return setRestoring(false);
+        // a refresh token exists, so this means /config.json could not be read just now
+        if (cfg.mode !== "supabase") throw new Error("auth configuration unavailable");
         const next = await refreshSession(cfg, refreshToken);
         if (cancelled) return;
         const late = Date.now() >= expiresAt;
@@ -127,21 +137,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         auth.token = next.token;
         setSession(next);
         setRestoring(false);
+        setStalled(false);
         // requests made while the token was dead failed and are not retried by themselves
         if (late) void queryClient?.invalidateQueries();
       } catch (err) {
         if (cancelled) return;
         const refused = err instanceof SupabaseAuthError && [400, 401, 403].includes(err.status);
         const left = expiresAt - Date.now();
-        if (refused || left <= 0) {
+        if (refused || (left <= 0 && waited >= GRACE_MS)) {
           signOut();
           setExpired(true);
           return;
         }
-        timer = setTimeout(
-          () => void attempt(Math.min(wait * 2, RETRY_MAX_MS)),
-          Math.min(wait, left),
-        );
+        const delay = Math.min(wait, left > 0 ? left : GRACE_MS - waited);
+        if (left <= 0) {
+          setStalled(true);
+          waited += delay;
+        }
+        timer = setTimeout(() => void attempt(Math.min(wait * 2, RETRY_MAX_MS)), delay);
       }
     };
     timer = setTimeout(() => void attempt(RETRY_FIRST_MS), refreshDelay(expiresAt));
@@ -162,7 +175,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     () => ({ session, orgId, signIn, signOut, expired, selectOrg }),
     [session, orgId, signIn, signOut, expired, selectOrg],
   );
-  return <Ctx.Provider value={value}>{restoring ? <Restoring /> : children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      {restoring || stalled ? <Restoring /> : null}
+      {restoring ? null : <div style={{ display: stalled ? "none" : "contents" }}>{children}</div>}
+    </Ctx.Provider>
+  );
 }
 
 export function useSession(): SessionState {
