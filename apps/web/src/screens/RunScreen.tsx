@@ -143,10 +143,7 @@ export function RunScreen() {
         : false,
   });
   const projects = useProjects();
-  const projectRuns = useRuns(
-    run.data?.project_id,
-    POLL[dropped.any ? "dropped" : "live"].list,
-  );
+  const projectRuns = useRuns(run.data?.project_id, POLL[dropped.any ? "dropped" : "live"].list);
   const project = projects.data?.items.find((p) => p.id === run.data?.project_id);
   // the other variant started together with this run ("both and compare")
   const sibling = useMemo(() => {

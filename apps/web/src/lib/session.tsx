@@ -178,9 +178,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       {restoring || stalled ? <Restoring /> : null}
-      {restoring ? null : (
-        <div style={{ display: stalled ? "none" : "contents" }}>{children}</div>
-      )}
+      {restoring ? null : <div style={{ display: stalled ? "none" : "contents" }}>{children}</div>}
     </Ctx.Provider>
   );
 }

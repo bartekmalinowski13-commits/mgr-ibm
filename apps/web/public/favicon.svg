@@ -1,5 +1,6 @@
 <!-- The BMP mark of src/screens/BmpLogo.tsx (dark tone) on a square Oberzyna tile. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>BMP</title>
   <defs>
     <linearGradient id="g" x1="0" x2="1" y1="0" y2="0">
       <stop offset="0" stop-color="#b3a3f2"/>

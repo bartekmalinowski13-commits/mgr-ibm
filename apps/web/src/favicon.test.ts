@@ -9,5 +9,9 @@ describe("favicon (TP-12)", () => {
     const html = readFileSync(resolve(web, "index.html"), "utf8");
     expect(html).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg" />');
     expect(readFileSync(resolve(web, "public/favicon.svg"), "utf8")).toContain("BMP");
+    // biome (noSvgWithoutTitle) and assistive technology want the mark named
+    expect(readFileSync(resolve(web, "public/favicon.svg"), "utf8")).toContain(
+      "<title>BMP</title>",
+    );
   });
 });
