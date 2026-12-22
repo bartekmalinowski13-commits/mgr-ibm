@@ -101,6 +101,9 @@ export function useRevisions(projectId: string) {
         }),
       ),
     enabled: !!orgId && !!projectId,
+    // the ingest worker is still reading files: "ready" turns true without any user action
+    refetchInterval: (q) =>
+      q.state.data?.items.some((v) => v.files > 0 && !v.ready) ? 1500 : false,
   });
 }
 

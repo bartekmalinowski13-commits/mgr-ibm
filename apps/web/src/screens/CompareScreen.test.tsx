@@ -19,7 +19,13 @@ vi.mock("../lib/queries", () => ({
 vi.mock("../lib/session", () => ({ useSession: () => ({ orgId: "org" }) }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
-  Link: ({ children }: { children: ReactNode }) => <a href="/x">{children}</a>,
+  Link: ({ children, params }: { children: ReactNode; params?: { runId?: string } }) => (
+    <a href={params?.runId ? `/runs/${params.runId}/bom` : "/x"}>{children}</a>
+  ),
+}));
+vi.mock("../lib/layout", () => ({
+  SheetSlot: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  usePageTitle: () => undefined,
 }));
 vi.mock("../router", () => ({
   compareRoute: { useParams: () => ({ projectId: "p" }), useSearch: () => ({}) },
@@ -165,5 +171,45 @@ describe("CompareScreen content", () => {
     const changed = Object.fromEntries(diffs.map((d) => [d.refdes, d.changed]));
     for (const r of ["C1", "R1", "R2", "FB1", "U1"]) expect(changed[r]).toEqual([]);
     expect(changed.C2).toEqual(["value"]);
+  });
+});
+
+describe("CompareScreen design versions (FE-4) and links (FE-6)", () => {
+  const on = (id: string, variant: "A" | "B", n: number) => ({
+    ...run(id, variant),
+    revision_id: `rev-${n}`,
+    revision_label: `v${n}`,
+  });
+  const select = (name: string) => screen.getByLabelText(name) as HTMLSelectElement;
+  beforeEach(() => {
+    get.mockResolvedValue({ data: bom, response: new Response(null, { status: 200 }) });
+  });
+
+  it("pairs runs of the same design version and names it", () => {
+    // newest first: only B ran on version 2
+    runsData.mockReturnValue([on("b2", "B", 2), on("a1", "A", 1), on("b1", "B", 1)]);
+    renderScreen();
+    expect(select(pl.compare.left).value).toBe("a1");
+    expect(select(pl.compare.right).value).toBe("b1");
+    expect(screen.getAllByRole("option", { name: /wersja 2/ }).length).toBe(2);
+    expect(screen.queryByText(pl.compare.versionsDiffer)).toBeNull();
+  });
+
+  it("warns when the two runs read different design versions", () => {
+    runsData.mockReturnValue([on("b2", "B", 2), on("a1", "A", 1)]);
+    renderScreen();
+    expect(screen.getByText(pl.compare.versionsDiffer)).toBeTruthy();
+    expect(screen.getByText("Holter · wersja 1 / wersja 2")).toBeTruthy();
+  });
+
+  it("links each run id in the title block to its BOM", () => {
+    runsData.mockReturnValue([run("aaaaaaaa-1", "A"), run("bbbbbbbb-2", "B")]);
+    renderScreen();
+    expect(screen.getByRole("link", { name: "A #aaaaaaaa" }).getAttribute("href")).toBe(
+      "/runs/aaaaaaaa-1/bom",
+    );
+    expect(screen.getByRole("link", { name: "B #bbbbbbbb" }).getAttribute("href")).toBe(
+      "/runs/bbbbbbbb-2/bom",
+    );
   });
 });

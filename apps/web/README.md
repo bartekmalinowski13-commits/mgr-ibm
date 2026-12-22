@@ -22,6 +22,10 @@ Tailwind, components from `@bomagent/ui`), following `docs/design/UX_GUIDELINES.
   else a message for the HTTP status (413, 429, 5xx, generic). Creating requests reuse one
   idempotency key per user intent (`lib/idempotency.ts`): a retry of the same form replays, a
   changed form or a submit after success gets a new key. Destructive admin actions confirm first.
+- **Live run view:** only a terminal status ends a run. The event stream may stop early
+  (deploy, timeout, network), so the run is polled until it is over; with "both" the status chip
+  and Stop cover both runs. The A/B comparison opens on runs of one design version and warns when
+  the picked runs read different ones.
 - **Design:** "fabrication drawing" structure (ADR-0019) in the BMP brand (ADR-0020): every
   screen is a drawing sheet with a title block; tokens in `src/styles.css` (Mgła / white sheet /
   Oberżyna ink, Oberżyna board panel with copper holes, provenance deep lavender = LLM agent,

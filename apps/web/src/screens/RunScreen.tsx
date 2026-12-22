@@ -13,7 +13,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, call, problemMessage, type RunProgress, type Schemas, streamRun } from "../lib/api";
-import { nextAfterFinish } from "../lib/autoAdvance";
+import { currentStatus, isTerminal, nextAfterFinish, overallStatus } from "../lib/autoAdvance";
 import { formatDate, formatDuration, formatNumber } from "../lib/format";
 import { useIntentKeys } from "../lib/idempotency";
 import { SheetSlot, usePageTitle } from "../lib/layout";
@@ -35,7 +35,6 @@ import { useToast } from "../lib/toast";
 import { runRoute } from "../router";
 import { LoadError, RunStatus, Skeleton } from "./common";
 
-const TERMINAL = new Set(["completed", "failed", "budget_exceeded"]);
 /** The API marks a cancelled run as failed with this error text. */
 const CANCELLED = "cancelled by user";
 /** Runs of "both and compare" are created one after the other for the same project. */
@@ -50,7 +49,7 @@ function useLiveRun(run: Run | undefined) {
   const [live, setLive] = useState<RunProgress>();
   const [seen, setSeen] = useState<{ step: string; at: number }[]>([]);
   const id = run?.id;
-  const terminal = !run || TERMINAL.has(run.status);
+  const terminal = !run || isTerminal(run.status);
   useEffect(() => {
     if (!id || terminal) return;
     const ctrl = new AbortController();
@@ -70,15 +69,17 @@ function useLiveRun(run: Run | undefined) {
       .then((final) => {
         // the stream ends with the run's final status: without it the last progress event
         // ("running") stays, and the sibling of a pair (read from the runs list) looked
-        // unfinished for good, so "both" never reached the comparison
-        if (final) setLive((prev) => ({ ...(prev ?? {}), status: final }) as RunProgress);
+        // unfinished for good, so "both" never reached the comparison. "shutdown" and
+        // "forbidden" only say why the stream ended, not what happened to the run.
+        if (final && isTerminal(final))
+          setLive((prev) => ({ ...(prev ?? {}), status: final }) as RunProgress);
         void queryClient.invalidateQueries({ queryKey: ["run", orgId, id] });
         void queryClient.invalidateQueries({ queryKey: ["runs"] });
       })
       .catch(() => undefined);
     return () => ctrl.abort();
   }, [id, terminal, orgId, queryClient]);
-  const status = live?.status ?? run?.status;
+  const status = currentStatus(run?.status, live?.status);
   const trace = useQuery({
     queryKey: ["trace", orgId, id],
     queryFn: () =>
@@ -86,6 +87,16 @@ function useLiveRun(run: Run | undefined) {
     enabled: !!id,
     refetchInterval: status === "running" ? 3000 : false,
   });
+  // one last read once the run is over: the last poll may predate the final steps
+  const finished = !!status && isTerminal(status);
+  const wasUnfinished = useRef(false);
+  useEffect(() => {
+    if (!finished) wasUnfinished.current = !!status;
+    else if (wasUnfinished.current) {
+      wasUnfinished.current = false;
+      void queryClient.invalidateQueries({ queryKey: ["trace", orgId, id] });
+    }
+  }, [finished, status, orgId, id, queryClient]);
   return { status, live, seen, trace: (trace.data ?? []) as TraceStep[] };
 }
 
@@ -102,6 +113,8 @@ export function RunScreen() {
   const run = useQuery({
     queryKey: ["run", orgId, runId],
     queryFn: () => call(api.GET("/v1/runs/{run_id}", { params: { path: { run_id: runId } } })),
+    // the event stream can end early (deploy, timeout, network): poll until the run is over
+    refetchInterval: (q) => (q.state.data && !isTerminal(q.state.data.status) ? 3000 : false),
   });
   const projects = useProjects();
   const projectRuns = useRuns(run.data?.project_id);
@@ -112,14 +125,15 @@ export function RunScreen() {
     if (!me) return undefined;
     const at = Date.parse(me.created_at);
     const gap = (r: Run) => Math.abs(Date.parse(r.created_at) - at);
-    // the closest run of the other variant, with the same model and knowledge-base snapshot:
-    // only then is "same project, same knowledge, same model" a true statement
+    // the closest run of the other variant, with the same model, design version and
+    // knowledge-base snapshot: only then is "same project, same knowledge, same model" a true statement
     return (projectRuns.data?.items ?? [])
       .filter(
         (r) =>
           r.id !== me.id &&
           r.variant !== me.variant &&
           r.model_id === me.model_id &&
+          (r.revision_id ?? null) === (me.revision_id ?? null) &&
           (r.kb_snapshot_id ?? null) === (me.kb_snapshot_id ?? null) &&
           gap(r) < SIBLING_WINDOW_MS,
       )
@@ -146,7 +160,7 @@ export function RunScreen() {
         ? [{ id: sibling.id, variant: sibling.variant, status: statusOther }]
         : []),
     ];
-    if ([liveMain, liveOther].some((s) => s && !TERMINAL.has(s))) watched.current = true;
+    if ([liveMain, liveOther].some((s) => s && !isTerminal(s))) watched.current = true;
     const next = nextAfterFinish({ watched: watched.current, siblingsKnown, runs: watching });
     if (!next) return;
     advanced.current = true;
@@ -178,14 +192,21 @@ export function RunScreen() {
 
   const lang = i18n.language;
   if (run.isPending) return <Skeleton rows={4} />;
-  if (run.isError) return <LoadError error={run.error} onRetry={() => void run.refetch()} />;
+  // a failed poll keeps the last known run on screen
+  if (run.isError && !run.data)
+    return <LoadError error={run.error} onRetry={() => void run.refetch()} />;
 
   const pairs = [
     { run: run.data, live: main },
     ...(sibling ? [{ run: sibling, live: other }] : []),
   ].sort((a, b) => a.run.variant.localeCompare(b.run.variant));
   const status = main.status ?? run.data.status;
-  const finished = TERMINAL.has(status);
+  // the chip and the actions speak for both runs: "both" is not done while one still goes
+  const overall = overallStatus(
+    status,
+    pairs.map((p) => p.live.status ?? p.run.status),
+  );
+  const active = !isTerminal(overall);
   const cancelled = status === "failed" && run.data.error === CANCELLED;
 
   const states = new Map(
@@ -286,15 +307,15 @@ export function RunScreen() {
             label={t(`variants.${p.run.variant}`, { defaultValue: p.run.variant })}
           />
         ))}
-        <RunStatus status={status} />
+        <RunStatus status={overall} />
       </SheetSlot>
       <SheetSlot name="actions">
-        {status === "queued" || status === "running" ? (
+        {active ? (
           <Button variant="secondary" onClick={() => void cancel()}>
             {t("run.stop")}
           </Button>
         ) : null}
-        {finished ? (
+        {!active ? (
           <Button variant="secondary" disabled={rerunning} onClick={() => void rerun()}>
             {t("run.rerun")}
           </Button>
@@ -401,7 +422,7 @@ export function RunScreen() {
             rows={pairs.map((p) => ({
               variant: p.run.variant,
               usage:
-                (TERMINAL.has(p.live.status ?? p.run.status) ? p.run.usage : p.live.live?.usage) ??
+                (isTerminal(p.live.status ?? p.run.status) ? p.run.usage : p.live.live?.usage) ??
                 p.run.usage ??
                 {},
             }))}
@@ -599,7 +620,7 @@ function Events({
           variant: run.variant,
           text: text(run, e.step, 0),
         });
-    if (TERMINAL.has(status) && run.finished_at)
+    if (isTerminal(status) && run.finished_at)
       rows.push({
         key: `${run.id}-end`,
         at: Date.parse(run.finished_at),
