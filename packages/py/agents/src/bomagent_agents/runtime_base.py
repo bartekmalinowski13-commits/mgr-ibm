@@ -87,6 +87,9 @@ class AgentContext:
     #: the worker asks to continue a crashed run from its last checkpoint (ARCH-05)
     resume: bool = False
     resume_attempt: int = 1
+    #: asked before every model call; True = the run was cancelled, make no more calls
+    #: (the worker's hook; None in the CLI and experiments)
+    cancelled: Callable[[], Awaitable[bool]] | None = None
     #: set by ``resume.begin`` when the run did not start from scratch
     resumed: ResumeRecord | None = None
 
@@ -195,6 +198,8 @@ class AgentContext:
             json_schema=schema_of(schema),
             metadata={"run_id": self.run_id, "tenant_id": self.tenant_id, "prompt_id": prompt.id},
         )
+        if self.cancelled is not None and await self.cancelled():
+            raise BudgetExceededError("the run was cancelled")  # stops like a spent budget
         self.budget.check()
         try:
             result, usage = await structured(self.chat, request, schema)

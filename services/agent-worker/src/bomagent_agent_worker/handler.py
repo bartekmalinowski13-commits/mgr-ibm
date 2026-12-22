@@ -317,6 +317,28 @@ class RunWorker:
                 },
             )
 
+    def _cancel_probe(
+        self, tenant_id: uuid.UUID, run_id: uuid.UUID
+    ) -> Callable[[], Awaitable[bool]]:
+        """True once the run row is no longer ``running`` (cancelled by the user, or failed
+        by the reaper): nothing will read the result, so stop paying for model calls."""
+        stopped = False
+
+        async def cancelled() -> bool:
+            nonlocal stopped
+            if not stopped:
+                try:
+                    async with tenant_transaction(self.engine, tenant_id) as conn:
+                        status = await conn.scalar(
+                            text("SELECT status FROM runs.runs WHERE id = :i"), {"i": run_id}
+                        )
+                    stopped = status != "running"
+                except Exception:  # a failed look-up must not fail a healthy run
+                    log.warning("run_cancel_check_failed", run_id=str(run_id))
+            return stopped
+
+        return cancelled
+
     async def _invoke(
         self,
         message: Message,
@@ -340,6 +362,9 @@ class RunWorker:
             state_store=(lambda _run: saver) if saver is not None else None,
             resume=resume_info is not None,
             resume_attempt=int(resume_info["attempt"]) if resume_info else 1,
+            cancelled=(
+                self._cancel_probe(message.tenant_id, run_id) if p["registered"] else None
+            ),
         )
         try:
             result = await runtime_for(config.variant, factory, runtime=runtime).run(run)
@@ -437,7 +462,7 @@ class RunWorker:
             )
             discarded = p["registered"] and not updated.rowcount
             if discarded:
-                # the reaper failed the run meanwhile: keep the row as it is, meter the spend
+                # cancelled, or failed by the reaper, meanwhile: keep the row as it is, meter the spend
                 await _meter(conn, result.usage, runs=0)
                 await emit_audit(
                     conn,

@@ -35,6 +35,7 @@ def context_factory(
     state_store: Callable[[RunInput], Any] | None = None,
     resume: bool = False,
     resume_attempt: int = 1,
+    cancelled: Callable[[], Awaitable[bool]] | None = None,
 ) -> Callable[[RunInput], AgentContext]:
     cat = catalog or load_catalog()
 
@@ -53,6 +54,7 @@ def context_factory(
             state_store=state_store(run) if state_store else None,
             resume=resume,
             resume_attempt=resume_attempt,
+            cancelled=cancelled,
         )
 
     return make

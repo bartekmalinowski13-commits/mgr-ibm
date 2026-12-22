@@ -103,8 +103,9 @@ async def rerun(
 @router.post("/{run_id}/cancel", summary="Cancel a queued or running run")
 async def cancel_run(request: Request, ctx: OrgContext, run_id: uuid.UUID) -> Run:
     """Marks the run ``failed`` with the error ``cancelled by user`` (the run status set has no
-    separate value). A queued run is never started; a running run finishes its current step in
-    the worker and the result is discarded (the worker only writes into a still-running row)."""
+    separate value). A queued run is never started; a running run makes no further model calls
+    (calls already in flight finish and are metered) and its result is discarded (the worker
+    only writes into a still-running row)."""
     require(ctx, "run.create")
     return await service.cancel_run(request.app.state.engine, run_id)
 
