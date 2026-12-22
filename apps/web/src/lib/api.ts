@@ -86,8 +86,14 @@ export async function evaluateRun(runId: string, file: File): Promise<Schemas["E
   return (await resp.json()) as Schemas["Evaluation"];
 }
 
+/** Polish Excel splits CSV columns at ";" (its decimal separator is the comma). */
+export function csvDelimiter(): "comma" | "semicolon" {
+  return i18n.language.startsWith("pl") ? "semicolon" : "comma";
+}
+
 export async function downloadCsv(runId: string): Promise<Blob> {
-  const resp = await fetch(`/v1/runs/${runId}/bom.csv`, { headers: headers() });
+  const url = `/v1/runs/${runId}/bom.csv?delimiter=${csvDelimiter()}`;
+  const resp = await fetch(url, { headers: headers() });
   if (!resp.ok) throw await failure(resp);
   return resp.blob();
 }

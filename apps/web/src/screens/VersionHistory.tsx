@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, call } from "../lib/api";
+import { fieldLabel } from "../lib/findings";
 import { formatDate } from "../lib/format";
 import { useSession } from "../lib/session";
 import { LoadError, Skeleton } from "./common";
@@ -102,7 +103,8 @@ export function VersionHistory({ runId, current }: { runId: string; current: num
                     <ul className="ml-4 list-disc">
                       {c.fields.map((f) => (
                         <li key={f.field}>
-                          {f.field}: <del className="text-error">{f.before || "–"}</del>{" "}
+                          {fieldLabel(f.field, t)}:{" "}
+                          <del className="text-error">{f.before || "–"}</del>{" "}
                           <ins className="text-ok no-underline">{f.after || "–"}</ins>
                         </li>
                       ))}

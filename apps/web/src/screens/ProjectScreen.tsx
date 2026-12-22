@@ -121,6 +121,13 @@ export function ProjectScreen() {
     void upload(e.dataTransfer.files);
   };
 
+  /** Why a file was rejected: by the worker's error code, else its own message. */
+  const rejection = ({ error, message }: Record<string, unknown>) => {
+    const key = `projects.fileErrors.${String(error)}`;
+    if (typeof error === "string" && i18n.exists(key)) return t(key);
+    return typeof message === "string" ? message : undefined;
+  };
+
   if (project.isError) return <LoadError error={project.error} />;
   // the shown files count too: the version list refreshes only after they are parsed
   const shownReady = !!files.data?.length && files.data.every((f) => f.status === "parsed");
@@ -285,6 +292,9 @@ export function ProjectScreen() {
                     <Trash2 size={16} aria-hidden />
                   </button>
                 ) : null}
+                {f.status === "failed" && rejection(f.summary) ? (
+                  <p className="w-full max-w-[70ch] text-sm text-error">{rejection(f.summary)}</p>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -340,7 +350,8 @@ function VersionRow({
           current ? "bg-vellum/60" : "hover:bg-vellum/30"
         }`}
       >
-        <span className="min-w-0 flex-1 break-words font-medium">{name}</span>
+        {/* a line of its own on a phone: squeezed beside the badges it wraps letter by letter */}
+        <span className="w-full min-w-0 break-words font-medium sm:w-auto sm:flex-1">{name}</span>
         <StatusBadge
           status={version.status === "draft" ? "pending" : "ok"}
           label={t(`revisions.${version.status}`)}

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { api, call, type Schemas, saveBlob } from "../lib/api";
+import { api, call, csvDelimiter, type Schemas, saveBlob } from "../lib/api";
 import { formatDuration, formatNumber } from "../lib/format";
 import { SheetSlot, usePageTitle } from "../lib/layout";
 import { type BomItem, formatEur } from "../lib/provenance";
@@ -247,7 +247,12 @@ export function CompareScreen() {
         ]),
       ),
     ];
-    const csv = `\uFEFF${lines.map((l) => l.map(csvCell).join(",")).join("\r\n")}\r\n`;
+    // ";" and a decimal comma for Polish Excel, as in the BOM export
+    const semicolon = csvDelimiter() === "semicolon";
+    const cell = (v: string | number) =>
+      semicolon && typeof v === "number" ? String(v).replace(".", ",") : csvCell(v);
+    const rowText = lines.map((l) => l.map(cell).join(semicolon ? ";" : ","));
+    const csv = `\uFEFF${rowText.join("\r\n")}\r\n`;
     saveBlob(
       new Blob([csv], { type: "text/csv;charset=utf-8" }),
       `compare-${runA.id.slice(0, 8)}-${runB.id.slice(0, 8)}.csv`,

@@ -98,3 +98,17 @@ describe("streamRun", () => {
     expect(final).toBe("completed");
   });
 });
+
+describe("CSV export separator follows the UI language (TP-3)", () => {
+  it.each([
+    ["pl", "semicolon"],
+    ["en", "comma"],
+  ])("%s asks for %s", async (lang, delimiter) => {
+    await i18n.changeLanguage(lang);
+    const fetch = vi.fn(async (_url: string) => new Response("a", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    await downloadCsv("r");
+    expect(fetch.mock.calls[0]?.[0]).toBe(`/v1/runs/r/bom.csv?delimiter=${delimiter}`);
+    vi.unstubAllGlobals();
+  });
+});
