@@ -57,6 +57,8 @@ RUNTIME_VARIANT = {"langgraph_a": "A", "claude_agent_sdk_a": "A", "langgraph_b":
 
 
 ERROR_MAX_CHARS = 300
+#: ``runs.error`` written by ``POST /v1/runs/{id}/cancel`` (the status there is ``failed``)
+CANCELLED_ERROR = "cancelled by user"
 
 
 def run_error(status: str, issues: list[Finding]) -> str | None:
@@ -462,13 +464,18 @@ class RunWorker:
             if discarded:
                 # cancelled or reaped meanwhile: keep the row as it is, meter the spend
                 await _meter(conn, result.usage, runs=0)
+                stored = await conn.scalar(
+                    text("SELECT error FROM runs.runs WHERE id = :i"), {"i": run_id}
+                )
+                # the runtime stops a cancelled run like a spent budget: say what happened
+                status = "cancelled" if stored == CANCELLED_ERROR else result.status
                 await emit_audit(
                     conn,
                     AuditEvent(
                         action="run.result_discarded",
                         object_type="run",
                         object_id=str(run_id),
-                        after={"status": result.status, "reason": "run no longer running"},
+                        after={"status": status, "reason": "run no longer running"},
                     ),
                 )
             else:

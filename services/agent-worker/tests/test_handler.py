@@ -620,5 +620,11 @@ async def test_a_cancelled_run_makes_no_further_model_calls(
     assert (status, error, versions) == ("failed", "cancelled by user", 0)
     assert actions == ["run.result_discarded"]
     async with tenant_transaction(app_engine, tenant.tenant_id) as conn:
+        recorded = await conn.scalar(
+            text("SELECT after->>'status' FROM audit.events WHERE object_id = :i"),
+            {"i": str(rid)},
+        )
+    assert recorded == "cancelled"
+    async with tenant_transaction(app_engine, tenant.tenant_id) as conn:
         metered = await conn.scalar(text("SELECT sum(llm_calls) FROM metering.usage_daily"))
     assert int(metered or 0) == expected  # the spend that did happen still counts
