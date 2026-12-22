@@ -52,8 +52,8 @@ FILE_COLS = (
 RUN_COLS = (
     "id, project_id, revision_id,"
     # the manifest without object keys (storage layout stays internal)
-    " (SELECT jsonb_agg(f - 'object_key') FROM jsonb_array_elements(input_files) f)"
-    " AS input_files, variant, runtime, model_id, status, requirements, usage, error,"
+    " (SELECT coalesce(jsonb_agg(f - 'object_key'), '[]'::jsonb)"
+    " FROM jsonb_array_elements(input_files) f) AS input_files, variant, runtime, model_id, status, requirements, usage, error,"
     " created_by, created_at, started_at, finished_at"
 )
 KB_COLS = (

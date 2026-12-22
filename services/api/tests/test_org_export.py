@@ -134,6 +134,29 @@ async def test_export_names_design_versions_of_files_and_runs(env):
     assert manifest["counts"]["revisions"] >= 1
 
 
+async def test_export_of_a_run_without_input_files_has_an_empty_list(env):
+    s = uuid.uuid4().hex[:6]
+    owner = await env.org(await env.login(f"own-{s}"), f"ei-{s}")
+    pid = (await env.c.post("/v1/projects", headers=owner, json={"name": "Pump"})).json()["id"]
+    up = await env.c.post(
+        f"/v1/projects/{pid}/files", headers=owner, files={"file": ("a.kicad_sch", b"x")}
+    )
+    assert up.status_code == 201, up.text
+    await mark_files_parsed(env.app_engine, owner["X-Org-Id"])
+    run = await env.c.post("/v1/runs", headers=owner, json={"project_id": pid, "variant": "B"})
+    assert run.status_code == 202, run.text
+    org_id = uuid.UUID(owner["X-Org-Id"])
+    async with tenant_transaction(env.app_engine, org_id) as conn:  # a run from before 0017
+        await conn.execute(text("UPDATE runs.runs SET input_files = '[]'::jsonb"))
+    job = (await env.c.post(env.url(owner), headers=owner)).json()
+    await env.run_worker()
+    with zipfile.ZipFile(
+        io.BytesIO(env.store.objects[archive_key(org_id, uuid.UUID(job["id"]))])
+    ) as zf:
+        (exported,) = json.loads(zf.read("runs.json"))
+    assert exported["input_files"] == []
+
+
 async def test_only_owner_or_admin_may_export(env):
     s = uuid.uuid4().hex[:6]
     owner = await env.org(await env.login(f"own-{s}"), f"ro-{s}")
