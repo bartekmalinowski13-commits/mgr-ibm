@@ -87,7 +87,8 @@ class AgentContext:
     #: the worker asks to continue a crashed run from its last checkpoint (ARCH-05)
     resume: bool = False
     resume_attempt: int = 1
-    #: asked before every model call; True = the run was cancelled, make no more calls
+    #: asked before every model request (not before its one schema-mismatch retry);
+    #: True = the run was cancelled, start no more requests
     #: (the worker's hook; None in the CLI and experiments)
     cancelled: Callable[[], Awaitable[bool]] | None = None
     #: set by ``resume.begin`` when the run did not start from scratch

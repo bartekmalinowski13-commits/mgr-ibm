@@ -719,9 +719,10 @@ export interface paths {
         /**
          * Cancel a queued or running run
          * @description Marks the run ``failed`` with the error ``cancelled by user`` (the run status set has no
-         *     separate value). A queued run is never started; a running run makes no further model calls
-         *     (calls already in flight finish and are metered) and its result is discarded (the worker
-         *     only writes into a still-running row).
+         *     separate value). A queued run is never started; a running run starts no further model
+         *     request, but one already started finishes and is metered, including its one retry when the
+         *     answer does not match the schema. The result is discarded (the worker only writes into a
+         *     still-running row).
          */
         post: operations["cancel_run_v1_runs__run_id__cancel_post"];
         delete?: never;
