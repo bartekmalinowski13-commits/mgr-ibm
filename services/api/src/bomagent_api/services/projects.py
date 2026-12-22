@@ -416,6 +416,7 @@ async def upload_file(
             await store.delete(key)
         raise
     if orphaned and previous is not None:
-        await store.delete(previous.object_key)  # replaced and unused: no orphaned copies
+        # replaced and unused: no orphaned copies (the upload is committed: best effort)
+        await delete_objects(store, ctx.tenant_id, [previous.object_key], file_id=str(fid))
     await deliver_now(engine, queues, ctx.tenant_id, outbox_id)
     return info

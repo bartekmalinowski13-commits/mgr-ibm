@@ -414,3 +414,19 @@ async def test_deleting_the_last_file_queues_nothing(env):
     fid = (await _files(env, h, pid))[0]["id"]
     assert (await env.client.delete(f"/v1/projects/{pid}/files/{fid}", headers=h)).status_code == 204
     assert len(env.queues["ingest"]) == 0
+
+
+async def test_a_failing_cleanup_of_the_replaced_object_does_not_fail_the_upload(env, monkeypatch):
+    """B7-M3: the upload is committed; the old object is only best-effort clean-up."""
+    h = await env.org("acme")
+    pid = await env.project(h, [ECG[0]])
+
+    async def broken(key: str) -> None:
+        raise ConnectionError("storage unavailable")
+
+    monkeypatch.setattr(env.store, "delete", broken)
+    replaced = await env.upload(
+        h, f"/v1/projects/{pid}/files", ECG[0].name, ECG[0].read_bytes() + b"\n"
+    )
+    assert replaced.status_code == 201, replaced.text
+    assert len(env.queues["ingest"]) == 1  # and its parse was still queued
