@@ -5,13 +5,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const get = vi.fn();
 vi.mock("./api", () => ({
-  api: { GET: (...args: unknown[]) => get(...args) },
+  api: {
+    GET: (...args: unknown[]) => get(...args),
+    DELETE: async () => ({ data: undefined }),
+  },
   call: async (p: Promise<{ data: unknown }>) => (await p).data,
   uploadFile: vi.fn(),
 }));
 vi.mock("./session", () => ({ useSession: () => ({ orgId: "org" }) }));
 
-const { useRevisions } = await import("./queries");
+const { useDeleteRevisionFile, useRevisions } = await import("./queries");
 
 afterEach(() => {
   cleanup();
@@ -44,5 +47,35 @@ describe("useRevisions (FE-2)", () => {
     const calls = get.mock.calls.length;
     await wait(10_000);
     expect(get.mock.calls.length).toBe(calls);
+  });
+});
+
+describe("useRevisions with a file that can never be ready", () => {
+  it("backs off, gives up, and starts again after a file change", async () => {
+    vi.useFakeTimers();
+    get.mockReset();
+    get.mockImplementation(async () => ({
+      data: { items: [{ id: "r1", files: 1, ready: false }] },
+    }));
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => ({ list: useRevisions("p"), remove: useDeleteRevisionFile("p", "r1") }),
+      { wrapper },
+    );
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await wait(60_000);
+    const early = get.mock.calls.length;
+    expect(early).toBeLessThan(30);
+    await wait(10 * 60_000);
+    const stopped = get.mock.calls.length;
+    await wait(10 * 60_000);
+    expect(get.mock.calls.length).toBe(stopped);
+
+    await act(() => result.current.remove.mutateAsync("f1"));
+    await wait(5_000);
+    expect(get.mock.calls.length).toBeGreaterThan(stopped + 2);
   });
 });
