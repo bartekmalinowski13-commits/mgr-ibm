@@ -5,6 +5,7 @@
  * the hosted Cognito login (PKCE) fills the same slot (M6). The token lives in
  * sessionStorage only (cleared with the tab), the chosen organisation in localStorage.
  */
+import { QueryClientContext } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -14,8 +15,9 @@ import {
   useMemo,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { authConfig } from "./oidc";
-import { refreshDelay, refreshSession } from "./supabase";
+import { refreshDelay, refreshSession, SupabaseAuthError } from "./supabase";
 
 export interface Session {
   token: string;
@@ -28,6 +30,9 @@ export interface Session {
 }
 
 const SESSION_KEY = "bomagent.session";
+/** Waits between attempts after a failed refresh: doubled each time, up to the maximum. */
+const RETRY_FIRST_MS = 2_000;
+const RETRY_MAX_MS = 30_000;
 const orgKey = (sub: string) => `bomagent.org.${sub}`;
 
 /** Read by the API client on every request (module-level, outside React). */
@@ -56,10 +61,21 @@ interface SessionState {
   orgId: string | undefined;
   signIn: (session: Session) => void;
   signOut: () => void;
+  /** The last session ended because its token could not be refreshed. */
+  expired: boolean;
   selectOrg: (orgId: string | undefined) => void;
 }
 
 const Ctx = createContext<SessionState | null>(null);
+
+function Restoring() {
+  const { t } = useTranslation();
+  return (
+    <p role="status" className="p-6 text-muted">
+      {t("common.loading")}
+    </p>
+  );
+}
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(() =>
@@ -68,6 +84,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [orgId, setOrgId] = useState<string | undefined>(() =>
     session ? (read<string>(localStorage, orgKey(session.sub)) ?? undefined) : undefined,
   );
+  const [expired, setExpired] = useState(false);
+  // a stored session whose access token already ran out (reload later on): the app waits for
+  // the refresh, so that no request goes out with the dead token
+  const [restoring, setRestoring] = useState(
+    () => !!session?.refreshToken && !!session.expiresAt && session.expiresAt <= Date.now(),
+  );
+  const queryClient = useContext(QueryClientContext);
   auth.token = session?.token ?? "";
   auth.orgId = orgId;
 
@@ -75,36 +98,58 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     write(sessionStorage, SESSION_KEY, next);
     setSession(next);
     setOrgId(read<string>(localStorage, orgKey(next.sub)) ?? undefined);
+    setExpired(false);
+    setRestoring(false);
   }, []);
   const signOut = useCallback(() => {
     write(sessionStorage, SESSION_KEY, null);
     setSession(null);
     setOrgId(undefined);
+    setExpired(false);
+    setRestoring(false);
   }, []);
-  // Supabase mode: swap the access token for a fresh one shortly before it expires; when the
-  // refresh fails (revoked or expired refresh token) the user is signed out.
+  // Supabase mode: swap the access token for a fresh one shortly before it expires. A refused
+  // refresh token ends the session at once; other failures (offline, 429, 5xx) are retried
+  // for as long as the current access token lives.
   const { refreshToken, expiresAt } = session ?? {};
   useEffect(() => {
     if (!refreshToken || !expiresAt) return;
     let cancelled = false;
-    const timer = setTimeout(() => {
-      void authConfig().then(async (cfg) => {
-        if (cfg.mode !== "supabase") return;
-        try {
-          const next = await refreshSession(cfg, refreshToken);
-          if (cancelled) return;
-          write(sessionStorage, SESSION_KEY, next);
-          setSession(next);
-        } catch {
-          if (!cancelled) signOut();
+    let timer: ReturnType<typeof setTimeout>;
+    const attempt = async (wait: number) => {
+      try {
+        const cfg = await authConfig();
+        if (cfg.mode !== "supabase") return setRestoring(false);
+        const next = await refreshSession(cfg, refreshToken);
+        if (cancelled) return;
+        const late = Date.now() >= expiresAt;
+        write(sessionStorage, SESSION_KEY, next);
+        auth.token = next.token;
+        setSession(next);
+        setRestoring(false);
+        // requests made while the token was dead failed and are not retried by themselves
+        if (late) void queryClient?.invalidateQueries();
+      } catch (err) {
+        if (cancelled) return;
+        const refused = err instanceof SupabaseAuthError && [400, 401, 403].includes(err.status);
+        const left = expiresAt - Date.now();
+        if (refused || left <= 0) {
+          signOut();
+          setExpired(true);
+          return;
         }
-      });
-    }, refreshDelay(expiresAt));
+        timer = setTimeout(
+          () => void attempt(Math.min(wait * 2, RETRY_MAX_MS)),
+          Math.min(wait, left),
+        );
+      }
+    };
+    timer = setTimeout(() => void attempt(RETRY_FIRST_MS), refreshDelay(expiresAt));
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [refreshToken, expiresAt, signOut]);
+  }, [refreshToken, expiresAt, signOut, queryClient]);
   const selectOrg = useCallback(
     (next: string | undefined) => {
       if (session) write(localStorage, orgKey(session.sub), next ?? null);
@@ -114,10 +159,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [session],
   );
   const value = useMemo(
-    () => ({ session, orgId, signIn, signOut, selectOrg }),
-    [session, orgId, signIn, signOut, selectOrg],
+    () => ({ session, orgId, signIn, signOut, expired, selectOrg }),
+    [session, orgId, signIn, signOut, expired, selectOrg],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={value}>{restoring ? <Restoring /> : children}</Ctx.Provider>;
 }
 
 export function useSession(): SessionState {
