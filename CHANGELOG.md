@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Live run view: the time counter shows elapsed time, not the sum of parallel LLM calls.
 - Audit 2026-12-22: e-mail links (password reset, confirmation), session refresh, live view of "both", A/B pairing by
   design version, cancel stops LLM calls, re-check after deleting a file, CSV in Polish Excel, MPN field names.
 
