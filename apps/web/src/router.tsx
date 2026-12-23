@@ -63,6 +63,11 @@ const onboarding = createRoute({
   path: "/onboarding",
   component: lazyRouteComponent(() => import("./screens/OnboardingScreen"), "OnboardingScreen"),
 });
+const privacy = createRoute({
+  getParentRoute: () => root,
+  path: "/privacy",
+  component: lazyRouteComponent(() => import("./screens/PrivacyScreen"), "PrivacyScreen"),
+});
 // ADR-0019 component preview (no sign-in, no data)
 const design = createRoute({
   getParentRoute: () => root,
@@ -146,6 +151,7 @@ export const router = createRouter({
     reset,
     confirmed,
     onboarding,
+    privacy,
     design,
     app.addChildren([
       index,

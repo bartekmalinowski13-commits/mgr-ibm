@@ -1113,5 +1113,31 @@
     "renamed": "Version renamed",
     "inputFiles": "Design files used ({{count}})",
     "noRevisions": "No versions yet."
+  },
+  "privacy": {
+    "title": "Privacy",
+    "lead": "What data BOM Agent processes and where. This is a research pilot for a master's thesis.",
+    "link": "Privacy",
+    "back": "Back to sign-in",
+    "who": {
+      "h": "Who runs the service",
+      "p": "Bartosz Malinowski, as part of a master's thesis. It is not a commercial product."
+    },
+    "data": {
+      "h": "What data",
+      "p": "Your e-mail address and name from the sign-up form or from your Google or Microsoft account (with those, also the account identifier and possibly the profile picture), the project files you upload, the bills of materials made from them, and a log of changes with your IP address."
+    },
+    "where": {
+      "h": "Where",
+      "p": "The application, database and files are in the European Union (Fly.io and Supabase). To prepare a bill of materials, parts of your files are sent to language model providers through their endpoints in the European Union."
+    },
+    "use": {
+      "h": "What for",
+      "p": "Only to sign you in and run the service. We do not sell data or train models on it. One organisation cannot see another organisation's data."
+    },
+    "delete": {
+      "h": "Deleting your data",
+      "p": "You can ask for your account and data to be deleted by writing to Bartosz Malinowski or the person who gave you access. Change log entries and backups may remain longer."
+    }
   }
 }
