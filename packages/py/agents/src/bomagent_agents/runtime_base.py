@@ -233,6 +233,12 @@ class AgentContext:
             counter[0] += usage.llm_calls
         return result, prompt, model
 
+    def usage_so_far(self) -> Usage:
+        """Usage for live progress. The budget adds up the duration of every LLM call, and
+        calls run in parallel, so the time shown is the elapsed time of the run instead."""
+        elapsed = time.monotonic() - self.budget.started
+        return self.budget.usage.model_copy(update={"wall_time_s": elapsed})
+
     async def step(self, node: str, fn: Callable[[], Awaitable[R]]) -> R:
         counter = [0]
         token = _step_calls.set(counter)
@@ -250,7 +256,7 @@ class AgentContext:
             self.trace.append(finished)
             if self.on_step is not None:
                 try:
-                    await self.on_step(finished, self.budget.usage.model_copy())
+                    await self.on_step(finished, self.usage_so_far())
                 except Exception:  # progress is best-effort; the result is what counts
                     log.warning("step progress callback failed (node %s)", node, exc_info=True)
             await self.save_state()
@@ -274,7 +280,7 @@ class AgentContext:
         self.trace.append(marker)
         if self.on_step is not None:
             try:
-                await self.on_step(marker, self.budget.usage.model_copy())
+                await self.on_step(marker, self.usage_so_far())
             except Exception:
                 log.warning("resume marker callback failed", exc_info=True)
 

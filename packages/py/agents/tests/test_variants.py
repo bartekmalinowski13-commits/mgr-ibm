@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
+import time
+
 import pytest
 
 from bomagent_agents.contracts import RunConfig, RunInput
@@ -119,6 +122,30 @@ async def test_every_finished_step_is_reported_as_it_happens(variant, retriever)
     calls = [c for _, c in seen]
     assert calls == sorted(calls)  # usage only grows
     assert calls[-1] <= result.usage.llm_calls
+
+
+async def test_live_progress_reports_elapsed_time_not_the_sum_of_parallel_calls(retriever):
+    """Variant A selects parts in parallel; the live time must not exceed the clock."""
+
+    class SlowOnPaper(FakeChat):
+        async def complete(self, request):
+            result = await super().complete(request)
+            slow = result.usage.model_copy(update={"wall_time_s": 100.0})
+            return dataclasses.replace(result, usage=slow)
+
+    seen = []
+
+    async def on_step(step, usage):
+        seen.append(usage.wall_time_s)
+
+    factory = context_factory(SlowOnPaper(heuristic_responder), retriever, on_step=on_step)
+    start = time.monotonic()
+    await runtime_for("A", factory).run(
+        RunInput(design=design("pulse-ox"), config=RunConfig(variant="A", model_id="fake-closed"))
+    )
+    elapsed = time.monotonic() - start
+    assert seen == sorted(seen)
+    assert 0 < seen[-1] <= elapsed
 
 
 async def test_a_failing_progress_callback_does_not_break_the_run(retriever):
