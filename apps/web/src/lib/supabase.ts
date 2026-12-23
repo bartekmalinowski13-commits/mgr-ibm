@@ -19,6 +19,9 @@ export type SupabaseErrorKey =
   | "emailNotConfirmed"
   | "userExists"
   | "weakPassword"
+  | "samePassword"
+  | "emailNotAllowed"
+  | "emailInvalid"
   | "rateLimited"
   | "signupDisabled"
   | "network"
@@ -78,6 +81,10 @@ export function mapAuthError(status: number, body: unknown): SupabaseErrorKey {
   if (code === "email_not_confirmed" || text.includes("email not confirmed")) {
     return "emailNotConfirmed";
   }
+  // before the text checks below: its message also says "password should be"
+  if (code === "same_password" || text.includes("should be different")) return "samePassword";
+  if (code === "email_address_not_authorized") return "emailNotAllowed";
+  if (code === "email_address_invalid") return "emailInvalid";
   if (code === "user_already_exists" || code === "email_exists" || text.includes("already")) {
     return "userExists";
   }
@@ -163,19 +170,32 @@ export async function signInWithPassword(
   );
 }
 
-/** Resolves a session when sign-up auto-confirms, else `"confirm"` (check your inbox). */
+/**
+ * Resolves a session when sign-up auto-confirms, else `"confirm"` (check your inbox). An
+ * already registered address also resolves to `"confirm"`: the answer must not reveal it.
+ */
 export async function signUp(
   cfg: SupabaseConfig,
   email: string,
   password: string,
   fullName: string,
 ): Promise<Session | "confirm"> {
-  const data = await post<GoTrueSession>(cfg, "signup", {
-    email,
-    password,
-    data: { full_name: fullName },
-  });
-  return data.access_token ? toSession(data) : "confirm";
+  try {
+    const data = await post<GoTrueSession>(cfg, "signup", {
+      email,
+      password,
+      data: { full_name: fullName },
+    });
+    return data.access_token ? toSession(data) : "confirm";
+  } catch (err) {
+    if (err instanceof SupabaseAuthError && err.key === "userExists") return "confirm";
+    throw err;
+  }
+}
+
+/** Sends the sign-up confirmation e-mail again (silently ignored if none is pending). */
+export async function resendConfirmation(cfg: SupabaseConfig, email: string): Promise<void> {
+  await post(cfg, "resend", { type: "signup", email });
 }
 
 export async function refreshSession(cfg: SupabaseConfig, refreshToken: string): Promise<Session> {
@@ -270,7 +290,7 @@ export async function completeSocialLogin(
   );
 }
 
-export type AuthErrorReason = "denied" | "expired" | "failed";
+export type AuthErrorReason = "denied" | "expired" | "failed" | "verifyEmail";
 
 /** What a redirect back to the app carries (query string and/or URL fragment). */
 export type AuthReturn =
@@ -287,6 +307,10 @@ export function parseAuthReturn(search: string, hash: string): AuthReturn {
   if (error) {
     const errorCode = q.get("error_code") ?? h.get("error_code") ?? "";
     if (errorCode.includes("expired")) return { kind: "error", reason: "expired" };
+    // an unverified provider e-mail: Supabase mailed a confirmation link instead
+    if (errorCode === "provider_email_needs_verification") {
+      return { kind: "error", reason: "verifyEmail" };
+    }
     return { kind: "error", reason: error === "access_denied" ? "denied" : "failed" };
   }
   const code = q.get("code");

@@ -50,7 +50,8 @@
         },
         "callbackErrors": {
           "denied": "Sign-in was cancelled or declined by the provider.",
-          "expired": "The link expired or was already used.",
+          "expired": "The link expired or was already used. Try signing in: if you were confirming your e-mail, it may already be done. To reset a password, request a new link.",
+          "verifyEmail": "Check your inbox: confirm your e-mail address with the link we sent, then sign in with the provider again.",
           "failed": "The sign-in provider reported an error. Try again.",
           "invalid": "The sign-in response is invalid or expired (start from the sign-in page in the same tab)."
         }
@@ -63,7 +64,10 @@
       "forgot": "Forgot password",
       "haveAccount": "I already have an account",
       "newHere": "New here? Create an account",
-      "checkInbox": "Check your inbox: we sent a confirmation link to {{email}}. Confirm your e-mail, then sign in.",
+      "checkInbox": "If this address is new, we sent a confirmation link to {{email}}: confirm, then sign in. If you already have an account, sign in or use Forgot password.",
+      "sessionExpired": "Your session expired. Sign in again.",
+      "resend": "Send the confirmation e-mail again",
+      "resent": "If this address still needs confirming, we sent a new confirmation link to {{email}}.",
       "recoverSent": "If an account exists for this e-mail, a password reset link is on its way.",
       "recoverNeedsEmail": "Enter your e-mail above first.",
       "note": "Hosted on Supabase. Single sign-on (SSO) is available only in the AWS deployment.",
@@ -71,7 +75,10 @@
         "invalidCredentials": "Wrong e-mail or password.",
         "emailNotConfirmed": "Confirm your e-mail first: open the link we sent you.",
         "userExists": "An account with this e-mail already exists. Sign in instead.",
-        "weakPassword": "The password is too weak. Use at least 8 characters.",
+        "weakPassword": "The password was rejected as too weak. Use at least 8 characters, avoid common or leaked passwords and mix letters, digits and symbols.",
+        "samePassword": "The new password must be different from your current one.",
+        "emailNotAllowed": "This deployment cannot send e-mail to that address. Use another sign-in method or ask the person who runs it.",
+        "emailInvalid": "That e-mail address was not accepted. Check it for typos or use another one.",
         "rateLimited": "Too many attempts. Try again in a few minutes.",
         "signupDisabled": "Creating accounts is turned off for this deployment.",
         "network": "Cannot reach the sign-in service. Check your connection.",
@@ -91,7 +98,8 @@
     "inviteLead": "Paste the code from the invitation an administrator sent you.",
     "token": "Invitation code",
     "join": "Join organisation",
-    "joined": "Joined {{name}}"
+    "joined": "Joined {{name}}",
+    "signOut": "Sign out"
   },
   "nav": {
     "label": "Main navigation",
@@ -216,7 +224,86 @@
     "components_one": "{{count}} component",
     "components_other": "{{count}} components",
     "uploaded_one": "Uploaded {{count}} file",
-    "uploaded_other": "Uploaded {{count}} files"
+    "uploaded_other": "Uploaded {{count}} files",
+    "fileErrors": {
+      "archive": {
+        "malformed": "The archive is damaged and cannot be unpacked. Pack the files again and upload it once more.",
+        "too_large": "The unpacked archive exceeds the size or file count limit. Upload a smaller export.",
+        "unsafe_path": "The archive contains unsafe paths or links. Create it again from plain files.",
+        "unsupported": "This archive is not supported. Upload the design files individually, or an ODB++ archive (.tgz/.zip)."
+      },
+      "csv": {
+        "count": "A project can hold only one CSV BOM. Remove the others.",
+        "malformed": "The CSV file cannot be read. Save it again as CSV (UTF-8).",
+        "no_refdes": "The CSV file has no designator column (for example Reference)."
+      },
+      "dxf": {
+        "count": "A project can hold only one DXF drawing. Remove the others.",
+        "malformed": "The DXF file cannot be read. Export the drawing again.",
+        "no_parts_list": "No parts list was found in the DXF drawing."
+      },
+      "edif": {
+        "count": "A project can hold only one EDIF netlist. Remove the others.",
+        "malformed": "This is not a valid EDIF file. Export the netlist again.",
+        "no_components": "The EDIF netlist has no components."
+      },
+      "file": {
+        "encoding": "The file is not UTF-8 text. Save it as UTF-8 and upload it again.",
+        "too_large": "The file or design is too large to read (size, rows or components).",
+        "rejected": "A file in this project was rejected by the security check and nothing was processed. Remove it and upload the project again.",
+        "scan_failed": "A file in this project could not be security-checked (it is probably too large) and nothing was processed. Upload a smaller export of the design."
+      },
+      "ingest": {
+        "timeout": "The file could not be processed in time and was not checked or parsed. Upload it again."
+      },
+      "ipc2581": {
+        "count": "A project can hold only one IPC-2581 file. Remove the others.",
+        "no_components": "The IPC-2581 file has no components.",
+        "root": "This is not an IPC-2581 file."
+      },
+      "kicad": {
+        "ambiguous_root": "It is unclear which schematic is the top one. Upload the files of one KiCad project only.",
+        "legacy": "This is an old KiCad format. Open the project in KiCad 6 or newer, save it and upload the .kicad_sch files.",
+        "malformed": "The KiCad file is damaged. Save it again in KiCad and upload it once more.",
+        "no_schematic": "There is no .kicad_sch schematic. Upload the schematics together with the project files.",
+        "not_schematic": "This is not a KiCad schematic.",
+        "recursion": "The schematic sheets include each other in a loop. Fix the sheet hierarchy.",
+        "too_complex": "The design is too large or its sheet hierarchy fans out too much."
+      },
+      "odbpp": {
+        "compressed_members": "The ODB++ archive has compressed files inside, which are not supported. Export ODB++ without per-file compression.",
+        "count": "A project can hold only one ODB++ archive. Remove the others.",
+        "no_components": "No components were found in the ODB++ archive."
+      },
+      "parse": {
+        "failed": "The file could not be read.",
+        "internal": "The file could not be read. Export it again; if it keeps happening, contact support.",
+        "resource_limit": "Reading the file exceeded the resource limits. Upload a smaller export of the design.",
+        "timeout": "Reading the file took too long and was stopped. Upload a smaller export of the design."
+      },
+      "pdf": {
+        "count": "A project can hold only one PDF BOM. Remove the others.",
+        "encrypted": "The PDF is encrypted. Remove the password and upload it again.",
+        "malformed": "The PDF cannot be read.",
+        "no_bom_table": "No BOM table was found in the PDF.",
+        "no_text": "The PDF has no text layer (it is a scan). Upload a text PDF or a CSV."
+      },
+      "project": {
+        "too_large": "The project files together exceed the size or count limit. Remove the files you do not need."
+      },
+      "unsupported": {
+        "allegro_brd": "Allegro .brd is not read directly. Export IPC-2581 from Allegro and upload it.",
+        "altium": "Altium files are not supported yet. Export a BOM (CSV), IPC-2581 or ODB++.",
+        "dwg": "DWG is not supported yet. Save the drawing as DXF and upload it.",
+        "orcad": "OrCAD Capture files are not supported yet. Export an EDIF netlist or a CIS BOM.",
+        "unknown": "No supported design file was found (KiCad 6-9 .kicad_sch, IPC-2581, EDIF, ODB++, DXF, PDF or CSV BOM).",
+        "xlsx": "Save the spreadsheet as CSV and upload it."
+      },
+      "xml": {
+        "forbidden": "The XML file has DTD or entity declarations, which are not accepted.",
+        "malformed": "The XML file is not well formed."
+      }
+    }
   },
   "newRun": {
     "title": "New run",
@@ -338,12 +425,26 @@
       "queued": "is queued",
       "failed": "has failed",
       "stopped": "has stopped",
-      "finishing": "is finishing"
+      "finishing": "is finishing",
+      "cancelled": "was stopped"
+    },
+    "phraseBoth": {
+      "normalize": "are normalising lines",
+      "select": "are choosing parts",
+      "validate": "are validating",
+      "assemble": "are assembling the BOM",
+      "done": "have finished",
+      "queued": "are queued",
+      "failed": "have failed",
+      "stopped": "have stopped",
+      "cancelled": "were stopped",
+      "finishing": "are finishing"
     },
     "headline": {
       "one": "Variant {{variant}} {{phrase}}.",
       "lead": "{{lead}} {{leadPhrase}}, {{lag}} still {{lagPhrase}}.",
       "same": "{{a}} and {{b}} {{phrase}}.",
+      "split": "{{lead}} {{leadPhrase}}, {{lag}} {{lagPhrase}}.",
       "bothDone": "Both variants have finished. The BOMs are ready to compare.",
       "completed": "The BOM is ready for review.",
       "failed": "The run failed.",
@@ -445,7 +546,9 @@
       "size": "{{pkg}}, {{w}} × {{h}} mm",
       "none": "No board placement data (needs the .kicad_pcb file)",
       "noneShort": "no placement"
-    }
+    },
+    "userUnknown": "Changed manually",
+    "reasonRequired": "Give a reason for the change to save the correction."
   },
   "runs": {
     "title": "Runs",
@@ -463,7 +566,105 @@
     "more": "Show older",
     "empty": "No events for these filters.",
     "verifyOk_one": "The audit chain is intact ({{count}} event).",
-    "verifyOk_other": "The audit chain is intact ({{count}} events)."
+    "verifyOk_other": "The audit chain is intact ({{count}} events).",
+    "actions": {
+      "apikey": {
+        "created": "API key created",
+        "revoked": "API key revoked",
+        "rotated": "API key rotated"
+      },
+      "auth": {
+        "mfa_required": "Second factor required"
+      },
+      "bom": {
+        "evaluated": "BOM compared with a reference",
+        "exported": "BOM exported",
+        "item_updated": "BOM line corrected"
+      },
+      "file": {
+        "deleted": "File deleted",
+        "uploaded": "File uploaded"
+      },
+      "kb": {
+        "document": {
+          "created": "Knowledge base document added",
+          "failed": "Document indexing failed",
+          "indexed": "Document indexed",
+          "superseded": "Document superseded"
+        }
+      },
+      "member": {
+        "invitation_emailed": "Invitation e-mailed",
+        "invitation_revoked": "Invitation revoked",
+        "invited": "Person invited",
+        "joined": "Member joined",
+        "joined_via_sso": "Member joined through SSO",
+        "removed": "Member removed",
+        "roles_changed": "Role changed"
+      },
+      "org": {
+        "created": "Organisation created",
+        "export": {
+          "requested": "Data export requested",
+          "completed": "Data export ready",
+          "failed": "Data export failed",
+          "downloaded": "Data export downloaded"
+        },
+        "samples_seeded": "Sample projects added"
+      },
+      "project": {
+        "created": "Project created",
+        "updated": "Project updated",
+        "deleted": "Project deleted",
+        "files_parsed": "Project files parsed",
+        "files_failed": "Project files rejected",
+        "file_malware_detected": "Malicious file detected",
+        "file_scan_failed": "File security check failed",
+        "ingest_rejected": "File processing refused"
+      },
+      "revision": {
+        "created": "Design version created",
+        "frozen": "Design version frozen",
+        "renamed": "Design version renamed"
+      },
+      "run": {
+        "created": "Run created",
+        "completed": "Run completed",
+        "failed": "Run failed",
+        "budget_exceeded": "Run exceeded its budget",
+        "cancelled": "Run cancelled",
+        "resumed": "Run resumed",
+        "result_discarded": "Run result discarded"
+      },
+      "sso": {
+        "updated": "SSO settings changed",
+        "deleted": "SSO connection deleted",
+        "domain_added": "SSO domain added",
+        "domain_verified": "SSO domain verified",
+        "domain_removed": "SSO domain removed"
+      }
+    },
+    "objectTypes": {
+      "organization": "Organisation",
+      "project": "Project",
+      "file": "File",
+      "run": "Run",
+      "bom": "BOM",
+      "bom_line": "BOM line",
+      "member": "Member",
+      "invitation": "Invitation",
+      "api_key": "API key",
+      "kb_document": "Knowledge base document",
+      "organization_export": "Data export",
+      "revision": "Design version",
+      "sso_connection": "SSO connection",
+      "sso_domain": "SSO domain"
+    },
+    "actorTypes": {
+      "user": "User",
+      "api_key": "API key",
+      "system": "System"
+    }
   },
   "settings": {
     "title": "Organisation settings",
@@ -566,7 +767,8 @@
     "revision-frozen": "This version was already used by a run and cannot change. Upload a new version.",
     "draft-exists": "There is already a draft version. Add the files there.",
     "label-taken": "Another version of this project already has this label.",
-    "revision-not-ready": "This version is not ready: it needs at least one checked design file and none still being checked."
+    "revision-not-ready": "This version is not ready: it needs at least one checked design file and none still being checked.",
+    "notMember": "Only owners and administrators can open the organisation settings."
   },
   "compare": {
     "title": "Variant comparison",
@@ -620,6 +822,7 @@
       "designator": "Designator",
       "field": "Field"
     },
+    "versionsDiffer": "These runs read different design versions: differences may come from changes in the files, not from the variant.",
     "differencesCell": "Differences",
     "calls": "LLM calls",
     "tokens": "Tokens",
@@ -787,7 +990,9 @@
     "413": "The file is too large for the server to accept. Upload a smaller file or split the project into parts.",
     "429": "Too many requests in a short time. Wait a moment and try again.",
     "5xx": "The server is temporarily unavailable. Try again in a moment.",
-    "generic": "The request failed (HTTP {{status}}). Try again; if it keeps failing, contact your administrator."
+    "generic": "The request failed (HTTP {{status}}). Try again; if it keeps failing, contact your administrator.",
+    "notFound": "This page does not exist.",
+    "home": "Go to the Start screen"
   },
   "sheet": {
     "titleBlock": "Title block",
@@ -879,7 +1084,9 @@
       "description": "Description",
       "dnp": "Do not place (DNP)",
       "kind": "Kind",
-      "notes": "Notes"
+      "notes": "Notes",
+      "value_normalized": "Normalized value",
+      "missing": "Missing line"
     },
     "rationale": {
       "bom_normalize_group": "Grouped by kind, value, footprint, MPN and DNP."

@@ -20,6 +20,7 @@ import { useTranslation } from "react-i18next";
 import { api, call, problemMessage, type Schemas } from "../lib/api";
 import { ruleLabel } from "../lib/bomView";
 import { fieldLabel, findingMessage, rationaleText } from "../lib/findings";
+import { useMemberName } from "../lib/people";
 import type { BomItem } from "../lib/provenance";
 import { useModelLabel } from "../lib/queries";
 import { useSession } from "../lib/session";
@@ -36,7 +37,12 @@ const matchesXl = () =>
 const EDITABLE = ["mpn", "manufacturer", "value", "footprint"] as const;
 type Editable = (typeof EDITABLE)[number];
 
-function origin(p: Schemas["Provenance"], t: TFunction, model: (id: string) => string): string {
+function origin(
+  p: Schemas["Provenance"],
+  t: TFunction,
+  model: (id: string) => string,
+  member: (id: string) => string | undefined,
+): string {
   switch (p.kind) {
     case "rule":
       return t("panel.rule", { rule: p.rule_id, pack: p.rule_pack, version: p.rule_pack_version });
@@ -48,8 +54,10 @@ function origin(p: Schemas["Provenance"], t: TFunction, model: (id: string) => s
         model: p.model_id ? model(p.model_id) : "",
       });
     }
-    case "user":
-      return t("panel.user", { user: p.user_id });
+    case "user": {
+      const name = p.user_id ? member(p.user_id) : undefined;
+      return name ? t("panel.user", { user: name }) : t("panel.userUnknown");
+    }
     default:
       return t("panel.parser", { parser: p.parser });
   }
@@ -71,6 +79,9 @@ export function ItemPanel({
 }) {
   const { t } = useTranslation();
   const modelLabel = useModelLabel();
+  const memberName = useMemberName(
+    Object.values(item.provenance ?? {}).some((p) => p.kind === "user"),
+  );
   const { orgId } = useSession();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -79,6 +90,9 @@ export function ItemPanel({
   const [values, setValues] = useState(initial);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  // the ref blocks a second submit before the disabled button has rendered
+  const inFlight = useRef(false);
   const [announcement, setAnnouncement] = useState("");
   const [editing, setEditing] = useState(false);
   const mpnRef = useRef<HTMLInputElement>(null);
@@ -128,6 +142,10 @@ export function ItemPanel({
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setError(undefined);
     const changes = Object.fromEntries(
       EDITABLE.filter((f) => values[f] !== (item[f] ?? "")).map((f) => [f, values[f]]),
     );
@@ -144,6 +162,9 @@ export function ItemPanel({
       setReason("");
     } catch (err) {
       setError(problemMessage(err));
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
     }
   };
   // Below xl the panel is a drawer over the page: keep Tab inside it. At xl it is a side column.
@@ -222,10 +243,10 @@ export function ItemPanel({
             {t("panel.why")}
           </h3>
           <p className="mt-1.5 text-[15px]">
-            {rationaleText(why, t) || origin(why, t, modelLabel)}
+            {rationaleText(why, t) || origin(why, t, modelLabel, memberName)}
           </p>
           {why.rationale ? (
-            <p className="mt-1 text-[13px] text-muted">{origin(why, t, modelLabel)}</p>
+            <p className="mt-1 text-[13px] text-muted">{origin(why, t, modelLabel, memberName)}</p>
           ) : null}
           {why.citations?.map((c) => (
             <blockquote
@@ -285,7 +306,7 @@ export function ItemPanel({
                 <div className="min-w-0">
                   <p>
                     <span className="font-medium">{fieldLabel(field, t)}</span>:{" "}
-                    {origin(p, t, modelLabel)}
+                    {origin(p, t, modelLabel, memberName)}
                   </p>
                   {p.rationale && field !== "mpn" ? (
                     <p className="text-muted">{rationaleText(p, t)}</p>
@@ -324,13 +345,16 @@ export function ItemPanel({
               />
             </label>
           </div>
+          {reason.trim() ? null : (
+            <p className="mt-2 text-[14px] text-muted">{t("panel.reasonRequired")}</p>
+          )}
           {error ? (
             <p role="alert" className="mt-2 text-[14px] text-error">
               {error}
             </p>
           ) : null}
           <div className="mt-3 flex flex-wrap gap-3">
-            <Button type="submit" disabled={!changed || !reason.trim()}>
+            <Button type="submit" disabled={saving || !changed || !reason.trim()}>
               {t("panel.saveFix")}
             </Button>
             <Button variant="secondary" onClick={() => setEditing(false)}>

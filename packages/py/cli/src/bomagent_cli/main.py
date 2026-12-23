@@ -198,7 +198,7 @@ def _execute(
     import asyncio
 
     from bomagent_agents.contracts import RunConfig, RunInput
-    from bomagent_agents.registry import context_factory, runtime_for
+    from bomagent_agents.registry import context_factory, design_mpns, runtime_for
     from bomagent_agents.retrieval import InMemoryRetriever
 
     if variant not in {"A", "B"}:
@@ -241,7 +241,7 @@ def _execute(
             result.bom,
             load_reference(reference),
             known_mpns=known,
-            design_mpns={c.field("MPN") for c in design.components} - {""},
+            design_mpns=design_mpns(design),
             design=design.design_name,
             variant=variant,
             model=model,

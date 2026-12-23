@@ -35,6 +35,22 @@ describe("callback in supabase mode", () => {
     expect(signIn).not.toHaveBeenCalled();
   });
 
+  it("asks an unverified provider e-mail to check the inbox (SU-9)", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/auth/callback?error=access_denied&error_code=provider_email_needs_verification",
+    );
+    render(<AuthCallbackScreen />);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Check your inbox/);
+  });
+
+  it("tells that an expired link may already have done its job (SU-7)", async () => {
+    window.history.replaceState(null, "", "/auth/callback?error=x&error_code=otp_expired");
+    render(<AuthCallbackScreen />);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Try signing in/);
+  });
+
   it("fails closed when the stored verifier is missing", async () => {
     window.history.replaceState(null, "", "/auth/callback?code=abc");
     const fetchFn = vi.fn();

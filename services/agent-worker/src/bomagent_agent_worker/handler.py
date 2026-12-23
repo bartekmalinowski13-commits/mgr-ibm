@@ -57,6 +57,8 @@ RUNTIME_VARIANT = {"langgraph_a": "A", "claude_agent_sdk_a": "A", "langgraph_b":
 
 
 ERROR_MAX_CHARS = 300
+#: ``runs.error`` written by ``POST /v1/runs/{id}/cancel`` (the status there is ``failed``)
+CANCELLED_ERROR = "cancelled by user"
 
 
 def run_error(status: str, issues: list[Finding]) -> str | None:
@@ -317,6 +319,28 @@ class RunWorker:
                 },
             )
 
+    def _cancel_probe(
+        self, tenant_id: uuid.UUID, run_id: uuid.UUID
+    ) -> Callable[[], Awaitable[bool]]:
+        """True once the run row is no longer ``running`` (cancelled by the user, or failed
+        by the reaper): nothing will read the result, so stop paying for model calls."""
+        stopped = False
+
+        async def cancelled() -> bool:
+            nonlocal stopped
+            if not stopped:
+                try:
+                    async with tenant_transaction(self.engine, tenant_id) as conn:
+                        status = await conn.scalar(
+                            text("SELECT status FROM runs.runs WHERE id = :i"), {"i": run_id}
+                        )
+                    stopped = status != "running"
+                except Exception:  # a failed look-up must not fail a healthy run
+                    log.warning("run_cancel_check_failed", run_id=str(run_id))
+            return stopped
+
+        return cancelled
+
     async def _invoke(
         self,
         message: Message,
@@ -340,6 +364,7 @@ class RunWorker:
             state_store=(lambda _run: saver) if saver is not None else None,
             resume=resume_info is not None,
             resume_attempt=int(resume_info["attempt"]) if resume_info else 1,
+            cancelled=(self._cancel_probe(message.tenant_id, run_id) if p["registered"] else None),
         )
         try:
             result = await runtime_for(config.variant, factory, runtime=runtime).run(run)
@@ -437,15 +462,20 @@ class RunWorker:
             )
             discarded = p["registered"] and not updated.rowcount
             if discarded:
-                # the reaper failed the run meanwhile: keep the row as it is, meter the spend
+                # cancelled or reaped meanwhile: keep the row as it is, meter the spend
                 await _meter(conn, result.usage, runs=0)
+                stored = await conn.scalar(
+                    text("SELECT error FROM runs.runs WHERE id = :i"), {"i": run_id}
+                )
+                # the runtime stops a cancelled run like a spent budget: say what happened
+                status = "cancelled" if stored == CANCELLED_ERROR else result.status
                 await emit_audit(
                     conn,
                     AuditEvent(
                         action="run.result_discarded",
                         object_type="run",
                         object_id=str(run_id),
-                        after={"status": result.status, "reason": "run no longer running"},
+                        after={"status": status, "reason": "run no longer running"},
                     ),
                 )
             else:

@@ -2,11 +2,12 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Link,
   lazyRouteComponent,
   Navigate,
   Outlet,
-  redirect,
 } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 import { captureFragmentReturn } from "./lib/authReturn";
 import { LoadError } from "./screens/common";
 import { DemoBanner } from "./screens/DemoBanner";
@@ -22,14 +23,21 @@ function RootLayout() {
   );
 }
 
+function NotFound() {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col items-start gap-3 p-8">
+      <h1 className="text-[24px] font-semibold leading-tight">{t("httpErrors.notFound")}</h1>
+      <Link to="/start" className="font-medium underline underline-offset-4">
+        {t("httpErrors.home")}
+      </Link>
+    </div>
+  );
+}
+
 const root = createRootRoute({
   component: RootLayout,
-  // e-mail links (recovery, confirmation) and provider errors land on the Site URL with
-  // the result in the URL fragment: move it out of the address bar and show its screen
-  beforeLoad: () => {
-    const target = captureFragmentReturn();
-    if (target) throw redirect({ to: target, replace: true });
-  },
+  notFoundComponent: NotFound,
 });
 const login = createRoute({ getParentRoute: () => root, path: "/login", component: LoginScreen });
 const callback = createRoute({
@@ -124,6 +132,12 @@ const settings = createRoute({
   path: "/settings",
   component: lazyRouteComponent(() => import("./screens/SettingsScreen"), "SettingsScreen"),
 });
+
+// E-mail links (recovery, confirmation) and provider errors land on the Site URL with the
+// result in the URL fragment: take it out before the router exists. createRouter patches
+// window.history, so rewriting the URL afterwards starts a second load that loses it.
+const landing = captureFragmentReturn();
+if (landing) window.history.replaceState(null, "", landing);
 
 export const router = createRouter({
   routeTree: root.addChildren([

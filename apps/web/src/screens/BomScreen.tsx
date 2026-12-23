@@ -43,9 +43,12 @@ export function BomScreen() {
   const projects = useProjects();
   const project = projects.data?.items.find((p) => p.id === run.data?.project_id);
   const [selected, setSelected] = useState<number>();
-  const [evaluation, setEvaluation] = useState<Schemas["Evaluation"]>();
+  // metrics describe the BOM version they were computed for (FE-7)
+  const [evaluated, setEvaluated] = useState<{ of: string; result: Schemas["Evaluation"] }>();
   const lang = i18n.language;
   const version = bom.data?.version;
+  const bomKey = `${runId}:${version}`;
+  const evaluation = evaluated?.of === bomKey ? evaluated.result : undefined;
   usePageTitle(version ? t("bomScreen.title", { version }) : t("bom.title"));
 
   const exportBom = async (format: "csv" | "xlsx") => {
@@ -163,7 +166,11 @@ export function BomScreen() {
             <VersionHistory runId={runId} current={bom.data.version} />
           </div>
           <div className="mt-10">
-            <ReferencePanel runId={runId} onResult={setEvaluation} />
+            <ReferencePanel
+              key={bomKey}
+              runId={runId}
+              onResult={(result) => setEvaluated({ of: bomKey, result })}
+            />
           </div>
         </div>
         <div className="xl:mt-0 xl:border-l xl:border-line-soft">

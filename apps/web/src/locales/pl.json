@@ -50,7 +50,8 @@
         },
         "callbackErrors": {
           "denied": "Logowanie zostało anulowane albo odrzucone przez dostawcę.",
-          "expired": "Link wygasł lub został już użyty.",
+          "expired": "Link wygasł lub został już użyty. Spróbuj się zalogować: jeśli był to link potwierdzający e-mail, adres może już być potwierdzony. Aby zmienić hasło, poproś o nowy link.",
+          "verifyEmail": "Sprawdź skrzynkę: potwierdź adres e-mail linkiem, który wysłaliśmy, a potem zaloguj się ponownie przez dostawcę.",
           "failed": "Dostawca logowania zgłosił błąd. Spróbuj ponownie.",
           "invalid": "Odpowiedź logowania jest nieprawidłowa albo wygasła (zacznij od strony logowania w tej samej karcie)."
         }
@@ -63,7 +64,10 @@
       "forgot": "Nie pamiętam hasła",
       "haveAccount": "Mam już konto",
       "newHere": "Nowy tutaj? Utwórz konto",
-      "checkInbox": "Sprawdź skrzynkę: wysłaliśmy link potwierdzający na adres {{email}}. Potwierdź e-mail, a potem zaloguj się.",
+      "checkInbox": "Jeśli to nowy adres, wysłaliśmy link potwierdzający na {{email}}: potwierdź e-mail, a potem się zaloguj. Jeśli masz już konto, zaloguj się albo użyj opcji „Nie pamiętam hasła”.",
+      "sessionExpired": "Twoja sesja wygasła. Zaloguj się ponownie.",
+      "resend": "Wyślij ponownie e-mail potwierdzający",
+      "resent": "Jeśli ten adres czeka na potwierdzenie, wysłaliśmy nowy link na {{email}}.",
       "recoverSent": "Jeśli dla tego adresu istnieje konto, wysłaliśmy link do zmiany hasła.",
       "recoverNeedsEmail": "Najpierw wpisz swój e-mail powyżej.",
       "note": "Hostowane na Supabase. Logowanie jednokrotne (SSO) jest dostępne tylko we wdrożeniu AWS.",
@@ -71,7 +75,10 @@
         "invalidCredentials": "Nieprawidłowy e-mail lub hasło.",
         "emailNotConfirmed": "Najpierw potwierdź e-mail: otwórz link, który wysłaliśmy.",
         "userExists": "Konto z tym adresem już istnieje. Zaloguj się.",
-        "weakPassword": "Hasło jest zbyt słabe. Użyj co najmniej 8 znaków.",
+        "weakPassword": "Hasło zostało odrzucone jako zbyt słabe. Użyj co najmniej 8 znaków, unikaj popularnych i ujawnionych haseł, połącz litery, cyfry i symbole.",
+        "samePassword": "Nowe hasło musi być inne niż obecne.",
+        "emailNotAllowed": "To wdrożenie nie może wysłać e-maila na ten adres. Użyj innego sposobu logowania albo skontaktuj się z osobą prowadzącą wdrożenie.",
+        "emailInvalid": "Ten adres e-mail nie został przyjęty. Sprawdź, czy nie ma w nim literówki, albo użyj innego.",
         "rateLimited": "Zbyt wiele prób. Spróbuj ponownie za kilka minut.",
         "signupDisabled": "Tworzenie kont jest wyłączone w tym wdrożeniu.",
         "network": "Nie można połączyć się z usługą logowania. Sprawdź połączenie.",
@@ -91,7 +98,8 @@
     "inviteLead": "Wklej kod z zaproszenia, które dostałeś od administratora organizacji.",
     "token": "Kod zaproszenia",
     "join": "Dołącz do organizacji",
-    "joined": "Dołączono do organizacji {{name}}"
+    "joined": "Dołączono do organizacji {{name}}",
+    "signOut": "Wyloguj się"
   },
   "nav": {
     "label": "Nawigacja główna",
@@ -224,7 +232,86 @@
     "uploaded_one": "Wgrano {{count}} plik",
     "uploaded_few": "Wgrano {{count}} pliki",
     "uploaded_many": "Wgrano {{count}} plików",
-    "uploaded_other": "Wgrano {{count}} pliku"
+    "uploaded_other": "Wgrano {{count}} pliku",
+    "fileErrors": {
+      "archive": {
+        "malformed": "Archiwum jest uszkodzone i nie da się go rozpakować. Spakuj pliki ponownie i wgraj je jeszcze raz.",
+        "too_large": "Archiwum po rozpakowaniu przekracza limit rozmiaru lub liczby plików. Wgraj mniejszy eksport.",
+        "unsafe_path": "Archiwum zawiera niedozwolone ścieżki lub dowiązania. Utwórz je ponownie ze zwykłych plików.",
+        "unsupported": "Tego archiwum nie obsługujemy. Wgraj pliki projektu osobno albo archiwum ODB++ (.tgz/.zip)."
+      },
+      "csv": {
+        "count": "Projekt może zawierać tylko jeden BOM w CSV. Usuń pozostałe.",
+        "malformed": "Pliku CSV nie da się odczytać. Zapisz go ponownie jako CSV (UTF-8).",
+        "no_refdes": "W pliku CSV nie ma kolumny z oznaczeniami (np. Reference)."
+      },
+      "dxf": {
+        "count": "Projekt może zawierać tylko jeden rysunek DXF. Usuń pozostałe.",
+        "malformed": "Pliku DXF nie da się odczytać. Wyeksportuj rysunek ponownie.",
+        "no_parts_list": "W rysunku DXF nie znaleziono listy części."
+      },
+      "edif": {
+        "count": "Projekt może zawierać tylko jedną netlistę EDIF. Usuń pozostałe.",
+        "malformed": "To nie jest poprawny plik EDIF. Wyeksportuj netlistę ponownie.",
+        "no_components": "W netliście EDIF nie ma żadnych elementów."
+      },
+      "file": {
+        "encoding": "Plik nie jest tekstem w UTF-8. Zapisz go w UTF-8 i wgraj ponownie.",
+        "too_large": "Plik albo projekt jest za duży do odczytania (rozmiar, liczba wierszy lub elementów).",
+        "rejected": "Jeden z plików projektu został odrzucony przez kontrolę bezpieczeństwa i nic nie przetworzono. Usuń ten plik i wgraj projekt ponownie.",
+        "scan_failed": "Jednego z plików nie udało się sprawdzić pod kątem bezpieczeństwa (prawdopodobnie jest za duży) i nic nie przetworzono. Wgraj mniejszy eksport projektu."
+      },
+      "ingest": {
+        "timeout": "Pliku nie udało się przetworzyć na czas; nie został sprawdzony ani odczytany. Wgraj go ponownie."
+      },
+      "ipc2581": {
+        "count": "Projekt może zawierać tylko jeden plik IPC-2581. Usuń pozostałe.",
+        "no_components": "W pliku IPC-2581 nie ma żadnych elementów.",
+        "root": "To nie jest plik IPC-2581."
+      },
+      "kicad": {
+        "ambiguous_root": "Nie wiadomo, który schemat jest główny. Wgraj pliki tylko jednego projektu KiCad.",
+        "legacy": "To starszy format KiCad. Otwórz projekt w KiCad 6 lub nowszym, zapisz i wgraj pliki .kicad_sch.",
+        "malformed": "Plik KiCad jest uszkodzony. Zapisz go ponownie w KiCad i wgraj jeszcze raz.",
+        "no_schematic": "Brakuje schematu .kicad_sch. Wgraj schematy razem z plikami projektu.",
+        "not_schematic": "To nie jest schemat KiCad.",
+        "recursion": "Arkusze schematu odwołują się do siebie w pętli. Popraw hierarchię arkuszy.",
+        "too_complex": "Projekt jest zbyt duży lub hierarchia arkuszy zbyt rozbudowana."
+      },
+      "odbpp": {
+        "compressed_members": "Archiwum ODB++ ma wewnętrznie skompresowane pliki, których nie obsługujemy. Wyeksportuj ODB++ bez kompresji plików.",
+        "count": "Projekt może zawierać tylko jedno archiwum ODB++. Usuń pozostałe.",
+        "no_components": "W archiwum ODB++ nie znaleziono elementów."
+      },
+      "parse": {
+        "failed": "Nie udało się odczytać pliku.",
+        "internal": "Nie udało się odczytać pliku. Wyeksportuj go ponownie; jeśli błąd się powtarza, skontaktuj się z pomocą techniczną.",
+        "resource_limit": "Odczyt przekroczył limit zasobów. Wgraj mniejszy eksport projektu.",
+        "timeout": "Odczyt trwał zbyt długo i został przerwany. Wgraj mniejszy eksport projektu."
+      },
+      "pdf": {
+        "count": "Projekt może zawierać tylko jeden BOM w PDF. Usuń pozostałe.",
+        "encrypted": "Plik PDF jest zaszyfrowany. Usuń hasło i wgraj ponownie.",
+        "malformed": "Pliku PDF nie da się odczytać.",
+        "no_bom_table": "W pliku PDF nie znaleziono tabeli BOM.",
+        "no_text": "Plik PDF nie ma warstwy tekstowej (to skan). Wgraj PDF z tekstem albo CSV."
+      },
+      "project": {
+        "too_large": "Pliki projektu razem przekraczają limit rozmiaru lub liczby. Usuń zbędne pliki."
+      },
+      "unsupported": {
+        "allegro_brd": "Pliki Allegro .brd nie są odczytywane bezpośrednio. Wyeksportuj z Allegro IPC-2581 i wgraj ten plik.",
+        "altium": "Pliki Altium nie są jeszcze obsługiwane. Wyeksportuj BOM (CSV), IPC-2581 albo ODB++.",
+        "dwg": "DWG nie jest jeszcze obsługiwany. Zapisz rysunek jako DXF i wgraj.",
+        "orcad": "Pliki OrCAD Capture nie są jeszcze obsługiwane. Wyeksportuj netlistę EDIF albo BOM z CIS.",
+        "unknown": "Nie znaleziono obsługiwanego pliku projektu (KiCad 6–9 .kicad_sch, IPC-2581, EDIF, ODB++, DXF, BOM w PDF lub CSV).",
+        "xlsx": "Zapisz arkusz jako CSV i wgraj."
+      },
+      "xml": {
+        "forbidden": "Plik XML zawiera deklaracje DTD lub encji, których nie przyjmujemy.",
+        "malformed": "Plik XML jest uszkodzony."
+      }
+    }
   },
   "newRun": {
     "title": "Nowy przebieg",
@@ -350,12 +437,26 @@
       "queued": "czeka w kolejce",
       "failed": "się nie udał",
       "stopped": "stanął",
-      "finishing": "kończy przebieg"
+      "finishing": "kończy przebieg",
+      "cancelled": "został zatrzymany"
+    },
+    "phraseBoth": {
+      "normalize": "normalizują pozycje",
+      "select": "dobierają części",
+      "validate": "walidują",
+      "assemble": "składają BOM",
+      "done": "skończyły",
+      "queued": "czekają w kolejce",
+      "failed": "się nie udały",
+      "stopped": "stanęły",
+      "cancelled": "zostały zatrzymane",
+      "finishing": "kończą przebieg"
     },
     "headline": {
       "one": "Wariant {{variant}} {{phrase}}.",
       "lead": "{{lead}} {{leadPhrase}}, {{lag}} wciąż {{lagPhrase}}.",
       "same": "{{a}} i {{b}} {{phrase}}.",
+      "split": "{{lead}} {{leadPhrase}}, {{lag}} {{lagPhrase}}.",
       "bothDone": "Oba warianty skończyły. Zestawienia czekają na porównanie.",
       "completed": "Zestawienie gotowe do przeglądu.",
       "failed": "Przebieg się nie udał.",
@@ -459,7 +560,9 @@
       "size": "{{pkg}}, {{w}} × {{h}} mm",
       "none": "Brak danych o położeniu na płytce (wymaga pliku .kicad_pcb)",
       "noneShort": "brak położenia"
-    }
+    },
+    "userUnknown": "Zmienione ręcznie",
+    "reasonRequired": "Podaj powód zmiany, aby zapisać poprawkę."
   },
   "runs": {
     "title": "Przebiegi",
@@ -479,7 +582,105 @@
     "verifyOk_one": "Łańcuch audytu jest nienaruszony ({{count}} zdarzenie).",
     "verifyOk_few": "Łańcuch audytu jest nienaruszony ({{count}} zdarzenia).",
     "verifyOk_many": "Łańcuch audytu jest nienaruszony ({{count}} zdarzeń).",
-    "verifyOk_other": "Łańcuch audytu jest nienaruszony ({{count}} zdarzenia)."
+    "verifyOk_other": "Łańcuch audytu jest nienaruszony ({{count}} zdarzenia).",
+    "actions": {
+      "apikey": {
+        "created": "Utworzono klucz API",
+        "revoked": "Unieważniono klucz API",
+        "rotated": "Wymieniono klucz API"
+      },
+      "auth": {
+        "mfa_required": "Wymagane drugie uwierzytelnienie"
+      },
+      "bom": {
+        "evaluated": "Porównano BOM z referencją",
+        "exported": "Wyeksportowano BOM",
+        "item_updated": "Poprawiono pozycję BOM"
+      },
+      "file": {
+        "deleted": "Usunięto plik",
+        "uploaded": "Wgrano plik"
+      },
+      "kb": {
+        "document": {
+          "created": "Dodano dokument do bazy wiedzy",
+          "failed": "Nie zaindeksowano dokumentu",
+          "indexed": "Zaindeksowano dokument",
+          "superseded": "Zastąpiono dokument nowszym"
+        }
+      },
+      "member": {
+        "invitation_emailed": "Wysłano zaproszenie e-mailem",
+        "invitation_revoked": "Unieważniono zaproszenie",
+        "invited": "Zaproszono osobę",
+        "joined": "Dołączono do organizacji",
+        "joined_via_sso": "Dołączono przez SSO",
+        "removed": "Usunięto członka",
+        "roles_changed": "Zmieniono rolę"
+      },
+      "org": {
+        "created": "Utworzono organizację",
+        "export": {
+          "requested": "Zamówiono eksport danych",
+          "completed": "Przygotowano eksport danych",
+          "failed": "Eksport danych się nie udał",
+          "downloaded": "Pobrano eksport danych"
+        },
+        "samples_seeded": "Dodano projekty przykładowe"
+      },
+      "project": {
+        "created": "Utworzono projekt",
+        "updated": "Zmieniono projekt",
+        "deleted": "Usunięto projekt",
+        "files_parsed": "Odczytano pliki projektu",
+        "files_failed": "Odrzucono pliki projektu",
+        "file_malware_detected": "Wykryto szkodliwy plik",
+        "file_scan_failed": "Nie udało się sprawdzić pliku",
+        "ingest_rejected": "Odrzucono przetwarzanie plików"
+      },
+      "revision": {
+        "created": "Utworzono wersję projektu",
+        "frozen": "Zamrożono wersję projektu",
+        "renamed": "Zmieniono nazwę wersji"
+      },
+      "run": {
+        "created": "Utworzono przebieg",
+        "completed": "Zakończono przebieg",
+        "failed": "Przebieg się nie udał",
+        "budget_exceeded": "Przebieg przekroczył budżet",
+        "cancelled": "Anulowano przebieg",
+        "resumed": "Wznowiono przebieg",
+        "result_discarded": "Odrzucono wynik przebiegu"
+      },
+      "sso": {
+        "updated": "Zmieniono ustawienia SSO",
+        "deleted": "Usunięto połączenie SSO",
+        "domain_added": "Dodano domenę SSO",
+        "domain_verified": "Zweryfikowano domenę SSO",
+        "domain_removed": "Usunięto domenę SSO"
+      }
+    },
+    "objectTypes": {
+      "organization": "Organizacja",
+      "project": "Projekt",
+      "file": "Plik",
+      "run": "Przebieg",
+      "bom": "BOM",
+      "bom_line": "Pozycja BOM",
+      "member": "Członek",
+      "invitation": "Zaproszenie",
+      "api_key": "Klucz API",
+      "kb_document": "Dokument bazy wiedzy",
+      "organization_export": "Eksport danych",
+      "revision": "Wersja projektu",
+      "sso_connection": "Połączenie SSO",
+      "sso_domain": "Domena SSO"
+    },
+    "actorTypes": {
+      "user": "Użytkownik",
+      "api_key": "Klucz API",
+      "system": "System"
+    }
   },
   "settings": {
     "title": "Ustawienia organizacji",
@@ -582,7 +783,8 @@
     "revision-frozen": "Ta wersja została już użyta w przebiegu i nie można jej zmieniać. Wgraj nową wersję.",
     "draft-exists": "Istnieje już wersja robocza (szkic). Dodaj pliki do niej.",
     "label-taken": "Inna wersja tego projektu ma już taką nazwę.",
-    "revision-not-ready": "Ta wersja nie jest gotowa: potrzebuje co najmniej jednego sprawdzonego pliku konstrukcyjnego i żadnego, który jest jeszcze sprawdzany."
+    "revision-not-ready": "Ta wersja nie jest gotowa: potrzebuje co najmniej jednego sprawdzonego pliku konstrukcyjnego i żadnego, który jest jeszcze sprawdzany.",
+    "notMember": "Ustawienia organizacji mogą otwierać tylko właściciele i administratorzy."
   },
   "compare": {
     "title": "Porównanie wariantów",
@@ -638,6 +840,7 @@
       "designator": "Oznaczenie",
       "field": "Pole"
     },
+    "versionsDiffer": "Te przebiegi czytały różne wersje projektu: różnice mogą wynikać ze zmian w plikach, a nie z wariantu.",
     "differencesCell": "Różnice",
     "calls": "Wywołania LLM",
     "tokens": "Tokeny",
@@ -811,7 +1014,9 @@
     "413": "Plik jest za duży, by serwer go przyjął. Wgraj mniejszy plik albo podziel projekt na części.",
     "429": "Zbyt wiele żądań w krótkim czasie. Odczekaj chwilę i spróbuj ponownie.",
     "5xx": "Serwer jest chwilowo niedostępny. Spróbuj ponownie za chwilę.",
-    "generic": "Żądanie nie powiodło się (HTTP {{status}}). Spróbuj ponownie; jeśli błąd się powtarza, skontaktuj się z administratorem."
+    "generic": "Żądanie nie powiodło się (HTTP {{status}}). Spróbuj ponownie; jeśli błąd się powtarza, skontaktuj się z administratorem.",
+    "notFound": "Nie ma takiej strony.",
+    "home": "Przejdź do ekranu Start"
   },
   "sheet": {
     "titleBlock": "Tabliczka rysunkowa",
@@ -905,7 +1110,9 @@
       "description": "Opis",
       "dnp": "Nie montować (DNP)",
       "kind": "Rodzaj",
-      "notes": "Uwagi"
+      "notes": "Uwagi",
+      "value_normalized": "Wartość znormalizowana",
+      "missing": "Brak pozycji"
     },
     "rationale": {
       "bom_normalize_group": "Pogrupowano według rodzaju, wartości, obudowy, MPN i DNP."

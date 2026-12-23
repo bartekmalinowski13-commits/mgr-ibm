@@ -154,3 +154,21 @@ def test_exports_carry_the_design_revision_only_when_given():
     # a label is user text: never a formula in a spreadsheet
     hostile = list(csv.reader(io.StringIO(to_csv(bom, revision="=HYPERLINK(1)"))))
     assert hostile[1][-1] == "'=HYPERLINK(1)"
+
+
+def test_csv_with_semicolons_keeps_the_table_and_the_formula_guard():
+    items = [BomItem(line=1, refdes=["R1"], value="=1+1", description="a;b, c", quantity=1)]
+    bom = BomVersion(design_name="p", items=items)
+    text = to_csv(bom, delimiter=";")
+    header, row = list(csv.reader(io.StringIO(text), delimiter=";"))
+    assert header == next(csv.reader(io.StringIO(to_csv(bom))))
+    assert row[header.index("Value")] == "'=1+1"
+    assert row[header.index("Description")] == "a;b, c"
+
+
+def test_lines_are_ordered_by_the_naturally_smallest_designator():
+    """I1: {R2, R10} sorts before R3; findings keep their line number through renumber."""
+    d = _design(_c("R3", "1k"), _c("R10", "10k"), _c("R2", "10k"))
+    items = group_components(d)
+    assert [(i.line, i.refdes) for i in items] == [(1, ["R2", "R10"]), (2, ["R3"])]
+    assert renumber(items) == items

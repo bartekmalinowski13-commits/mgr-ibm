@@ -81,7 +81,7 @@ test("new run from a sample tile -> live progress -> BOM -> provenance -> correc
   await expect(page.getByText("Wyeksportowano CSV")).toBeVisible();
 
   await page.getByRole("link", { name: "Log audytu" }).click();
-  await expect(page.getByText("bom.item_updated")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Poprawiono pozycję BOM" })).toBeVisible();
   await page.getByRole("button", { name: "Sprawdź integralność" }).click();
   await expect(page.getByText(/Łańcuch audytu jest nienaruszony/)).toBeVisible();
   await expectAccessible(page);

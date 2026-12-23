@@ -5,13 +5,15 @@ import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, call, problemMessage } from "../lib/api";
 import { slugify } from "../lib/format";
+import { authConfig, logoutUrl } from "../lib/oidc";
 import { useSession } from "../lib/session";
+import { signOutRemote } from "../lib/supabase";
 import { useToast } from "../lib/toast";
 import { AuthLayout } from "./AuthLayout";
 
 export function OnboardingScreen() {
   const { t } = useTranslation();
-  const { session, selectOrg } = useSession();
+  const { session, selectOrg, signOut } = useSession();
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -21,6 +23,8 @@ export function OnboardingScreen() {
   const [token, setToken] = useState("");
   const [error, setError] = useState<string>();
   const [inviteError, setInviteError] = useState<string>();
+  // creating waits for the sample files; a second request would report the address as taken
+  const [busy, setBusy] = useState(false);
   if (!session) return <Navigate to="/login" />;
 
   const enter = async (orgId: string) => {
@@ -29,19 +33,36 @@ export function OnboardingScreen() {
     await navigate({ to: "/start" });
   };
 
+  // the way out for someone signed in with the wrong account
+  const leave = () => {
+    const { token: accessToken } = session;
+    signOut();
+    queryClient.clear();
+    void authConfig().then((cfg) => {
+      if (cfg.mode === "oidc") window.location.assign(logoutUrl(cfg));
+      if (cfg.mode === "supabase") void signOutRemote(cfg, accessToken);
+    });
+  };
+
   const create = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
+    setBusy(true);
     setError(undefined);
     try {
       const org = await call(api.POST("/v1/organizations", { body: { name: name.trim(), slug } }));
       await enter(org.id);
     } catch (err) {
       setError(problemMessage(err));
+    } finally {
+      setBusy(false);
     }
   };
 
   const join = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
+    setBusy(true);
     setInviteError(undefined);
     try {
       const m = await call(api.POST("/v1/invitations/accept", { body: { token: token.trim() } }));
@@ -49,6 +70,8 @@ export function OnboardingScreen() {
       await enter(m.org_id);
     } catch (err) {
       setInviteError(problemMessage(err));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -87,7 +110,9 @@ export function OnboardingScreen() {
           )}
         </Field>
         <div className="mt-4 flex justify-end">
-          <Button type="submit">{t("onboarding.create")}</Button>
+          <Button type="submit" disabled={busy}>
+            {t("onboarding.create")}
+          </Button>
         </div>
       </form>
 
@@ -108,7 +133,7 @@ export function OnboardingScreen() {
             aria-invalid={!!inviteError}
             onChange={(e) => setToken(e.target.value)}
           />
-          <Button type="submit" variant="secondary" className="shrink-0">
+          <Button type="submit" variant="secondary" disabled={busy} className="shrink-0">
             {t("onboarding.join")}
           </Button>
         </div>
@@ -118,6 +143,14 @@ export function OnboardingScreen() {
           </p>
         ) : null}
       </form>
+
+      <button
+        type="button"
+        className="mt-6 text-sm underline focus-visible:outline-2 focus-visible:outline-ink"
+        onClick={leave}
+      >
+        {t("onboarding.signOut")}
+      </button>
     </AuthLayout>
   );
 }

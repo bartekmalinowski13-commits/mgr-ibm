@@ -251,6 +251,7 @@ async def list_files(engine: AsyncEngine, project_id: uuid.UUID) -> list[FileInf
 async def delete_file(
     engine: AsyncEngine,
     store: ObjectStore,
+    queues: Mapping[str, Queue],
     ctx: TenantContext,
     project_id: uuid.UUID,
     file_id: uuid.UUID,
@@ -258,6 +259,7 @@ async def delete_file(
 ) -> None:
     """Removes the file from its draft revision (409 ``revision-frozen`` when the revision was
     used by a run). The stored object is removed only when no other revision refers to it.
+    The files that remain are one design, so they are checked again (back to ``uploaded``).
     Sample projects are read-only."""
     async with tenant_transaction(engine) as conn:
         refuse_sample_upload(await get_project(conn, project_id))
@@ -273,6 +275,9 @@ async def delete_file(
         await repo.delete_file(conn, file_id)
         await repo.delete_queued_outbox_of_file(conn, file_id)
         shared = await revisions_repo.object_in_use(conn, row.object_key)
+        outbox_id = None
+        if await repo.reset_for_ingest(conn, owner):
+            outbox_id = await enqueue(conn, "ingest", _ingest_message(ctx, project_id, owner))
         await emit_audit(
             conn,
             AuditEvent(
@@ -289,6 +294,22 @@ async def delete_file(
         )
     if not shared:
         await delete_objects(store, ctx.tenant_id, [row.object_key], file_id=str(file_id))
+    if outbox_id is not None:
+        await deliver_now(engine, queues, ctx.tenant_id, outbox_id)
+
+
+def _ingest_message(
+    ctx: TenantContext,
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    *,
+    file_id: uuid.UUID | None = None,
+) -> Message:
+    """Check and parse the revision's files (the ingest-worker reads the whole revision)."""
+    payload = {"project_id": str(project_id), "revision_id": str(revision_id)}
+    if file_id is not None:
+        payload["file_id"] = str(file_id)  # lets a delete drop the file's unsent message
+    return Message.create("file.uploaded", ctx, payload)
 
 
 async def upload_file(
@@ -384,17 +405,7 @@ async def upload_file(
             )
             await record_usage(conn, files_uploaded=1, bytes_uploaded=size)
             outbox_id = await enqueue(
-                conn,
-                "ingest",
-                Message.create(
-                    "file.uploaded",
-                    ctx,
-                    {
-                        "project_id": str(project_id),
-                        "revision_id": str(rid),
-                        "file_id": str(info.id),
-                    },
-                ),
+                conn, "ingest", _ingest_message(ctx, project_id, rid, file_id=info.id)
             )
     except BaseException:
         # the row was not committed: drop the new object (best effort - a failing cleanup
@@ -403,6 +414,7 @@ async def upload_file(
             await store.delete(key)
         raise
     if orphaned and previous is not None:
-        await store.delete(previous.object_key)  # replaced and unused: no orphaned copies
+        # replaced and unused: no orphaned copies (the upload is committed: best effort)
+        await delete_objects(store, ctx.tenant_id, [previous.object_key], file_id=str(fid))
     await deliver_now(engine, queues, ctx.tenant_id, outbox_id)
     return info

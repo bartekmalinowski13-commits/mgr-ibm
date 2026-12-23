@@ -14,7 +14,9 @@ Only the rows that were actually loaded and scanned are written back, compared b
 object key and hash under a row lock: a file replaced while the message was handled keeps
 ``uploaded`` (its new bytes were never scanned) and is handled by its own message. When
 the project's file set changed meanwhile, only rows still waiting for a verdict are
-written, so a stale result never overwrites a newer one.
+written, so a stale result never overwrites a newer one. When a loaded file was deleted
+meanwhile nothing is written: the verdict was about a set that no longer exists, and the
+delete queued its own message.
 
 Failures that retrying cannot fix are terminal and acknowledged: malware, a file the
 scanner refuses (``file.scan_failed``), parser errors, an object key outside the tenant
@@ -280,8 +282,18 @@ async def _write_back(
     The revision's rows are locked and compared with ``loaded`` (id -> object key, hash): a
     row replaced meanwhile is skipped. If the file set changed at all (replaced, added or
     deleted), only rows still ``uploaded`` are written - a newer message has handled, or will
-    handle, the others together with the current set. In a frozen revision only rows still
-    ``uploaded`` are written: the verdict a run relied on never changes."""
+    handle, the others together with the current set. If a loaded file was deleted, nothing
+    is written: its verdict (e.g. a parser or scan failure) may be that file's fault, and the
+    delete queued a message for the rest. In a frozen revision only rows still
+    ``uploaded`` are written: the verdict a run relied on never changes.
+
+    Lock order as in uploads and deletes: the revision before its files (no deadlock)."""
+    frozen = (
+        await conn.execute(
+            text("SELECT status = 'frozen' FROM projects.revisions WHERE id = :r FOR SHARE"),
+            {"r": revision_id},
+        )
+    ).scalar()
     current = {
         row.id: row
         for row in (
@@ -294,17 +306,14 @@ async def _write_back(
             )
         ).all()
     }
+    if loaded.keys() - current.keys():
+        log.info("ingest_file_deleted", revision_id=str(revision_id), loaded=len(loaded))
+        return 0
     same = [
         fid
         for fid, (key, sha) in loaded.items()
-        if fid in current and (current[fid].object_key, current[fid].sha256) == (key, sha)
+        if (current[fid].object_key, current[fid].sha256) == (key, sha)
     ]
-    frozen = (
-        await conn.execute(
-            text("SELECT status = 'frozen' FROM projects.revisions WHERE id = :r FOR SHARE"),
-            {"r": revision_id},
-        )
-    ).scalar()
     if frozen:
         # a run relied on this verdict (ADR-0021): only files never checked are written
         # (a sample's v1 is frozen before its first parse)

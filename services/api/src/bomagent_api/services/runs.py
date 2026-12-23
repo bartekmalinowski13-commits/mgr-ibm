@@ -276,8 +276,9 @@ async def rerun(
 
 async def cancel_run(engine: AsyncEngine, run_id: uuid.UUID) -> Run:
     """Marks the run ``failed`` with the error ``cancelled by user`` (the run status set has no
-    separate value). A queued run is never started; a running run finishes its current step in
-    the worker and the result is discarded (the worker only writes into a still-running row)."""
+    separate value). A queued run is never started; a running run starts no further model
+    request (the worker checks the status before each one; one already started may still be
+    retried once on a schema mismatch) and its result is discarded."""
     async with tenant_transaction(engine) as conn:
         row = await repo.lock_status(conn, run_id)
         if row is None:
@@ -464,10 +465,20 @@ async def evaluate_bom(engine: AsyncEngine, run_id: uuid.UUID, raw_reference: by
     )
 
 
+CsvDelimiter = Literal["comma", "semicolon"]
+_DELIMITERS: dict[CsvDelimiter, str] = {"comma": ",", "semicolon": ";"}
+
+
 async def export_bom(
-    engine: AsyncEngine, run_id: uuid.UUID, fmt: Literal["csv", "xlsx"], *, demo: bool
+    engine: AsyncEngine,
+    run_id: uuid.UUID,
+    fmt: Literal["csv", "xlsx"],
+    *,
+    demo: bool,
+    delimiter: CsvDelimiter = "comma",
 ) -> ExportedBom:
-    """Render the latest BOM as CSV or XLSX (carrying the run's KB snapshot id) and audit it."""
+    """Render the latest BOM as CSV or XLSX (carrying the run's KB snapshot id) and audit it.
+    The CSV starts with a UTF-8 BOM, without which spreadsheets mis-decode non-ASCII text."""
     async with tenant_transaction(engine) as conn:
         _, version, bom = await latest_bom(conn, run_id)
         run = await get_run(conn, run_id)
@@ -493,7 +504,14 @@ async def export_bom(
     content: str | bytes = (
         to_xlsx(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision)
         if fmt == "xlsx"
-        else to_csv(bom, demo=demo, kb_snapshot_id=snapshot, revision=revision)
+        else "\ufeff"
+        + to_csv(
+            bom,
+            demo=demo,
+            kb_snapshot_id=snapshot,
+            revision=revision,
+            delimiter=_DELIMITERS[delimiter],
+        )
     )
     return ExportedBom(version=version, kb_snapshot_id=snapshot, content=content)
 

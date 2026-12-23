@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import en from "../locales/en.json";
 import pl from "../locales/pl.json";
-import { ApiError, call, downloadCsv, evaluateRun, problemMessage, uploadFile } from "./api";
+import {
+  ApiError,
+  call,
+  downloadCsv,
+  evaluateRun,
+  problemMessage,
+  streamRun,
+  uploadFile,
+} from "./api";
 import i18n from "./i18n";
 
 const resp = (body: string, status: number, type = "text/html") =>
@@ -67,5 +75,40 @@ describe("error bodies that are not RFC 9457 (I-1)", () => {
   it("never throws for a hand-built ApiError with a malformed problem", () => {
     const err = new ApiError(500, undefined);
     expect(() => problemMessage(err)).not.toThrow();
+  });
+});
+
+describe("streamRun", () => {
+  it("ignores heartbeat comment lines, also next to an event and split across reads", async () => {
+    const parts = [
+      ": keep-alive\n\n: keep",
+      '-alive\n\nevent: progress\n: keep-alive\ndata: {"status":"running"}\n\n',
+      ': keep-alive\n\nevent: end\ndata: {"status":"completed"}\n\n: keep-alive\n\n',
+    ];
+    const body = new ReadableStream({
+      start(c) {
+        for (const p of parts) c.enqueue(new TextEncoder().encode(p));
+        c.close();
+      },
+    });
+    vi.stubGlobal("fetch", async () => new Response(body, { status: 200 }));
+    const seen: unknown[] = [];
+    const final = await streamRun("r", (p) => seen.push(p), new AbortController().signal);
+    expect(seen).toEqual([{ status: "running" }]);
+    expect(final).toBe("completed");
+  });
+});
+
+describe("CSV export separator follows the UI language (TP-3)", () => {
+  it.each([
+    ["pl", "semicolon"],
+    ["en", "comma"],
+  ])("%s asks for %s", async (lang, delimiter) => {
+    await i18n.changeLanguage(lang);
+    const fetch = vi.fn(async (_url: string) => new Response("a", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    await downloadCsv("r");
+    expect(fetch.mock.calls[0]?.[0]).toBe(`/v1/runs/r/bom.csv?delimiter=${delimiter}`);
+    vi.unstubAllGlobals();
   });
 });

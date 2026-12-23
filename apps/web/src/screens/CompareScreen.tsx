@@ -3,11 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { api, call, type Schemas, saveBlob } from "../lib/api";
+import { api, call, csvDelimiter, type Schemas, saveBlob } from "../lib/api";
 import { formatDuration, formatNumber } from "../lib/format";
 import { SheetSlot, usePageTitle } from "../lib/layout";
 import { type BomItem, formatEur } from "../lib/provenance";
 import { useModelLabel, useProjects, useRuns } from "../lib/queries";
+import { revisionName } from "../lib/revisions";
 import { useSession } from "../lib/session";
 import { useToast } from "../lib/toast";
 import { valuesEquivalent } from "../lib/values";
@@ -40,6 +41,23 @@ export function diffBoms(a: Schemas["BomVersion"], b: Schemas["BomVersion"]): Di
     const changed = x && y ? FIELDS.filter((f) => !same(f)) : [...FIELDS];
     return { refdes, a: x, b: y, changed };
   });
+}
+
+/** Which runs the comparison opens with: what the URL names, otherwise variants A and B of the
+ * same design version (newest first), so that a design change never reads as a variant
+ * difference. */
+export function pickPair(done: Schemas["Run"][], a?: string, b?: string) {
+  let runA = done.find((r) => r.id === a);
+  let runB = done.find((r) => r.id === b);
+  const mate = (variant: string, other: Schemas["Run"] | undefined) =>
+    done.find((r) => r.variant === variant && r.revision_id === other?.revision_id);
+  if (!runA && !runB) {
+    runA = done.find((r) => r.variant === "A" && mate("B", r));
+    runB = runA && mate("B", runA);
+  }
+  runA ??= mate("A", runB) ?? done.find((r) => r.variant === "A");
+  runB ??= mate("B", runA) ?? done.find((r) => r.variant === "B");
+  return [runA, runB] as const;
 }
 
 function useBom(runId: string | undefined) {
@@ -90,8 +108,13 @@ function reasonOf(d: Diff): Reason {
   return d.changed.includes("value") ? "value" : "manufacturer";
 }
 
+/** Starts a formula in a spreadsheet (OWASP CSV injection); same set as the API's export. */
+const FORMULA = /^[=+\-@\t\r]/;
+
+/** Strings are neutralised and quoted; numbers are written as they are. */
 const csvCell = (v: string | number) => {
-  const s = String(v);
+  if (typeof v === "number") return String(v);
+  const s = FORMULA.test(v) ? `'${v}` : v;
   return /[",\n\r;]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 };
 
@@ -126,8 +149,7 @@ export function CompareScreen() {
   const projects = useProjects();
   const project = projects.data?.items.find((p) => p.id === projectId);
   const done = (runs.data?.items ?? []).filter((r) => r.status === "completed");
-  const runA = done.find((r) => r.id === search.a) ?? done.find((r) => r.variant === "A");
-  const runB = done.find((r) => r.id === search.b) ?? done.find((r) => r.variant === "B");
+  const [runA, runB] = pickPair(done, search.a, search.b);
   const bomA = useBom(runA?.id);
   const bomB = useBom(runB?.id);
   const diffs = useMemo(
@@ -230,7 +252,12 @@ export function CompareScreen() {
         ]),
       ),
     ];
-    const csv = `\uFEFF${lines.map((l) => l.map(csvCell).join(",")).join("\r\n")}\r\n`;
+    // ";" and a decimal comma for Polish Excel, as in the BOM export
+    const semicolon = csvDelimiter() === "semicolon";
+    const cell = (v: string | number) =>
+      semicolon && typeof v === "number" ? String(v).replace(".", ",") : csvCell(v);
+    const rowText = lines.map((l) => l.map(cell).join(semicolon ? ";" : ","));
+    const csv = `\uFEFF${rowText.join("\r\n")}\r\n`;
     saveBlob(
       new Blob([csv], { type: "text/csv;charset=utf-8" }),
       `compare-${runA.id.slice(0, 8)}-${runB.id.slice(0, 8)}.csv`,
@@ -239,7 +266,18 @@ export function CompareScreen() {
   };
 
   const differ = (a: string | number, b: string | number) => (a === b ? `${a}` : `${a} / ${b}`);
-  const shortIds = `${va} #${runA.id.slice(0, 8)}, ${vb} #${runB.id.slice(0, 8)}`;
+  const versionA = revisionName(runA.revision_label, t);
+  const versionB = revisionName(runB.revision_label, t);
+  const runLink = (label: string, id: string) => (
+    <Link to="/runs/$runId/bom" params={{ runId: id }} className="underline underline-offset-2">
+      {label} #{id.slice(0, 8)}
+    </Link>
+  );
+  const runLinks = (
+    <>
+      {runLink(va, runA.id)}, {runLink(vb, runB.id)}
+    </>
+  );
 
   return (
     <>
@@ -272,8 +310,11 @@ export function CompareScreen() {
           name={t("compare.blockName")}
           sheetLabel={t("sheet.number", { n: 4, m: 4 })}
           cells={[
-            { label: t("titleBlock.project"), value: project?.name ?? "—" },
-            { label: t("titleBlock.runs"), value: shortIds },
+            {
+              label: t("titleBlock.project"),
+              value: `${project?.name ?? "—"} · ${differ(versionA, versionB)}`,
+            },
+            { label: t("titleBlock.runs"), value: runLinks },
             {
               label: t("titleBlock.model"),
               value: differ(modelLabel(runA.model_id), modelLabel(runB.model_id)),
@@ -305,14 +346,20 @@ export function CompareScreen() {
               >
                 {done.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {t("run.variant", { variant: r.variant })} – {modelLabel(r.model_id)} –{" "}
-                    {r.id.slice(0, 8)}
+                    {t("run.variant", { variant: r.variant })} – {revisionName(r.revision_label, t)}{" "}
+                    – {modelLabel(r.model_id)} – {r.id.slice(0, 8)}
                   </option>
                 ))}
               </Select>
             </label>
           ))}
         </div>
+
+        {runA.revision_id !== runB.revision_id ? (
+          <p role="note" className="max-w-[70ch] font-medium text-error">
+            {t("compare.versionsDiffer")}
+          </p>
+        ) : null}
 
         {bomError ? (
           <LoadError error={bomError} onRetry={retryBoms} />

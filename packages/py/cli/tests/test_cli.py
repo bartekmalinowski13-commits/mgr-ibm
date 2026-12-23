@@ -5,8 +5,10 @@ import json
 import pytest
 from typer.testing import CliRunner
 
+from bomagent_agents.registry import design_mpns
 from bomagent_bom.model import BomVersion
-from bomagent_cli.main import app
+from bomagent_cad import parse_files
+from bomagent_cli.main import app, collect_files
 from bomagent_testing.data import KICAD_FIXTURES
 
 runner = CliRunner()
@@ -218,3 +220,30 @@ def test_run_with_real_model_requires_gateway(monkeypatch):
 
     with pytest.raises(ModelNotAllowedError):  # unverified models are refused up front
         build_chat("claude-sonnet-eu", None)
+
+
+def test_run_with_reference_trusts_design_mpns_under_any_field_name(tmp_path, monkeypatch):
+    """C1: the CLI passes the same design MPNs to the metrics as the guard trusts."""
+    import bomagent_cli.main as cli
+
+    project = tmp_path / "ecg-frontend"
+    project.mkdir()
+    for source in ECG.glob("*.kicad_*"):
+        text = source.read_text(encoding="utf-8")
+        (project / source.name).write_text(
+            text.replace('(property "MPN" ', '(property "Part Number" '), encoding="utf-8"
+        )
+    seen: list[set[str]] = []
+    real = cli.evaluate
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs["design_mpns"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cli, "evaluate", spy)
+    result = runner.invoke(
+        app, ["run", str(project), "--reference", str(ECG / "reference_bom.csv")]
+    )
+    assert result.exit_code == 0, result.output
+    assert seen[0] == design_mpns(parse_files(collect_files([ECG])))
+    assert seen[0]

@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text
 
 from bomagent_api.app import Settings, create_app
+from bomagent_api.maintenance import fail_stale_ingest
 from bomagent_common.db import tenant_transaction
 from bomagent_common.messaging import InMemoryQueue, process_one
 from bomagent_common.storage import InMemoryObjectStore
@@ -365,3 +366,75 @@ async def test_a_renamed_label_never_blocks_the_next_version(env):
     assert resp.status_code == 201, resp.text
     labels = sorted(r["label"] for r in await env.revisions(h, pid))
     assert labels == ["v2", "v3"]
+
+
+BROKEN_SHEET = b"(kicad_sch (version 2023"
+
+
+async def _files(env, h, pid: str) -> list[dict]:
+    return (await env.client.get(f"/v1/projects/{pid}/files", headers=h)).json()
+
+
+async def test_deleting_the_bad_file_re_checks_the_remaining_ones(env):
+    """B1: one broken sheet fails the whole set; removing it must not leave the rest failed."""
+    h = await env.org("acme")
+    pid = await env.project(h)
+    await env.upload(h, f"/v1/projects/{pid}/files", "second_root.kicad_sch", BROKEN_SHEET)
+    await env.ingest()
+    files = await _files(env, h, pid)
+    assert {f["status"] for f in files} == {"failed"}
+    bad = next(f for f in files if f["name"] == "second_root.kicad_sch")
+
+    deleted = await env.client.delete(f"/v1/projects/{pid}/files/{bad['id']}", headers=h)
+    assert deleted.status_code == 204, deleted.text
+    pending = await _files(env, h, pid)
+    assert {(f["status"], f["detected_format"], str(f["summary"])) for f in pending} == {
+        ("uploaded", None, "{}")
+    }
+    await env.ingest()
+    assert {f["status"] for f in await _files(env, h, pid)} == {"parsed"}
+    assert (await env.run(h, pid)).status_code == 202
+
+
+async def test_a_re_checked_file_is_not_timed_out_by_its_old_upload_time(env):
+    h = await env.org("acme")
+    pid = await env.project(h)
+    async with tenant_transaction(env.engine, uuid.UUID(h["X-Org-Id"])) as conn:
+        await conn.execute(
+            text("UPDATE projects.files SET created_at = now() - interval '30 days'")
+        )
+    first, *rest = await _files(env, h, pid)
+    assert (
+        await env.client.delete(f"/v1/projects/{pid}/files/{first['id']}", headers=h)
+    ).status_code == 204
+    assert await fail_stale_ingest(env.engine, uuid.UUID(h["X-Org-Id"])) == 0
+    # the upload time stays what it was
+    assert all(f["created_at"] == rest[0]["created_at"] for f in await _files(env, h, pid))
+    # the wait for the re-check is bounded too
+    assert await fail_stale_ingest(env.engine, uuid.UUID(h["X-Org-Id"]), 0) == len(rest)
+
+
+async def test_deleting_the_last_file_queues_nothing(env):
+    h = await env.org("acme")
+    pid = await env.project(h, [ECG[0]])
+    fid = (await _files(env, h, pid))[0]["id"]
+    assert (
+        await env.client.delete(f"/v1/projects/{pid}/files/{fid}", headers=h)
+    ).status_code == 204
+    assert len(env.queues["ingest"]) == 0
+
+
+async def test_a_failing_cleanup_of_the_replaced_object_does_not_fail_the_upload(env, monkeypatch):
+    """B7-M3: the upload is committed; the old object is only best-effort clean-up."""
+    h = await env.org("acme")
+    pid = await env.project(h, [ECG[0]])
+
+    async def broken(key: str) -> None:
+        raise ConnectionError("storage unavailable")
+
+    monkeypatch.setattr(env.store, "delete", broken)
+    replaced = await env.upload(
+        h, f"/v1/projects/{pid}/files", ECG[0].name, ECG[0].read_bytes() + b"\n"
+    )
+    assert replaced.status_code == 201, replaced.text
+    assert len(env.queues["ingest"]) == 1  # and its parse was still queued

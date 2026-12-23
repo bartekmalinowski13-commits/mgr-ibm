@@ -1,8 +1,10 @@
+import type { ReactNode } from "react";
 import { cn } from "./cn";
 
 export interface TitleBlockCell {
   label: string;
-  value: string;
+  /** text, or e.g. links */
+  value: ReactNode;
 }
 
 /**
@@ -49,7 +51,10 @@ export function TitleBlock({
             )}
           >
             <dt className="text-[13px] font-semibold text-muted">{c.label}</dt>
-            <dd className="truncate text-[14px] font-semibold" title={c.value}>
+            <dd
+              className="truncate text-[14px] font-semibold"
+              title={typeof c.value === "string" ? c.value : undefined}
+            >
               {c.value}
             </dd>
           </div>

@@ -100,10 +100,15 @@ async def delete_file(
 ) -> Response:
     """Removes the file from its version, which must be a draft (``revision-frozen``
     otherwise). The stored object is removed when no other version refers to it. Sample
-    projects are read-only."""
+    projects are read-only. The remaining files of the version are checked again."""
     require(ctx, "file.upload")
     await service.delete_file(
-        request.app.state.engine, request.app.state.store, ctx, project_id, file_id
+        request.app.state.engine,
+        request.app.state.store,
+        request.app.state.queues,
+        ctx,
+        project_id,
+        file_id,
     )
     return Response(status_code=204)
 
@@ -268,6 +273,7 @@ async def delete_revision_file(
     await service.delete_file(
         request.app.state.engine,
         request.app.state.store,
+        request.app.state.queues,
         ctx,
         project_id,
         file_id,

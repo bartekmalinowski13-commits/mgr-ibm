@@ -26,6 +26,9 @@ export function stageOf(node: string): Stage | undefined {
   return undefined;
 }
 
+/** A per-line step is traced as "node:refdes" ("select_mpn:U3"). */
+export const nodeName = (step: string): string => step.split(":")[0] as string;
+
 /**
  * Consecutive trace rows of one node are parallel fan-out (one `select_mpn` per line, sent at
  * once), so they count as one step lasting as long as the slowest; repeats later in the trace
@@ -33,7 +36,8 @@ export function stageOf(node: string): Stage | undefined {
  */
 export function collapseTrace(trace: TraceStep[]): TraceStep[] {
   const out: TraceStep[] = [];
-  for (const t of trace) {
+  for (const step of trace) {
+    const t = { ...step, node: nodeName(step.node) };
     const last = out[out.length - 1];
     if (last && last.node === t.node)
       out[out.length - 1] = {
@@ -41,7 +45,7 @@ export function collapseTrace(trace: TraceStep[]): TraceStep[] {
         duration_s: Math.max(last.duration_s, t.duration_s),
         llm_calls: last.llm_calls + t.llm_calls,
       };
-    else out.push({ ...t });
+    else out.push(t);
   }
   return out;
 }

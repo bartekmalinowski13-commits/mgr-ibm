@@ -109,7 +109,7 @@ def group_components(design: ParsedDesign) -> list[BomItem]:
     rule_prov = Provenance.from_rule(
         GROUP_RULE, GROUP_PACK, __version__, "grouped by kind, value, footprint, MPN, DNP"
     )
-    ordered = sorted(groups.items(), key=lambda kv: natural_key(min(c.refdes for c in kv[1])))
+    ordered = sorted(groups.items(), key=lambda kv: min(natural_key(c.refdes) for c in kv[1]))
     items: list[BomItem] = []
     for line, (key, comps) in enumerate(ordered, start=1):
         a = attrs[key]

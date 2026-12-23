@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api, call, problemMessage } from "../lib/api";
 import { formatDate } from "../lib/format";
 import { usePageTitle } from "../lib/layout";
+import { useMemberName } from "../lib/people";
 import { useSession } from "../lib/session";
 import { LoadError, Skeleton } from "./common";
 
@@ -14,7 +15,7 @@ const OBJECT_TYPES = [
   "project",
   "file",
   "run",
-  "bom",
+  "bom_line",
   "member",
   "invitation",
   "api_key",
@@ -57,6 +58,19 @@ export function AuditScreen() {
     }
   };
   const rows = events.data?.pages.flatMap((p) => p.items) ?? [];
+  const memberName = useMemberName(rows.length > 0);
+  // a removed member is no longer listed: the events themselves carry the e-mail
+  const recordedEmail = new Map(
+    rows.flatMap((e) => {
+      const email = e.before?.email ?? e.after?.email;
+      return e.object_type === "member" && typeof email === "string"
+        ? [[e.object_id, email] as const]
+        : [];
+    }),
+  );
+  // codes the catalogue does not know yet stay readable as codes
+  const label = (group: "actions" | "objectTypes" | "actorTypes", code: string) =>
+    t(`audit.${group}.${code}`, { defaultValue: code });
 
   return (
     <div className="flex flex-col gap-5">
@@ -71,7 +85,7 @@ export function AuditScreen() {
             <option value="">{t("audit.all")}</option>
             {OBJECT_TYPES.map((o) => (
               <option key={o} value={o}>
-                {o}
+                {t(`audit.objectTypes.${o}`)}
               </option>
             ))}
           </Select>
@@ -121,15 +135,22 @@ export function AuditScreen() {
                 <tr key={e.seq} className="border-b border-line last:border-0">
                   <td className="px-4 py-2.5 tabular-nums text-muted">{e.seq}</td>
                   <td className="px-4 py-2.5">{formatDate(e.occurred_at, i18n.language)}</td>
-                  <td className="px-4 py-2.5 font-mono text-[13px]">{e.action}</td>
+                  <td className="px-4 py-2.5">{label("actions", e.action)}</td>
                   <td className="px-4 py-2.5">
-                    {e.object_type}{" "}
-                    <span className="font-mono text-[12px] text-muted">
-                      {e.object_id.slice(0, 8)}
-                    </span>
+                    {label("objectTypes", e.object_type)}{" "}
+                    {e.object_type === "member" ? (
+                      // a member's object id is their subject id: show the person, never the id
+                      <span className="text-muted">
+                        {memberName(e.object_id) ?? recordedEmail.get(e.object_id)}
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[12px] text-muted">
+                        {e.object_id.slice(0, 8)}
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-2.5">
-                    {e.actor_id} <span className="text-muted">({e.actor_type})</span>
+                    {memberName(e.actor_id) ?? label("actorTypes", e.actor_type)}
                   </td>
                 </tr>
               ))}

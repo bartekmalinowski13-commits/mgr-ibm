@@ -219,10 +219,10 @@ async def test_sweep_continues_past_a_failing_tenant(env, platform_engine, monke
 def _reap_failing_for(bad: uuid.UUID):
     original = maintenance.reap_stuck_runs
 
-    async def reap(engine, tenant_id, timeout_s):
+    async def reap(engine, tenant_id, timeout_s, **kwargs):
         if tenant_id == bad:
             raise RuntimeError("reaper broken for one tenant")
-        return await original(engine, tenant_id, timeout_s)
+        return await original(engine, tenant_id, timeout_s, **kwargs)
 
     return reap
 

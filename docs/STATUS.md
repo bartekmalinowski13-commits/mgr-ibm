@@ -1,8 +1,22 @@
 # Project status
 
-> **Continue here:** `docs/HANDOFF.md` - remaining work in order, owner-side blockers, local demo, environment notes.
+> **Open items:** the owner table at the end of `docs/plans/2026-12-22-audit-fixes.md`. `docs/HANDOFF.md` is historical.
 
 _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MASTER_PROMPT.md` §5)._
+
+## 2026-12-22 - audit of the first-visit path and fixes
+
+- Five parallel audits (`docs/review/2026-12-22/`), change list and open items in
+  `docs/plans/2026-12-22-audit-fixes.md`. Nothing is deployed yet.
+- Sign-in: links from e-mails work again (password reset, confirmation, expired link); session refresh
+  retries instead of signing out; resend confirmation; clearer messages; sign-out on onboarding.
+- Runs: the live view survives an ended event stream and "both" always reaches the comparison; the A/B
+  comparison pairs runs of one design version; cancelling a run stops its LLM calls; two runs are
+  processed at a time (`BOMAGENT_RUNS_CONCURRENCY`, default 2).
+- Files: a rejected file says why; deleting it re-checks the others.
+- BOM: CSV opens in Polish Excel (UTF-8 BOM, `;` in the Polish UI); MPNs in fields such as "Part Number"
+  are no longer discarded; findings point at the right line; names and words instead of ids and codes.
+- Public docs corrected (README, ADR index, AS_BUILT); CI fails when the API contract or CDK app is missing.
 
 ## 2026-12-08 - design versions (ADR-0021)
 

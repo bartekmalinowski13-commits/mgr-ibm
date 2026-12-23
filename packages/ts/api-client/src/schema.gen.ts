@@ -449,7 +449,7 @@ export interface paths {
          * Delete a design file
          * @description Removes the file from its version, which must be a draft (``revision-frozen``
          *     otherwise). The stored object is removed when no other version refers to it. Sample
-         *     projects are read-only.
+         *     projects are read-only. The remaining files of the version are checked again.
          */
         delete: operations["delete_file_v1_projects__project_id__files__file_id__delete"];
         options?: never;
@@ -601,7 +601,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export the latest BOM as CSV */
+        /**
+         * Export the latest BOM as CSV
+         * @description UTF-8 with a byte-order mark. ``delimiter=semicolon`` suits spreadsheets in locales that
+         *     use the comma as the decimal separator (e.g. Polish Excel).
+         */
         get: operations["export_bom_v1_runs__run_id__bom_csv_get"];
         put?: never;
         post?: never;
@@ -715,8 +719,10 @@ export interface paths {
         /**
          * Cancel a queued or running run
          * @description Marks the run ``failed`` with the error ``cancelled by user`` (the run status set has no
-         *     separate value). A queued run is never started; a running run finishes its current step in
-         *     the worker and the result is discarded (the worker only writes into a still-running row).
+         *     separate value). A queued run is never started; a running run starts no further model
+         *     request, but one already started finishes and is metered, including its one retry when the
+         *     answer does not match the schema. The result is discarded (the worker only writes into a
+         *     still-running row).
          */
         post: operations["cancel_run_v1_runs__run_id__cancel_post"];
         delete?: never;
@@ -756,7 +762,8 @@ export interface paths {
         };
         /**
          * Live run progress (Server-Sent Events)
-         * @description Polls the run row; access is re-checked every ``SSE_RECHECK_S`` so the stream of a
+         * @description A quiet stream carries a ``: keep-alive`` comment line every 15 seconds (ignored by SSE
+         *     clients). Polls the run row; access is re-checked every ``SSE_RECHECK_S`` so the stream of a
          *     removed member or revoked key ends.
          */
         get: operations["run_events_v1_runs__run_id__events_get"];
@@ -6290,7 +6297,9 @@ export interface operations {
     };
     export_bom_v1_runs__run_id__bom_csv_get: {
         parameters: {
-            query?: never;
+            query?: {
+                delimiter?: "comma" | "semicolon";
+            };
             header?: {
                 authorization?: string | null;
                 "x-org-id"?: string | null;

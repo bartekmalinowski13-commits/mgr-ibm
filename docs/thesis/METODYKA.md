@@ -60,7 +60,9 @@ pozycji). Metryka trafia do tabel i rysunków `bomagent experiment` (`KEY_METRIC
 
 1. Ablacja **A bez strażnika** (`A-unguarded`): ta sama macierz z wyłączoną regułą MPN-z-dowodów,
    żeby policzyć, ile faktycznie usuwa strażnik (rozdział 7 i argument produktowy).
-2. Raport pokrycia przez pakiet reguł rodzajów wstrzykniętych błędów (audyt TH-06/TH-10).
+2. Raport pokrycia przez pakiet reguł rodzajów wstrzykniętych błędów (audyt TH-06/TH-10):
+   **zrobione** (2026-11-16). Raport eksperymentu pokazuje, które rodzaje błędów obejmują reguły
+   (`rule_coverage`), a `detection_by_kind.csv` ma kolumnę `rule_covered`.
 3. Odtworzenie wyników na pgvector + prawdziwych osadzeniach zamiast `InMemoryRetriever` (TH-02).
 
 ## Ograniczenie: wyszukiwanie w eksperymencie (TH-02)

@@ -80,10 +80,13 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
   const [pickedRevision, setPickedRevision] = useState("");
   const revisions = useRevisions(projectId);
   const versions = projectId ? (revisions.data?.items ?? []) : [];
-  // newest first: the default is the latest version that is ready to run
-  const latestReady = versions.find((v) => v.ready);
-  const revisionId =
-    versions.find((v) => v.id === pickedRevision && v.ready)?.id ?? latestReady?.id ?? "";
+  // newest first: the default is the latest version that is ready to run, but a newer draft
+  // still being checked stays selected (and waits) rather than silently running older files
+  const newest = versions[0];
+  const checking = newest?.status === "draft" && newest.files > 0 && !newest.ready;
+  const fallback = checking ? newest : versions.find((v) => v.ready);
+  const selected = versions.find((v) => v.id === pickedRevision && v.ready) ?? fallback;
+  const revisionId = selected?.id ?? "";
   const model = modelId || models.data?.find((m) => m.available)?.id || "";
   const list = projects.data?.items ?? [];
   const sampleKey = list.find((p) => p.id === projectId)?.sample_key;
@@ -338,7 +341,7 @@ export function NewRunDialog({ preset, onClose }: { preset: NewRunPreset; onClos
             </Button>
             <Button
               type="submit"
-              disabled={busy || !projectId || !model || (versions.length > 0 && !revisionId)}
+              disabled={busy || !projectId || !model || (versions.length > 0 && !selected?.ready)}
             >
               {t("newRun.submit")}
             </Button>
