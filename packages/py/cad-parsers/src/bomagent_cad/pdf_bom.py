@@ -43,6 +43,28 @@ def _column(text: str) -> str | None:
     return None
 
 
+def _take_pieces(
+    pending: list[tuple[float, float, str]], joined: str
+) -> list[tuple[float, float, str]]:
+    """Removes and returns the shown strings that make up ``joined``.
+
+    pypdf reports a joined string either after its text object or once the next line has
+    started (7.2 and later), so ``pending`` may already hold the start of the next line.
+    """
+    pieces = [(x, y, t.strip()) for x, y, t in pending if t.strip()]
+    for first in range(len(pieces)):
+        text = ""
+        for last in range(first, len(pieces)):
+            text = f"{text} {pieces[last][2]}" if text else pieces[last][2]
+            if text == joined:
+                pending[:] = pieces[last + 1 :]
+                return pieces[first : last + 1]
+            if len(text) >= len(joined):
+                break
+    pending[:] = pieces[-1:]
+    return []
+
+
 class PdfBomParser:
     format_id = "pdf-bom"
     version = "1.0.0"
@@ -151,12 +173,11 @@ class PdfBomParser:
                 chunks: list[_Chunk] = chunks,
                 pending: list[tuple[float, float, str]] = pending,
             ) -> None:
-                pieces = [(x, y, t.strip()) for x, y, t in pending if t.strip()]
-                pending.clear()
                 if not text.strip():
                     return
                 height = float(size or 8.0)
-                if len(pieces) > 1 and " ".join(t for _, _, t in pieces) == " ".join(text.split()):
+                pieces = _take_pieces(pending, " ".join(text.split()))
+                if len(pieces) > 1:
                     chunks.extend(_Chunk(x, y, height, t) for x, y, t in pieces)
                     return
                 x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]

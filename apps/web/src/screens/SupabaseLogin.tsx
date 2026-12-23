@@ -235,7 +235,12 @@ export function SupabaseLogin({ cfg }: { cfg: SupabaseConfig }) {
             </button>
           )}
         </div>
-        <p className="border-t border-line pt-4 text-sm text-muted">{t("login.supabase.note")}</p>
+        <p className="border-t border-line pt-4 text-sm text-muted">
+          {t("login.supabase.note")}{" "}
+          <a href="/privacy" className="underline underline-offset-4">
+            {t("privacy.link")}
+          </a>
+        </p>
       </form>
     </AuthLayout>
   );

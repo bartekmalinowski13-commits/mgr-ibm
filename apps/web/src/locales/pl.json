@@ -1141,5 +1141,31 @@
     "renamed": "Zmieniono nazwę wersji",
     "inputFiles": "Użyte pliki konstrukcyjne ({{count}})",
     "noRevisions": "Brak wersji."
+  },
+  "privacy": {
+    "title": "Prywatność",
+    "lead": "Jakie dane przetwarza BOM Agent i gdzie. To pilotaż badawczy do pracy magisterskiej.",
+    "link": "Prywatność",
+    "back": "Wróć do logowania",
+    "who": {
+      "h": "Kto prowadzi serwis",
+      "p": "Bartosz Malinowski, jako część pracy magisterskiej. Serwis nie jest produktem komercyjnym."
+    },
+    "data": {
+      "h": "Jakie dane",
+      "p": "Adres e-mail i imię z formularza rejestracji albo z konta Google lub Microsoft (przy takim logowaniu także identyfikator konta i ewentualnie zdjęcie profilowe), pliki projektów, które wgrasz, zestawienia materiałowe z nich utworzone oraz dziennik zmian z adresem IP."
+    },
+    "where": {
+      "h": "Gdzie",
+      "p": "Aplikacja, baza danych i pliki są w Unii Europejskiej (Fly.io i Supabase). Aby przygotować zestawienie, fragmenty Twoich plików są wysyłane do dostawców modeli językowych przez ich punkty dostępowe w Unii Europejskiej."
+    },
+    "use": {
+      "h": "Do czego",
+      "p": "Wyłącznie do logowania i działania serwisu. Danych nie sprzedajemy i nie używamy do trenowania modeli. Dane jednej organizacji nie są widoczne dla innych."
+    },
+    "delete": {
+      "h": "Usunięcie danych",
+      "p": "Możesz poprosić o usunięcie konta i danych, pisząc do Bartosza Malinowskiego lub osoby, która dała Ci dostęp. Wpisy w dzienniku zmian i kopie zapasowe mogą pozostać dłużej."
+    }
   }
 }

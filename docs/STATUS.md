@@ -4,6 +4,11 @@
 
 _Updated by Claude Code after every milestone (see `docs/prompts/CLAUDE_CODE_MASTER_PROMPT.md` §5)._
 
+## 2026-12-23 - public privacy notice
+
+- `/privacy` (PL/EN), linked from the Supabase sign-in screen. Google needs this URL before the OAuth
+  app can leave "Testing". Custom SMTP in Supabase is still not configured.
+
 ## 2026-12-22 - audit of the first-visit path and fixes
 
 - Five parallel audits (`docs/review/2026-12-22/`), change list and open items in
