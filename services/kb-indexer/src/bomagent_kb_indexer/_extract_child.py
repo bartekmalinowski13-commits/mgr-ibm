@@ -15,6 +15,8 @@ from bomagent_cad._sandbox_child import Work, serve
 
 
 def _load() -> Work:
+    import pypdf  # noqa: F401  (heavy imports belong before the limits)
+
     from bomagent_kb import ExtractionError, extract
 
     def work(header: dict[str, Any], stdin: BinaryIO) -> dict[str, object]:

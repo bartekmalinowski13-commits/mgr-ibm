@@ -31,8 +31,9 @@ def test_unsupported_type_keeps_its_message_through_the_child():
 
 def test_memory_limit_is_an_extraction_error():
     tiny = SandboxLimits(memory_bytes=32 * MiB, cpu_seconds=10, timeout_seconds=30)
+    # large enough that reading it needs new memory: libraries are loaded before the limits
     with pytest.raises(ExtractionError, match=r"resource limit|memory"):
-        extract_sandboxed("a.pdf", make_pdf(["x"]), limits=tiny)
+        extract_sandboxed("big.txt", b"x" * (40 * MiB), limits=tiny)
 
 
 def test_wall_clock_timeout_is_an_extraction_error():
